@@ -18,6 +18,7 @@ const MATERIAL_DIRS := ["res://assets/vehicles/materials/", "res://assets/materi
 const MATERIAL_OVERRIDES := ["ExcPaint", "ExcDark", "ExcTrack", "SteelPlate", "Hazard", "MetalBrushed", "Tire", "PaintYellow", "Glass"]
 const LOOP_CLIPS := ["Idle", "TrackDrive"]
 const CLIP_FPS := 30.0
+const ENGINE_CLIPS := ["Idle", "EngineStart", "EngineStop"]
 const BELT_PITCH := 0.2          ## metres of belt per texture repeat (grouser pitch)
 
 signal engine_state_changed(state: StringName)
@@ -77,6 +78,8 @@ func build() -> void:
 	if player != null:
 		for clip in player.get_animation_list():
 			var a := player.get_animation(clip)
+			if clip in ENGINE_CLIPS:
+				_prune_engine_clip(a)
 			if clip in LOOP_CLIPS:
 				a.loop_mode = Animation.LOOP_LINEAR
 				a.length = maxf(0.05, a.length - 1.0 / CLIP_FPS)     # the baked last frame repeats the first: drop it so the loop does not stall
@@ -84,6 +87,15 @@ func build() -> void:
 				a.loop_mode = Animation.LOOP_NONE
 		player.animation_finished.connect(_on_clip_finished)
 	set_pose(ExcavatorKin.REST["swing"], ExcavatorKin.REST["boom"], ExcavatorKin.REST["stick"], ExcavatorKin.REST["bucket"])
+
+## Godot adds hold-at-rest tracks for every animated node to every imported clip, which would pin the joints, swing and tracks
+## (code-driven) at rest while the engine clips play. The engine clips keep only the vibration (Turret position) and the exhaust cap.
+static func _prune_engine_clip(a: Animation) -> void:
+	for t in range(a.get_track_count() - 1, -1, -1):
+		var path := str(a.track_get_path(t).get_concatenated_names())
+		var keep := path.ends_with("ExhaustCap") or (path.ends_with("Turret") and a.track_get_type(t) == Animation.TYPE_POSITION_3D)
+		if not keep:
+			a.remove_track(t)
 
 # ------------------------------------------------------------------ materials
 

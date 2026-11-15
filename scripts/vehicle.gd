@@ -38,7 +38,17 @@ var cam_pitch := -0.32
 
 # Blender-built excavator (scripts/art/excavator_rig.gd). Null = the procedural fallback model (VehicleModels.excavator).
 const USE_RIG_EXCAVATOR := true
+const USE_RIG_TRUCK := true       ## Blender dump truck (scripts/art/truck_rig.gd); false = the old procedural truck
 var rig: ExcavatorRig
+var trig: TruckRig
+var _steer_vis := 0.0
+var _prev_speed := 0.0
+var _susp_pitch := 0.0
+var _susp_roll := 0.0
+var _bounce := 0.0
+var _bounce_v := 0.0
+var _prev_bed := 0.0
+var _tip_armed := true
 var vaudio: VehicleAudio
 var dig_aim := Vector3.INF     ## world point of the rock / soil being dug (set by main.gd while digging): the bucket reaches for it
 var _kick := 0.0               ## tiny camera pitch kick when the bucket bites
@@ -211,6 +221,11 @@ func _make_dust() -> void:
 	tip.add_child(_dust)
 
 func _engine_toggle(on: bool) -> void:
+	if trig != null:
+		if on:
+			trig.start_engine()
+		else:
+			trig.stop_engine()
 	if rig != null:
 		if on:
 			rig.start_engine()
@@ -244,6 +259,19 @@ func _build_loader() -> void:
 	VehicleModels.loader(self)
 
 func _build_truck() -> void:
+	if USE_RIG_TRUCK and ResourceLoader.exists(TruckRig.GLB):
+		var r := TruckRig.new()
+		r.name = "Rig"
+		model_root.add_child(r)
+		r.build()
+		if r.model != null and r.bed != null and r.sprung != null and r.tailgate != null:
+			trig = r
+			r.set_paint(paint_cab, paint_bed)
+			bed = r.bed
+			bed_load = MeshKit.inst(r.bed, MeshKit.rock(Vector3(1.8, 0.55, 2.4), 42, 3, 8), MeshKit.mat("RockLimestone"), Vector3(0, 0.16, -1.45))
+			bed_load.visible = false
+			return
+		r.queue_free()
 	VehicleModels.truck(self)
 
 # ------------------------------------------------------------------ geometry helpers
@@ -288,12 +316,13 @@ func control(delta: float) -> void:
 	var busy := unload_timer > 0.0 or dump_timer > 0.0
 	if busy:
 		throttle = 0.0
-	if rig != null:
+	if rig != null or trig != null:
 		# weighty but comfortable: the stick eases in and out instead of snapping
-		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta)
-		_steer_s = move_toward(_steer_s, steer, 4.5 * delta)
+		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else 2.4 * delta)
+		_steer_s = move_toward(_steer_s, steer, 4.5 * delta if rig != null else 3.0 * delta)
 		throttle = _throttle_s
 		steer = _steer_s
+	_steer_vis = steer
 	var s := fleet.spec(vtype)
 	var top := fleet.max_speed(data)
 	var a := fleet.accel(data)
@@ -392,6 +421,9 @@ func _animate(delta: float) -> void:
 	if rig != null:
 		_animate_rig(delta)
 		return
+	if trig != null:
+		_animate_truck(delta)
+		return
 	if has_bucket():
 		bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
 		dump_timer = maxf(0.0, dump_timer - delta)
@@ -444,6 +476,49 @@ func _animate(delta: float) -> void:
 			bed_load.position.z = float(bed_load.get_meta("base_z")) + 0.6 * smoothstep(0.4, 0.95, bed_tilt)
 			if not data["cargo"].is_empty():
 				bed_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+
+## Rig version of the truck animation: same game state as the procedural truck (unload_timer / bed_tilt / shown_load), but the bed
+## tips on its real hinge with the ram pinned, the tailgate swings, wheels roll and steer and the body rides on its suspension.
+func _animate_truck(delta: float) -> void:
+	if unload_timer > 0.0:
+		unload_timer -= delta
+		if unload_timer <= 0.8 and not unload_target.is_empty():
+			game.truck_finish_unload(self, unload_target)
+			unload_target = {}
+	var want := 0.95 if unload_timer > 0.0 else 0.0
+	bed_tilt = move_toward(bed_tilt, want, delta * 1.1)
+	trig.set_bed_angle(TruckKin.BED_MAX * smoothstep(0.0, 0.95, bed_tilt))
+	trig.drive(speed, delta)
+	trig.set_steer(_steer_vis)
+	# suspension: nose lifts when accelerating and dives when braking, the body leans out of a turn, a spring-damper takes the bumps
+	var acc := (speed - _prev_speed) / maxf(delta, 0.001)
+	_prev_speed = speed
+	var k := 1.0 - exp(-6.0 * delta)
+	_susp_pitch = lerpf(_susp_pitch, clampf(acc * 0.006, -0.05, 0.05), k)
+	_susp_roll = lerpf(_susp_roll, clampf(_steer_vis * speed * 0.004, -0.05, 0.05), k)
+	_bounce_v += (-70.0 * _bounce - 7.0 * _bounce_v + (randf() - 0.5) * 0.9 * minf(absf(speed), 6.0) / 6.0) * delta
+	_bounce += _bounce_v * delta
+	var load_frac := clampf(shown_load / maxf(float(fleet.capacity(data)), 1.0), 0.0, 1.0)
+	trig.set_suspension(_bounce - 0.015 * load_frac, _susp_pitch, _susp_roll)
+	# cargo in the bed: fills with the real load and slides to the tailgate as the bed tips
+	bed_load.visible = shown_load > 0.2
+	if bed_load.visible:
+		bed_load.scale.y = clampf(shown_load / float(fleet.capacity(data)), 0.15, 1.0)
+		if not bed_load.has_meta("base_z"):
+			bed_load.set_meta("base_z", bed_load.position.z)
+		bed_load.position.z = float(bed_load.get_meta("base_z")) + 0.7 * smoothstep(0.4, 0.95, bed_tilt)
+		if not data["cargo"].is_empty():
+			bed_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+	# the load lets go: dust at the tailgate and the clatter
+	if bed_tilt > 0.55 and _tip_armed and shown_load > 0.2:
+		_tip_armed = false
+		trig.dust_burst()
+		vaudio.dump()
+	elif bed_tilt < 0.1:
+		_tip_armed = true
+	var hyd := absf(trig.bed_angle - _prev_bed) / maxf(delta, 0.001) / 0.9
+	_prev_bed = trig.bed_angle
+	vaudio.update(delta, clampf(absf(speed) / maxf(fleet.max_speed(data), 0.1), 0.0, 1.0) * 0.8 + (0.3 if unload_timer > 0.0 else 0.0), hyd)
 
 ## Rig version of the arm animation. Same game state as the procedural model (bucket_lift / digging / dump_timer / manual joints), but
 ## the arm is placed with IK so the bucket lip really goes to the dig point and the hydraulics follow the actual joint angles.

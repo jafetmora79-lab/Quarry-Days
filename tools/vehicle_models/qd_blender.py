@@ -20,6 +20,8 @@ VEIL_BRUSHED = os.path.join(REPO, "THE_VEIL_ASSETS_V2", "01_Textures", "Furnitur
 MATERIALS = {
     "ExcPaint":    (os.path.join(VTEXDIR, "T_QD_ExcPaint.png"), (0.67, 0.58, 0.33), 0.8, 0.0, {}),
     "PaintYellow": (os.path.join(TEXDIR, "T_QD_PaintYellow.png"), (0.67, 0.58, 0.33), 0.8, 0.0, {}),
+    "CabPaint":    (os.path.join(VTEXDIR, "T_QD_ExcPaint.png"), (0.67, 0.58, 0.33), 0.8, 0.0, {}),
+    "BedPaint":    (os.path.join(VTEXDIR, "T_QD_ExcPaint.png"), (0.67, 0.58, 0.33), 0.8, 0.0, {}),
     "ExcDark":     (os.path.join(VTEXDIR, "T_QD_ExcDark.png"), (0.3, 0.3, 0.32), 0.7, 0.2, {}),
     "SteelPlate":  (os.path.join(TEXDIR, "T_QD_SteelPlate.png"), (0.38, 0.4, 0.42), 0.65, 0.2, {}),
     "Hazard":      (os.path.join(TEXDIR, "T_QD_Hazard.png"), (0.45, 0.38, 0.2), 0.8, 0.0, {}),

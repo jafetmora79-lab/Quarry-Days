@@ -70,6 +70,27 @@ def track():
     im.save(os.path.join(OUT, "T_QD_ExcTrack.png"))
 
 
+def worn(name):
+    """Worn variants of the project's red / orange paints for the trucks: scratches, chips to steel, rust bleeding from the chips."""
+    r = random.Random(sum(map(ord, name)))
+    im = Image.open(os.path.join(REPO, "assets", "textures", "T_QD_Paint%s.png" % name)).convert("RGB")
+    px = im.load(); w, h = im.size
+    for _ in range(10):
+        x, y = r.randrange(w), r.randrange(h); dx = r.choice((1, 1, 0)); dy = r.choice((0, 1, 1))
+        for i in range(r.randrange(4, 10)):
+            xx, yy = (x + dx * i) % w, (y + dy * i) % h
+            px[xx, yy] = shade(px[xx, yy], 1.14) if r.random() < 0.5 else shade(px[xx, yy], 0.78)
+    for _ in range(6):
+        x, y = r.randrange(2, w - 2), r.randrange(2, h - 2)
+        px[x, y] = (96, 100, 106)
+        for ox, oy in ((-1, 0), (0, 1), (0, -1), (1, 0)):
+            if r.random() < 0.7: px[x + ox, y + oy] = (128, 74, 38)
+    x = r.randrange(w)
+    for y in range(h):
+        if r.random() < 0.75: px[x, y] = shade(px[x, y], 0.8)
+    im.save(os.path.join(OUT, "T_QD_Worn%s.png" % name))
+
+
 if __name__ == "__main__":
-    paint(); dark(); track()
+    paint(); dark(); track(); worn("Red"); worn("Orange")
     print("textures written to", OUT)
