@@ -1021,7 +1021,7 @@ func _strike(kind: String, hits_needed := -1, extra_pieces := 0, by_player := tr
 	d["hits"] = int(d["hits"]) + 1
 	var need: int = state.required_hits() if hits_needed < 0 else maxi(1, hits_needed)
 	if by_player:
-		_play_tool_hit()
+		_play_tool_hit(str(d["resource"]))
 		player.impact_feedback(0.6)
 	elif player and player.global_position.distance_to(deposit_nodes[kind].global_position) < 16.0:
 		hit_audio.play()
@@ -1054,11 +1054,18 @@ func _strike(kind: String, hits_needed := -1, extra_pieces := 0, by_player := tr
 
 # ------------------------------------------------------------------ Phase 5: player mining
 
-func _play_tool_hit() -> void:
+## Material colour for the hit: coal is a dull thud, iron rings brighter, copper and gold higher still, soil is soft. (pitch factor, volume dB)
+const HIT_TONE := {"coal": [0.84, -3.0], "iron_ore": [1.12, 1.0], "copper_ore": [1.2, 0.0], "gold_ore": [1.3, 0.0], "soil": [0.7, -2.5], "limestone": [1.0, 0.0]}
+
+func _play_tool_hit(res := "") -> void:
 	var t := prog.tool()
 	var key := str(t.get("sound", "hit_pick"))
 	var a: AudioStreamPlayer = sfx.get(key, hit_audio)
-	a.pitch_scale = randf_range(0.93, 1.07)
+	var tone: Array = HIT_TONE.get(res, [1.0, 0.0])
+	if not a.has_meta("base_db"):
+		a.set_meta("base_db", a.volume_db)
+	a.volume_db = float(a.get_meta("base_db")) + float(tone[1])
+	a.pitch_scale = randf_range(0.93, 1.07) * float(tone[0])
 	a.play()
 
 func _sfx_at(key: String, at: Vector3, db := 0.0) -> void:
@@ -1217,7 +1224,8 @@ func _player_mining(delta: float) -> void:
 	power_feedback_t = maxf(0.0, power_feedback_t - delta)
 	too_hard_t = maxf(0.0, too_hard_t - delta)
 	bag_full_t = maxf(0.0, bag_full_t - delta)
-	var lmb := (touch_mine if touch_mode else Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and not driving and not construction and not placement and not hud.card_open()
+	# a swing needs a captured mouse (a click on a menu, a card or the pause screen never swings) and no station menu open
+	var lmb := (touch_mine if touch_mode else (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)) and not driving and not construction and not placement and not hud.card_open() and menu == ""
 	if prog.is_continuous():
 		tv.operating = lmb
 		if lmb:
