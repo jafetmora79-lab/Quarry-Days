@@ -41,6 +41,10 @@ const USE_RIG_EXCAVATOR := true
 const USE_RIG_TRUCK := true       ## Blender dump truck (scripts/art/truck_rig.gd); false = the old procedural truck
 var rig: ExcavatorRig
 var trig: TruckRig
+const USE_RIG_LOADER := true       ## Blender wheel loader (scripts/art/loader_rig.gd); false = the old procedural loader
+var lrig: LoaderRig
+var _prev_arm := 0.0
+var _loader_dump_armed := true
 var drig: DozerRig                ## Blender bulldozer (scripts/art/dozer_rig.gd)
 var blade_goal := 0.32            ## wanted arm angle: 0.32 = blade carried clear of the ground, -0.08 = cutting edge digging in
 var blade_tilt_goal := 0.0
@@ -230,6 +234,11 @@ func _make_dust() -> void:
 	tip.add_child(_dust)
 
 func _engine_toggle(on: bool) -> void:
+	if lrig != null:
+		if on:
+			lrig.start_engine()
+		else:
+			lrig.stop_engine()
 	if drig != null:
 		if on:
 			drig.start_engine()
@@ -270,6 +279,20 @@ func _wheel(x: float, z: float, r: float) -> void:
 
 ## Phase 4: modelled vehicles (scripts/art/vehicle_models.gd) in THE VEIL pixel style.
 func _build_loader() -> void:
+	if USE_RIG_LOADER and ResourceLoader.exists(LoaderRig.GLB):
+		var r := LoaderRig.new()
+		r.name = "Rig"
+		model_root.add_child(r)
+		r.build()
+		if r.model != null and r.lift != null and r.bucket != null and r.front != null:
+			lrig = r
+			r.set_paint(paint_main)
+			arm = r.lift
+			bucket = r.bucket
+			bucket_load = MeshKit.inst(r.bucket, MeshKit.rock(Vector3(1.7, 0.45, 0.6), 41, 3, 7), MeshKit.mat("RockLimestone"), Vector3(0, -0.10, -0.18))
+			bucket_load.visible = false
+			return
+		r.queue_free()
 	VehicleModels.loader(self)
 
 ## The bulldozer is Blender-only (there is no procedural fallback model): a plain box stands in if its GLB cannot load.
@@ -346,7 +369,7 @@ func control(delta: float) -> void:
 	var busy := unload_timer > 0.0 or dump_timer > 0.0
 	if busy:
 		throttle = 0.0
-	if rig != null or trig != null or drig != null:
+	if rig != null or trig != null or drig != null or lrig != null:
 		# weighty but comfortable: the stick eases in and out instead of snapping
 		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else (2.0 * delta if drig != null else 2.4 * delta))
 		_steer_s = move_toward(_steer_s, steer, 4.5 * delta if rig != null else 3.0 * delta)
@@ -457,6 +480,9 @@ func _animate(delta: float) -> void:
 	if drig != null:
 		_animate_dozer(delta)
 		return
+	if lrig != null:
+		_animate_loader(delta)
+		return
 	if has_bucket():
 		bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
 		dump_timer = maxf(0.0, dump_timer - delta)
@@ -509,6 +535,37 @@ func _animate(delta: float) -> void:
 			bed_load.position.z = float(bed_load.get_meta("base_z")) + 0.6 * smoothstep(0.4, 0.95, bed_tilt)
 			if not data["cargo"].is_empty():
 				bed_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+
+## Wheel loader on its Blender rig: same game state as the procedural loader (bucket_target / curl_timer / dump_timer), the arms lift on
+## their pivot with the bucket held level, the scoop curls it back, the dump rolls it forward; the frame articulates into turns.
+func _animate_loader(delta: float) -> void:
+	bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
+	dump_timer = maxf(0.0, dump_timer - delta)
+	curl_timer = maxf(0.0, curl_timer - delta)
+	var lift := smoothstep(0.0, 1.0, bucket_lift)
+	var alpha := lift * LoaderKin.LIFT_MAX * 0.92
+	var tilt := sin(clampf(dump_timer / 1.0, 0.0, 1.0) * PI) * 1.15
+	var curl := sin(clampf(curl_timer / 0.6, 0.0, 1.0) * PI) * 0.5
+	lrig.set_arm(alpha, -alpha - 0.06 - curl + tilt)
+	lrig.drive(speed, delta)
+	lrig.set_steer(_steer_vis)
+	bucket_load.visible = shown_load > 0.2
+	if bucket_load.visible:
+		bucket_load.scale.y = clampf(shown_load / float(fleet.capacity(data)), 0.2, 1.0)
+		if not data["cargo"].is_empty():
+			bucket_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+	if dump_timer > 0.0 and _loader_dump_armed:
+		_loader_dump_armed = false
+		lrig.dust_burst()
+		vaudio.dump()
+	elif dump_timer <= 0.0:
+		_loader_dump_armed = true
+	if curl_timer > 0.55:
+		lrig.dust_burst()
+		vaudio.dig()
+	var hyd := absf(lrig.arm_angle - _prev_arm) / maxf(delta, 0.001) / 0.8
+	_prev_arm = lrig.arm_angle
+	vaudio.update(delta, clampf(absf(speed) / maxf(fleet.max_speed(data), 0.1), 0.0, 1.0) * 0.7 + (0.3 if curl_timer > 0.0 else 0.0), hyd)
 
 ## Bulldozer: the blade follows its goal (set by the left click toggle and the arrow keys), tilts a little into turns, the two tracks run at
 ## their own speeds, the pile of pushed material grows in front of the blade and dust rises while it pushes.
