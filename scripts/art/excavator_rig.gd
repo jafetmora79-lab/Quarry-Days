@@ -57,6 +57,8 @@ func build() -> void:
 	model = scene.instantiate()
 	model.name = "Model"
 	add_child(model)
+	for hull in model.find_children("ColHull_*", "MeshInstance3D", true, false):
+		(hull as MeshInstance3D).visible = false          # collision proxies are exported as meshes: never draw them
 	turret = model.find_child("Turret", true, false)
 	boom = model.find_child("Boom", true, false)
 	stick = model.find_child("Stick", true, false)

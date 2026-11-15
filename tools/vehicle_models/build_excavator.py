@@ -48,7 +48,7 @@ Q.reset()
 root = empty("QD_Excavator", size=0.3)
 
 # ================================================================================ undercarriage
-m = Mesher("Undercarriage", root, dirt=1.15)
+m = Mesher("Undercarriage", root, dirt=0.9)
 m.box((0, 0, 0.42), (1.14, 2.3, 0.34), "ExcDark", top=0.92)                      # centre frame
 m.box((0, 1.28, 0.40), (1.0, 0.22, 0.26), "ExcDark", top=0.9)                      # front cross beam
 m.box((0, -1.28, 0.40), (1.0, 0.22, 0.26), "ExcDark", top=0.9)                     # rear cross beam
@@ -77,7 +77,7 @@ Q.empty  # (kept for clarity)
 
 # ---------------------------------------------------------------- tracks (belt meshes: the texture scrolls in-game)
 def track_belt(name, sx):
-    mm = Mesher(name, root, loc=(sx * TRK_X, 0, 0), dirt=1.2)
+    mm = Mesher(name, root, loc=(sx * TRK_X, 0, 0), dirt=0.8)
     pts_o, pts_i, arc = [], [], []
     seg = 9
     path = []

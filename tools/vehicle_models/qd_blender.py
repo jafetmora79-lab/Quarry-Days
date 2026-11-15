@@ -99,7 +99,7 @@ def dirt_colour(p, zbase, dirt):
     low = max(0.0, min(1.0, (0.95 - z) / 0.95)) ** 1.3
     k = dirt * (low * 0.62 + _hash01(p.x, p.y, p.z) * 0.12)
     k = max(0.0, min(0.8, k))
-    return (1.0 - k * 0.45, 1.0 - k * 0.6, 1.0 - k * 0.8, 1.0)
+    return (1.0 - k * 0.30, 1.0 - k * 0.42, 1.0 - k * 0.60, 1.0)
 
 
 # ------------------------------------------------------------------------------------------------ mesh builder
@@ -234,6 +234,9 @@ class Mesher:
         self.bm.free()
         for m in self.mats:
             me.materials.append(material(m))
+        if len(me.color_attributes) > 0:
+            me.color_attributes.active_color = me.color_attributes[0]          # the glTF exporter only writes the active colour layer
+            me.color_attributes.render_color_index = 0
         obj = bpy.data.objects.new(self.name, me)
         bpy.context.scene.collection.objects.link(obj)
         obj.parent = self.parent
