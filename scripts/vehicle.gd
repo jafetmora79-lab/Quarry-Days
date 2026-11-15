@@ -54,6 +54,7 @@ var _dozer_alpha := 0.32
 var _dozer_tilt := 0.0
 var _prev_blade := 0.0
 var _steer_vis := 0.0
+var _steer_show := 0.0
 var _prev_speed := 0.0
 var _susp_pitch := 0.0
 var _susp_roll := 0.0
@@ -371,11 +372,15 @@ func control(delta: float) -> void:
 		throttle = 0.0
 	if rig != null or trig != null or drig != null or lrig != null:
 		# weighty but comfortable: the stick eases in and out instead of snapping
-		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else (2.0 * delta if drig != null else 2.4 * delta))
+		# the throttle eases only on the tracked machines (excavator, bulldozer); trucks and the loader keep their original pedal response,
+		# which the acceleration / engine-upgrade / transport tests and the economy pacing are tuned against
+		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else 2.0 * delta)
 		_steer_s = move_toward(_steer_s, steer, 4.5 * delta if rig != null else 3.0 * delta)
-		throttle = _throttle_s
-		steer = _steer_s
+		if rig != null or drig != null:
+			throttle = _throttle_s
+			steer = _steer_s
 	_steer_vis = steer
+	_steer_show = move_toward(_steer_show, steer, 3.5 * delta)       # what the wheels / steering wheel / articulation show: eased, the driving itself is not
 	var s := fleet.spec(vtype)
 	var top := fleet.max_speed(data)
 	var a := fleet.accel(data)
@@ -548,7 +553,7 @@ func _animate_loader(delta: float) -> void:
 	var curl := sin(clampf(curl_timer / 0.6, 0.0, 1.0) * PI) * 0.5
 	lrig.set_arm(alpha, -alpha - 0.06 - curl + tilt)
 	lrig.drive(speed, delta)
-	lrig.set_steer(_steer_vis)
+	lrig.set_steer(_steer_show)
 	bucket_load.visible = shown_load > 0.2
 	if bucket_load.visible:
 		bucket_load.scale.y = clampf(shown_load / float(fleet.capacity(data)), 0.2, 1.0)
@@ -601,13 +606,13 @@ func _animate_truck(delta: float) -> void:
 	bed_tilt = move_toward(bed_tilt, want, delta * 1.1)
 	trig.set_bed_angle(TruckKin.BED_MAX * smoothstep(0.0, 0.95, bed_tilt))
 	trig.drive(speed, delta)
-	trig.set_steer(_steer_vis)
+	trig.set_steer(_steer_show)
 	# suspension: nose lifts when accelerating and dives when braking, the body leans out of a turn, a spring-damper takes the bumps
 	var acc := (speed - _prev_speed) / maxf(delta, 0.001)
 	_prev_speed = speed
 	var k := 1.0 - exp(-6.0 * delta)
 	_susp_pitch = lerpf(_susp_pitch, clampf(acc * 0.006, -0.05, 0.05), k)
-	_susp_roll = lerpf(_susp_roll, clampf(_steer_vis * speed * 0.004, -0.05, 0.05), k)
+	_susp_roll = lerpf(_susp_roll, clampf(_steer_show * speed * 0.004, -0.05, 0.05), k)
 	_bounce_v += (-70.0 * _bounce - 7.0 * _bounce_v + (randf() - 0.5) * 0.9 * minf(absf(speed), 6.0) / 6.0) * delta
 	_bounce += _bounce_v * delta
 	var load_frac := clampf(shown_load / maxf(float(fleet.capacity(data)), 1.0), 0.0, 1.0)
