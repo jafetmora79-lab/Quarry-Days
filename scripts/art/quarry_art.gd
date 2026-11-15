@@ -61,8 +61,9 @@ const M_BRUSHED := "res://assets/materials/M_QD_MetalBrushed.tres"      # Quarry
 const M_RUSTED := VEIL + "Materials_Godot/Furniture/M_Furn_MetalRusted.tres"
 const M_RUBBER := VEIL + "Materials_Godot/Furniture/M_Furn_Rubber.tres"
 const M_WOOD := VEIL + "Materials_Godot/Furniture/M_Furn_WoodLight.tres"
+const M_FABRIC := VEIL + "Materials_Godot/Furniture/M_Furn_FabricUpholstery.tres"
 const M_GLASS := "res://assets/materials/M_QD_Glass.tres"      # clean smoked glass: the Veil dirty-glass texture read as speckle noise on cabs
-const ROCK_MAT := {"limestone": "RockLimestone", "coal": "RockCoal", "iron_ore": "RockIron", "crushed_stone": "RockGravel", "copper_ore": "RockCopper", "gold_ore": "RockGold", "soil": "ExcavatedDirt"}
+const ROCK_MAT := {"limestone": "RockLimestone", "coal": "RockCoal", "iron_ore": "RockIron", "crushed_stone": "RockGravel", "copper_ore": "RockCopper", "gold_ore": "RockGold", "soil": "ExcavatedDirt", "topsoil": "ExcavatedDirt", "gravel": "RockGravel"}
 
 var game
 var root: Node3D
@@ -72,19 +73,27 @@ var piece_meshes := {}
 var pit_cap: MeshInstance3D     ## ground surface over the closed deep pit (hidden once it is dug)
 
 func build_environment(main_node) -> void:
+	BuildingDetails.registry.clear()
 	game = main_node
 	root = Node3D.new()
 	root.name = "Art"
 	game.add_child(root)
 	_clear_placeholders()
-	_ground()
-	_cliffs()
+	if game.blueprint:
+		_blueprint_world()
+	else:
+		_ground()
+		_cliffs()
 	_office()
 	_shed()
+	_toolshed()
 	_home()
 	_garage()
-	_stations()
-	_site_props()
+	if game.blueprint:
+		_site_props_blueprint()
+	else:
+		_site_props()
+	_yard_boundary()
 	_flush()
 	_atmosphere()
 
@@ -96,14 +105,29 @@ func soup(key: String) -> MeshKit.Soup:
 	return batch[key]
 
 func _material(key: String) -> Material:
+	if key.begins_with("flat:"):                      # BuildingDetails' coloured boxes: one shared material per colour
+		if not _flat_mats.has(key):
+			_flat_mats[key] = MeshKit.flat(Color.html(key.substr(5)))
+		return _flat_mats[key]
 	return MeshKit.mat(key)
+
+var _flat_mats := {}
 
 func _flush() -> void:
 	MeshKit.repair(batch)
+	var details := ArrayMesh.new()                    # BuildingDetails' coloured boxes: one node, one surface per colour
 	for key in batch:
 		var s: MeshKit.Soup = batch[key]
-		if s.verts.size() > 0:
+		if s.verts.size() == 0:
+			continue
+		if str(key).begins_with("flat:"):
+			var m := s.mesh()
+			details.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, m.surface_get_arrays(0))
+			details.surface_set_material(details.get_surface_count() - 1, _material(key))
+		else:
 			MeshKit.inst(root, s.mesh(), _material(key))
+	if details.get_surface_count() > 0:
+		MeshKit.inst(root, details, null).name = "BuildingDetails"
 	batch.clear()
 
 func bx(key: String, c: Vector3, size: Vector3, yaw := 0.0, taper := Vector2.ONE) -> void:
@@ -180,7 +204,7 @@ func _clear_placeholders() -> void:
 					prop(P_PINE, Vector3(p.x, 0, p.z), float(int(p.x * 7.0 + p.z * 3.0) % 6), 1.0)
 			elif nm.begins_with("Equipment parking sign"):
 				n.queue_free()                                  # the garage carries its own sign now
-			elif nm in ["Quarry floor", "Expansion floor", "Pit cap"] or nm.begins_with("Office ") or nm.begins_with("Home ") or nm.begins_with("Storage shed ") \
+			elif nm in ["Quarry floor", "Expansion floor", "Pit cap"] or nm.begins_with("Office ") or nm.begins_with("Home ") or nm.begins_with("Storage shed ") or nm.begins_with("Tool shed ") \
 					or nm.begins_with("Break bench") or nm.begins_with("Upgrade board") or nm.begins_with("Selling station") \
 					or nm.begins_with("Crusher order kiosk") or nm.begins_with("Management desk"):
 				_hide(n)
@@ -227,7 +251,7 @@ func _ground() -> void:
 	quad_flat(M_CONCRETE, Vector3(5.0, 0, 18.7), Vector2(19.6, 7.6), 0.0, 0.075)         # garage slab
 	quad_flat(M_CONCRETE, game.OFFICE_POS, Vector2(6.4, 6.4), 0.0, 0.075)        # office pad
 	quad_flat(M_CONCRETE, game.SHED_POS, Vector2(6.0, 6.0), 0.0, 0.075)         # shed pad
-	quad_flat(M_CONCRETE, Vector3(-7.0, 0, 10.6), Vector2(4.0, 3.2), 0.0, 0.095)         # sales booth
+	quad_flat(M_CONCRETE, game.TOOLSHED_POS, Vector2(6.0, 6.0), 0.0, 0.075)      # tool shed pad
 	for slot in game.fleet.cfg.get("parking", []):                                        # painted bay lines
 		for side in [-1.4, 1.4]:
 			quad_flat("Hazard", Vector3(float(slot[0]) + side, 0, float(slot[2])), Vector2(0.12, 4.2), 0.0, 0.115)
@@ -260,6 +284,8 @@ func _cliffs() -> void:
 		if not n is StaticBody3D:
 			continue
 		var nm := str(n.name)
+		if n.has_meta("fence"):
+			continue
 		var cs: CollisionShape3D = null
 		for c in n.get_children():
 			if c is CollisionShape3D:
@@ -296,8 +322,8 @@ func _cliffs() -> void:
 	# Close the old gaps between cliff segments (except both sides of the east opening and its road).
 	for i in range(10):
 		var a := (float(i) + 0.5) * TAU / 10.0
-		if i == 0 or i == 9:
-			continue
+		if i == 0 or i == 9 or i == 2:
+			continue          # i == 2 is the south: the service tunnel runs through it (QuarryDelivery._build_tunnel), nothing may fill its mouth
 		var p := Vector3(cos(a) * 28.6, 3.2, sin(a) * 28.6)
 		var yaw := -a - PI / 2
 		solid("Cliff filler", p, Vector3(8.0, 6.4, 3.4), yaw)
@@ -316,23 +342,112 @@ func _cliffs() -> void:
 
 # ------------------------------------------------------------------ buildings
 
-## Walled building on an existing collision footprint: textured walls, inner lining, plinth, roof.
-func _walls(center: Vector3, ext_key: String, int_key: String, h := 2.8) -> void:
+## Walled building on an existing collision footprint: textured walls, inner lining, plinth, roof. `windows`: [[wall "L"|"R"|"B", position along the wall, width, height], ...]
+## are REAL openings: the wall (and its lining) is cut around each one and a window with a frame, a reveal, a sill, curtains and clear glass fills it, so you see into the room.
+func _walls(center: Vector3, ext_key: String, int_key: String, h := 2.8, windows := []) -> void:
 	var c := center
-	var specs := [[Vector3(-2.4, 0, 0), Vector3(0.22, h, 4.8)], [Vector3(2.4, 0, 0), Vector3(0.22, h, 4.8)], [Vector3(0, 0, 2.35), Vector3(5.0, h, 0.22)],
-		[Vector3(-1.6, 0, -2.35), Vector3(1.8, h, 0.22)], [Vector3(1.6, 0, -2.35), Vector3(1.8, h, 0.22)]]
+	var ops := {"L": [], "R": [], "B": []}
+	for w in windows:
+		ops[str(w[0])].append(w)
+	var specs := [["L", Vector3(-2.4, 0, 0), Vector3(0.22, h, 4.8)], ["R", Vector3(2.4, 0, 0), Vector3(0.22, h, 4.8)], ["B", Vector3(0, 0, 2.35), Vector3(5.0, h, 0.22)],
+		["", Vector3(-1.6, 0, -2.35), Vector3(1.8, h, 0.22)], ["", Vector3(1.6, 0, -2.35), Vector3(1.8, h, 0.22)]]
 	for sp in specs:
-		bx(ext_key, c + sp[0] + Vector3(0, h * 0.5, 0), sp[1] + Vector3(0.02, 0, 0.02))
-	bx(int_key, c + Vector3(-2.27, h * 0.5, 0), Vector3(0.02, h - 0.1, 4.5))
-	bx(int_key, c + Vector3(2.27, h * 0.5, 0), Vector3(0.02, h - 0.1, 4.5))
-	bx(int_key, c + Vector3(0, h * 0.5, 2.22), Vector3(4.5, h - 0.1, 0.02))
-	bx(M_FOUNDATION, c + Vector3(0, 0.05, 0), Vector3(5.24, 0.10, 5.04))
+		_wall_cut(ext_key, c + sp[1] + Vector3(0, h * 0.5, 0), sp[2] + Vector3(0.02, 0, 0.02), "x" if sp[0] == "B" else "z", ops.get(sp[0], []))
+	_wall_cut(int_key, c + Vector3(-2.27, h * 0.5, 0), Vector3(0.02, h - 0.1, 4.5), "z", ops["L"])
+	_wall_cut(int_key, c + Vector3(2.27, h * 0.5, 0), Vector3(0.02, h - 0.1, 4.5), "z", ops["R"])
+	_wall_cut(int_key, c + Vector3(0, h * 0.5, 2.22), Vector3(4.5, h - 0.1, 0.02), "x", ops["B"])
+	bx(M_FOUNDATION, c + Vector3(0, 0.08, 0), Vector3(5.24, 0.16, 5.24))                       # the plinth: top flush with the floor (0.16 m), 0.1 m proud of the wall faces
 	# Match the collision ramp from the yard to the raised office/shed floor.
 	MeshKit.box_into(soup(M_FOUNDATION), Vector3.ZERO, Vector3(1.42, 0.08, 1.0), Vector2.ONE,
 		Transform3D(Basis(Vector3.RIGHT, -atan(0.16)), c + Vector3(0, 0.04, -2.95)))
 	bx(M_TRIM, c + Vector3(0, 2.5, -2.38), Vector3(1.5, 0.3, 0.24))                       # door header
 	for x in [-0.76, 0.76]:
 		bx(M_TRIM, c + Vector3(x, 1.25, -2.4), Vector3(0.1, 2.5, 0.08))                    # door jambs
+	for w in windows:
+		_window_real(c, str(w[0]), float(w[1]), float(w[2]), float(w[3]))
+
+## A wall slab (centre `mid`, size) cut around window openings: full-height pieces between them, and a piece below and above each. `along` is the axis the wall runs
+## along ("z" for the side walls, "x" for the back wall). Each opening: [wall, pos, width, height]; its sill is at WINDOW_SILL.
+const WINDOW_SILL := 1.05
+func _wall_cut(key: String, mid: Vector3, size: Vector3, along: String, openings: Array) -> void:
+	if openings.is_empty():
+		bx(key, mid, size)
+		return
+	var length: float = size.z if along == "z" else size.x
+	var ops := openings.duplicate()
+	ops.sort_custom(func(a, b): return float(a[1]) < float(b[1]))
+	var y0 := mid.y - size.y * 0.5
+	var y1 := mid.y + size.y * 0.5
+	var cursor := -length * 0.5
+	var piece := func(a: float, b: float, ya: float, yb: float):
+		ya = maxf(ya, y0)
+		yb = minf(yb, y1)
+		if b - a < 0.005 or yb - ya < 0.005:
+			return
+		var cs := Vector3(mid.x, (ya + yb) * 0.5, mid.z + (a + b) * 0.5) if along == "z" else Vector3(mid.x + (a + b) * 0.5, (ya + yb) * 0.5, mid.z)
+		var sz := Vector3(size.x, yb - ya, b - a) if along == "z" else Vector3(b - a, yb - ya, size.z)
+		bx(key, cs, sz)
+	for o in ops:
+		var lo: float = float(o[1]) - float(o[2]) * 0.5
+		var hi: float = float(o[1]) + float(o[2]) * 0.5
+		var top: float = WINDOW_SILL + float(o[3])
+		piece.call(cursor, lo, y0, y1)                       # the wall up to the opening
+		piece.call(lo, hi, y0, WINDOW_SILL)                  # below the sill
+		piece.call(lo, hi, top, y1)                          # above the head
+		cursor = hi
+	piece.call(cursor, length * 0.5, y0, y1)
+
+## One window set into its opening: reveal lining, frame, two sashes of clear glass with muntins, outside casing, projecting sill and drip, a stool inside, and curtains.
+## `wall` L/R/B picks the outward direction; `pos` runs along the wall (z for L and R, x for B).
+func _window_real(c: Vector3, wall: String, pos: float, w: float, wh: float) -> void:
+	var yaw := 0.0
+	var at := Vector3.ZERO
+	match wall:
+		"L":
+			yaw = -PI * 0.5
+			at = c + Vector3(-2.4, 0, pos)
+		"R":
+			yaw = PI * 0.5
+			at = c + Vector3(2.4, 0, pos)
+		_:
+			yaw = 0.0
+			at = c + Vector3(pos, 0, 2.35)
+	var cy := WINDOW_SILL + wh * 0.5
+	var B := Basis(Vector3.UP, yaw)
+	var put := func(key: String, local: Vector3, size: Vector3):
+		bx(key, at + B * Vector3(local.x, cy + local.y, local.z), size, yaw)
+	var t := 0.06
+	# reveal: the thickness of the wall lined all round the opening
+	put.call(M_TRIM, Vector3(-w * 0.5 + 0.015, 0, 0), Vector3(0.03, wh, 0.23))
+	put.call(M_TRIM, Vector3(w * 0.5 - 0.015, 0, 0), Vector3(0.03, wh, 0.23))
+	put.call(M_TRIM, Vector3(0, wh * 0.5 - 0.015, 0), Vector3(w, 0.03, 0.23))
+	put.call(M_TRIM, Vector3(0, -wh * 0.5 + 0.015, 0), Vector3(w, 0.03, 0.23))
+	# the frame, set in the middle of the wall
+	put.call(M_TRIM, Vector3(0, wh * 0.5 - t * 0.5 - 0.03, 0), Vector3(w - 0.06, t, 0.07))
+	put.call(M_TRIM, Vector3(0, -wh * 0.5 + t * 0.5 + 0.03, 0), Vector3(w - 0.06, t, 0.07))
+	put.call(M_TRIM, Vector3(-w * 0.5 + t * 0.5 + 0.03, 0, 0), Vector3(t, wh - 0.06, 0.07))
+	put.call(M_TRIM, Vector3(w * 0.5 - t * 0.5 - 0.03, 0, 0), Vector3(t, wh - 0.06, 0.07))
+	# glass: one clear pane per sash (upper and lower), with the meeting rail and muntins between and across
+	var gw := w - 2.0 * t - 0.06
+	var gh := wh - 2.0 * t - 0.06
+	put.call(M_GLASS, Vector3(0, gh * 0.25 + 0.01, 0), Vector3(gw, gh * 0.5 - 0.02, 0.012))
+	put.call(M_GLASS, Vector3(0, -gh * 0.25 - 0.01, 0), Vector3(gw, gh * 0.5 - 0.02, 0.012))
+	put.call(M_TRIM, Vector3(0, 0, 0.005), Vector3(gw, 0.045, 0.055))                    # meeting rail
+	put.call(M_TRIM, Vector3(0, 0, 0.005), Vector3(0.035, gh, 0.05))                     # centre muntin
+	if w > 1.3:
+		for fx in [-0.25, 0.25]:
+			put.call(M_TRIM, Vector3(w * fx, 0, 0.005), Vector3(0.03, gh, 0.045))
+	# outside: casing round the opening, a drip cap over it, and a sill that projects with an apron under it
+	put.call(M_TRIM, Vector3(-w * 0.5 - 0.05, 0, 0.125), Vector3(0.1, wh + 0.14, 0.04))
+	put.call(M_TRIM, Vector3(w * 0.5 + 0.05, 0, 0.125), Vector3(0.1, wh + 0.14, 0.04))
+	put.call(M_TRIM, Vector3(0, wh * 0.5 + 0.07, 0.14), Vector3(w + 0.26, 0.09, 0.07))
+	put.call(M_TRIM, Vector3(0, -wh * 0.5 - 0.03, 0.17), Vector3(w + 0.2, 0.05, 0.16))
+	put.call(M_TRIM, Vector3(0, -wh * 0.5 - 0.1, 0.12), Vector3(w + 0.1, 0.1, 0.03))
+	# inside: a stool (the inner sill), casing, a curtain rod and two curtains that leave the middle open
+	put.call(M_TRIM, Vector3(0, -wh * 0.5 - 0.01, -0.17), Vector3(w + 0.14, 0.04, 0.12))
+	put.call(M_TRIM, Vector3(0, wh * 0.5 + 0.1, -0.15), Vector3(w + 0.3, 0.025, 0.025))
+	for sx in [-1.0, 1.0]:
+		put.call(M_FABRIC, Vector3(sx * (w * 0.5 - 0.1), -0.02, -0.16), Vector3(0.22, wh + 0.1, 0.03))
 
 ## A wall window built for the wall it sits in: a shallow painted frame, mullions and a glass pane set a hair proud of the wall face
 ## (never coplanar with it), and a sill. `at` is the middle of the window on the wall's outer face; `yaw` turns +Z to the outward normal.
@@ -352,14 +467,38 @@ func _window(at: Vector3, yaw: float, w: float, h: float, hung := true) -> void:
 	for p in parts:
 		bx(p[0], at + basis * p[1], p[2], yaw)
 
-func _gable_roof(center: Vector3, key: String, w: float, d: float, h: float, rise: float) -> void:
-	var prof := PackedVector2Array([Vector2(-d * 0.5, 0), Vector2(d * 0.5, 0), Vector2(d * 0.5, 0.12), Vector2(0, rise + 0.12), Vector2(-d * 0.5, 0.12)])
-	MeshKit.extrude_into(soup(key), prof, w, Transform3D(Basis(), center + Vector3(0, h, 0)))   # ridge along X
-	bx(M_TRIM, center + Vector3(0, h + 0.02, -d * 0.5), Vector3(w + 0.1, 0.18, 0.06))
-	bx(M_TRIM, center + Vector3(0, h + 0.02, d * 0.5), Vector3(w + 0.1, 0.18, 0.06))
-	var gable := PackedVector2Array([Vector2(-2.5, 0), Vector2(2.5, 0), Vector2(0, rise)])
-	for x in [-2.42, 2.42]:
-		MeshKit.extrude_into(soup(M_SIDING if key != "CorrugatedRed" else "Corrugated"), gable, 0.18, Transform3D(Basis(Vector3.UP, 0.0), center + Vector3(x, h - 0.02, 0)))
+## A gable roof built the way it is built: two thin sheets meeting at the ridge (overhanging the eaves and the gable ends), a flat ceiling at the wall tops, a
+## frieze board that closes the gap between each eave wall and the sloping sheet, and the gable end wall in the SAME material as the walls (`wall_key`) filling the
+## triangle under the sheets. The ridge runs along X. `w` = sheet length (x), `d` = sheet span (z), `h` = wall height, `rise` = ridge height above the wall tops.
+const ROOF_T := 0.10
+func roof_under(z: float, d: float, rise: float) -> float:        ## height of a sheet's underside above the wall tops at depth z from the middle
+	return rise * (1.0 - absf(z) / (d * 0.5))
+
+func _gable_roof(center: Vector3, key: String, w: float, d: float, h: float, rise: float, wall_key := M_SIDING, ceil_key := M_DRYWALL, trim := Color(0.86, 0.84, 0.76)) -> void:
+	var sheet := PackedVector2Array([Vector2(-d * 0.5, 0), Vector2(0, rise), Vector2(d * 0.5, 0), Vector2(d * 0.5, ROOF_T), Vector2(0, rise + ROOF_T), Vector2(-d * 0.5, ROOF_T)])
+	MeshKit.extrude_into(soup(key), sheet, w, Transform3D(Basis(), center + Vector3(0, h, 0)))
+	# gable end walls: flush with the wall faces, up to the underside of the sheets (buried 2 cm into them so no light shows)
+	var zb := 2.5
+	var yb := roof_under(zb, d, rise) + 0.02
+	var gable := PackedVector2Array([Vector2(-zb, 0), Vector2(zb, 0), Vector2(zb, yb), Vector2(0, rise + 0.02), Vector2(-zb, yb)])
+	for x in [-2.4, 2.4]:
+		MeshKit.extrude_into(soup(wall_key), gable, 0.22, Transform3D(Basis(), center + Vector3(x, h, 0)))
+	# frieze: closes the gap between the top of the front and back walls and the sloping sheet above them
+	for sz in [-1.0, 1.0]:
+		bx(wall_key, center + Vector3(0, h + 0.1, sz * 2.35), Vector3(4.58, 0.2, 0.22))
+	# the ceiling at the wall tops (the attic above is closed and never seen)
+	bx(ceil_key, center + Vector3(0, h - 0.03, 0), Vector3(4.56, 0.06, 4.56))
+	# eave trim: a fascia along each eave edge under the sheet's edge, with the gutter on it; rake boards under the sheet ends; a ridge cap
+	for sz in [-1.0, 1.0]:
+		bx(M_TRIM, center + Vector3(0, h - 0.02, sz * (d * 0.5 - 0.02)), Vector3(w, 0.16, 0.04))
+		bx("SteelPlate", center + Vector3(0, h + 0.03, sz * (d * 0.5 + 0.035)), Vector3(w, 0.08, 0.07))     # the gutter, hung on the fascia
+	var slope := atan2(rise, d * 0.5)
+	var slope_len := sqrt(pow(d * 0.5, 2) + rise * rise)
+	for x in [-w * 0.5 + 0.02, w * 0.5 - 0.02]:
+		for sz in [-1.0, 1.0]:
+			var mid := Vector3(x, h + rise * 0.5 - 0.06, sz * d * 0.25)
+			MeshKit.box_into(soup(M_TRIM), Vector3.ZERO, Vector3(0.04, 0.12, slope_len), Vector2.ONE, Transform3D(Basis(Vector3.RIGHT, sz * slope), center + mid))
+	bx(M_TRIM, center + Vector3(0, h + rise + ROOF_T, 0), Vector3(w + 0.06, 0.08, 0.22))              # ridge cap: sunk 4 cm into the sheets
 
 func _sign(parent: Node3D, tex_key: String, pos: Vector3, size: Vector2, yaw := 0.0) -> void:
 	var q := QuadMesh.new()
@@ -369,56 +508,28 @@ func _sign(parent: Node3D, tex_key: String, pos: Vector3, size: Vector2, yaw := 
 
 func _office() -> void:
 	var c: Vector3 = game.OFFICE_POS
-	_walls(c, M_SIDING, M_DRYWALL)
-	_gable_roof(c, "CorrugatedRed", 5.6, 5.6, 2.8, 1.1)
+	_walls(c, M_SIDING, M_DRYWALL, 2.8, [["L", -0.35, 1.1, 1.3], ["L", 1.55, 1.1, 1.3], ["R", -1.45, 1.1, 1.3], ["R", 0.45, 1.1, 1.3]])
+	_gable_roof(c, "CorrugatedRed", 5.6, 5.6, 2.8, 1.1, M_SIDING, M_DRYWALL)
 	quad_flat(M_LINO, c, Vector2(4.6, 4.5), 0.0, 0.165)
 	_sign(root, "Sign_Office", c + Vector3(0, 2.5, -2.51), Vector2(2.2, 0.55), PI)
-	for z in [-0.35, 1.55]:
-		_window(c + Vector3(-2.52, 1.7, z), -PI * 0.5, 1.1, 1.3)
-	for z in [-1.45, 0.45]:
-		_window(c + Vector3(2.52, 1.7, z), PI * 0.5, 1.1, 1.3)
-	_window(c + Vector3(1.8, 1.7, 2.47), 0.0, 1.6, 1.4, false)
 	prop(P_WALL_LAMP, c + Vector3(1.0, 2.3, -2.5), PI)
 	light(c + Vector3(0, 2.4, 0.3), Color(1.0, 0.86, 0.62), 1.1, 6.0)
-	# interior: the management desk keeps its collision; the THE VEIL desk + computer sits on it
-	prop(P_DESK, c + Vector3(0, 0.16, 1.4), PI)
-	prop(P_CHAIR, c + Vector3(0.1, 0.16, 1.95), PI)
+	BuildingDetails.office_interior(self, c)                 # the desk with Walt's CRT computer, bookcase, maps, rug (the management desk collider is main's)
 	prop(P_FILING, c + Vector3(-1.95, 0.16, 1.85), PI * 0.5)
 	prop(P_DOCS, c + Vector3(-1.95, 0.16, 0.9), PI * 0.5)
-	_whiteboard(c + Vector3(-2.23, 1.45, -0.4))
 	prop(P_CLOCK, c + Vector3(1.4, 2.1, 2.2), PI)
 	prop(P_CALENDAR, c + Vector3(2.22, 1.4, 1.2), -PI * 0.5)
 	prop(P_WAITING, c + Vector3(1.85, 0.16, -0.6), -PI * 0.5)
 	solid("Office cabinets", c + Vector3(-1.95, 0.6, 1.4), Vector3(0.6, 1.2, 1.4))
 	# break area
 
-## The upgrade board: a whiteboard on the office's west wall (E to open the upgrades), with the price list scribbled
-## in marker, a pen tray and a magnet or two.
-func _whiteboard(at: Vector3) -> void:
-	bx("SteelPlate", at, Vector3(0.05, 1.18, 1.98))                                    # aluminium frame
-	MeshKit.inst(root, MeshKit.box(Vector3(0.03, 1.06, 1.86)), MeshKit.flat(Color(0.95, 0.96, 0.94)), at + Vector3(0.025, 0, 0))   # board face
-	bx("SteelPlate", at + Vector3(0.06, -0.58, 0), Vector3(0.1, 0.04, 1.2))            # marker tray
-	for k in range(4):
-		var col: Color = [Color(0.80, 0.18, 0.15), Color(0.18, 0.35, 0.75), Color(0.12, 0.12, 0.14), Color(0.20, 0.55, 0.25)][k]
-		MeshKit.inst(root, MeshKit.box(Vector3(0.02, 0.025, 0.14)), MeshKit.flat(col), at + Vector3(0.09, -0.555, -0.35 + k * 0.22))   # markers
-	for row in range(6):                                                              # scribbled price list
-		var w := 0.9 + 0.12 * float((row * 5) % 4)
-		var col2 := Color(0.14, 0.2, 0.45) if row % 2 == 0 else Color(0.12, 0.12, 0.14)
-		MeshKit.inst(root, MeshKit.box(Vector3(0.012, 0.035, w)), MeshKit.flat(col2), at + Vector3(0.045, 0.18 - row * 0.12, -0.3 + (w - 0.9) * 0.2))
-	_sign(root, "Sign_Upgrades", at + Vector3(0.05, 0.42, 0.0), Vector2(1.1, 0.27), PI * 0.5)
-	for z in [-0.78, 0.78]:
-		MeshKit.inst(root, MeshKit.box(Vector3(0.03, 0.06, 0.06)), MeshKit.flat(Color(0.80, 0.18, 0.15)), at + Vector3(0.055, 0.4, z))   # magnets
-
 ## The player's small house by the garage: a bed to sleep in once the day is done (see main.try_sleep).
 func _home() -> void:
 	var c: Vector3 = game.HOME_POS
-	_walls(c, M_SIDING, M_DRYWALL)
+	_walls(c, M_SIDING, M_DRYWALL, 2.8, [["R", -1.45, 1.1, 1.3], ["R", 0.45, 1.1, 1.3], ["L", 0.55, 1.1, 1.3]])
 	_gable_roof(c, "Corrugated", 5.6, 5.6, 2.8, 1.0)
 	quad_flat(M_LINO, c, Vector2(4.6, 4.5), 0.0, 0.165)
 	_sign(root, "Sign_Home", c + Vector3(0, 2.5, -2.51), Vector2(1.4, 0.35), PI)
-	for z in [-1.45, 0.45]:
-		_window(c + Vector3(2.52, 1.7, z), PI * 0.5, 1.1, 1.3)
-	_window(c + Vector3(-2.52, 1.7, 0.55), -PI * 0.5, 1.1, 1.3)
 	prop(P_WALL_LAMP, c + Vector3(-1.0, 2.3, -2.5), PI)
 	light(c + Vector3(0, 2.4, 0.3), Color(1.0, 0.84, 0.58), 1.0, 6.0)
 	# bed in the back-left corner (collision body "Bed" is built by main), bedside table with a lamp
@@ -431,13 +542,28 @@ func _home() -> void:
 	MeshKit.inst(root, MeshKit.frustum(0.09, 0.07, 0.22), MeshKit.flat(Color(1.0, 0.9, 0.6), 1.2), c + Vector3(-0.35, 0.6, 2.05))
 	light(c + Vector3(-0.35, 0.95, 2.0), Color(1.0, 0.85, 0.55), 0.7, 3.0)
 	prop(P_CLOCK, c + Vector3(1.4, 2.1, 2.2), PI)
-	prop(P_SHELF, c + Vector3(1.9, 0.16, 1.5), -PI * 0.5)
-	prop(P_BOXES, c + Vector3(1.6, 0.16, -1.2), 0.4)
+	BuildingDetails.home_interior(self, c)
+
+## The tool shed: its own little building for upgrading the player's tools and vehicles. The workbench stands against the back wall
+## (built by main), shelves and a toolchest sit against the side walls, and the doorway and the floor in front of it stay clear.
+func _toolshed() -> void:
+	var c: Vector3 = game.TOOLSHED_POS
+	_walls(c, M_INDUSTRIAL, M_DRYWALL, 2.8, [["L", -0.6, 1.0, 1.2], ["L", 0.9, 1.0, 1.2], ["R", -0.6, 1.0, 1.2], ["R", 0.9, 1.0, 1.2]])
+	_gable_roof(c, "Corrugated", 5.6, 5.6, 2.8, 0.9, M_INDUSTRIAL, M_DRYWALL)
+	quad_flat(M_LINO, c, Vector2(4.6, 4.5), 0.0, 0.165)
+	_sign(root, "Sign_Upgrades", c + Vector3(0, 2.5, -2.51), Vector2(1.6, 0.4), PI)
+	prop(P_WALL_LAMP, c + Vector3(1.0, 2.3, -2.5), PI)
+	light(c + Vector3(0, 2.4, 0.2), Color(1.0, 0.88, 0.66), 1.1, 6.0)
+	prop(P_SHELF, c + Vector3(-2.0, 0.16, 0.3), PI * 0.5)
+	prop(P_BOXES, c + Vector3(1.9, 0.16, 0.3), -PI * 0.5)
+	solid("Tool shed shelving", c + Vector3(-2.0, 0.9, 0.3), Vector3(0.6, 1.8, 1.4))
+	solid("Tool shed boxes", c + Vector3(1.9, 0.5, 0.3), Vector3(0.7, 1.0, 1.0))
+	BuildingDetails.workshop(self, c)
 
 func _shed() -> void:
 	var c: Vector3 = game.SHED_POS
 	_walls(c, "Corrugated", M_BASEMENT)
-	_gable_roof(c, "CorrugatedRed", 5.6, 5.6, 2.8, 0.7)
+	_gable_roof(c, "CorrugatedRed", 5.6, 5.6, 2.8, 0.7, "Corrugated", M_BASEMENT)
 	quad_flat(M_BASEMENT, c, Vector2(4.6, 4.5), 0.0, 0.165)
 	bx("Corrugated", c + Vector3(0, 2.45, -2.42), Vector3(1.5, 0.7, 0.06))                # rolled-up door
 	bx("SteelPlate", c + Vector3(0, 2.82, -2.45), Vector3(1.6, 0.14, 0.16))
@@ -449,93 +575,312 @@ func _shed() -> void:
 	solid("Shed shelving", c + Vector3(-1.9, 0.9, 1.4), Vector3(0.6, 1.8, 1.4))
 	solid("Shed shelving", c + Vector3(1.9, 0.9, 1.4), Vector3(0.6, 1.8, 1.4))
 	light(c + Vector3(0, 2.4, 0), Color(0.95, 0.9, 0.75), 0.8, 5.0)
+	BuildingDetails.storage_shed(self, c)
 
 ## Open-front equipment garage over the parking bays: steel frame, corrugated walls and roof,
 ## workbench, shelving and clutter along the walls (clear of the bays).
 var garage_roof: MeshInstance3D
 
+## Height of the garage roof's underside at depth z: a single slope falling from 6.5 m at the open front to 6.0 m at the back wall (the wall's own height).
+func garage_under(z: float, z0: float, z1: float) -> float:
+	return 6.5 - 0.5 * (z - z0) / (z1 - z0)
+
 func _garage() -> void:
-	var x0 := -4.7
-	var x1 := 14.5
+	var ox: float = game.GARAGE_DX
+	var x0 := -4.7 + ox
+	var x1 := 14.5 + ox
 	var z0 := 14.9
 	var z1 := 22.4
 	var cx := (x0 + x1) * 0.5
 	var w := x1 - x0
 	# The back wall has a big service door (see scripts/delivery.gd): deliveries and new hires come in through it.
-	var dx0: float = QuarryDelivery.DOOR_X - QuarryDelivery.DOOR_W * 0.5
-	var dx1: float = QuarryDelivery.DOOR_X + QuarryDelivery.DOOR_W * 0.5
+	var gdx: float = QuarryDelivery.DOOR_X + ox
+	var dx0: float = gdx - QuarryDelivery.DOOR_W * 0.5
+	var dx1: float = gdx + QuarryDelivery.DOOR_W * 0.5
 	for seg in [[x0, dx0], [dx1, x1]]:
 		var sc: float = (float(seg[0]) + float(seg[1])) * 0.5
 		var sw: float = float(seg[1]) - float(seg[0])
 		solid("Garage back wall", Vector3(sc, 2.0, z1), Vector3(sw, 4.0, 0.25))
-		bx("Corrugated", Vector3(sc, 3.0, z1), Vector3(sw, 6.0, 0.2))
+		bx("Corrugated", Vector3(sc, 3.01, z1), Vector3(sw, 6.02, 0.2))
 		bx(M_FOUNDATION, Vector3(sc, 0.2, z1), Vector3(sw + 0.1, 0.4, 0.3))
-	bx("Corrugated", Vector3(QuarryDelivery.DOOR_X, 5.0, z1), Vector3(QuarryDelivery.DOOR_W + 0.4, 2.0, 0.2))   # wall over the door
+	bx("Corrugated", Vector3(gdx, 5.0, z1), Vector3(QuarryDelivery.DOOR_W + 0.4, 2.0, 0.2))   # wall over the door
 	for dxp in [dx0 - 0.1, dx1 + 0.1]:
 		bx("SteelGreen", Vector3(dxp, 3.0, z1 + 0.02), Vector3(0.25, 6.0, 0.34))
-	bx("Hazard", Vector3(QuarryDelivery.DOOR_X, 3.65, z1 - 0.12), Vector3(QuarryDelivery.DOOR_W, 0.16, 0.04))
+	bx("Hazard", Vector3(gdx, 3.65, z1 - 0.12), Vector3(QuarryDelivery.DOOR_W, 0.16, 0.04))
 	solid("Garage wall", Vector3(x0, 2.0, (z0 + z1) * 0.5), Vector3(0.25, 4.0, z1 - z0))
 	solid("Garage wall", Vector3(x1, 2.0, (z0 + z1) * 0.5), Vector3(0.25, 4.0, z1 - z0))
-	bx("Corrugated", Vector3(x0, 3.0, (z0 + z1) * 0.5), Vector3(0.2, 6.0, z1 - z0))
-	bx("Corrugated", Vector3(x1, 3.0, (z0 + z1) * 0.5), Vector3(0.2, 6.0, z1 - z0))
+	# the side walls follow the roof line exactly (their tops are the roof's underside, buried 2 cm in it): no gap under the sheet, nothing poking through
+	var wall_prof := PackedVector2Array([Vector2(z0, 0.0), Vector2(z1, 0.0), Vector2(z1, garage_under(z1, z0, z1) + 0.02), Vector2(z0, garage_under(z0, z0, z1) + 0.02)])
 	for x in [x0, x1]:
+		MeshKit.extrude_into(soup("Corrugated"), wall_prof, 0.2, Transform3D(Basis(), Vector3(x, 0, 0)))
 		bx(M_FOUNDATION, Vector3(x, 0.2, (z0 + z1) * 0.5), Vector3(0.3, 0.4, z1 - z0))
-	# steel frame: front columns, I-beam, roof trusses
+	# steel frame: a header beam across the open front with its top against the roof, four columns standing on concrete footings under it, and a sloping rafter
+	# above each column that runs from the header to the back wall along the roof's underside
+	var beam_top := garage_under(z0 + 0.1, z0, z1)
+	var beam_h := 0.5
+	var col_h := beam_top - beam_h                                                      # columns stop at the underside of the header
 	for x in [x0, x0 + w / 3.0, x0 + 2.0 * w / 3.0, x1]:
-		bx("SteelGreen", Vector3(x, 3.25, z0 + 0.1), Vector3(0.22, 6.5, 0.22))
-		bx("SteelGreen", Vector3(x, 6.35, (z0 + z1) * 0.5), Vector3(0.18, 0.3, z1 - z0))   # truss
-	bx("SteelGreen", Vector3(cx, 6.45, z0 + 0.1), Vector3(w + 0.3, 0.35, 0.3))
-	var roof := PackedVector2Array([Vector2(z0 - 0.6, 6.6), Vector2(z1 + 0.3, 6.15), Vector2(z1 + 0.3, 6.27), Vector2(z0 - 0.6, 6.72)])
+		bx("SteelGreen", Vector3(x, col_h * 0.5, z0 + 0.1), Vector3(0.22, col_h, 0.22))
+		bx(M_FOUNDATION, Vector3(x, 0.1, z0 + 0.1), Vector3(0.46, 0.2, 0.46))
+		var slope := atan2(garage_under(z0 + 0.1, z0, z1) - garage_under(z1 - 0.1, z0, z1), (z1 - 0.1) - (z0 + 0.1))
+		var run := (z1 - 0.1) - (z0 + 0.1)
+		var rlen := sqrt(run * run + pow(garage_under(z0 + 0.1, z0, z1) - garage_under(z1 - 0.1, z0, z1), 2))
+		var mz := (z0 + z1) * 0.5
+		MeshKit.box_into(soup("SteelGreen"), Vector3.ZERO, Vector3(0.18, 0.18, rlen), Vector2.ONE, Transform3D(Basis(Vector3.RIGHT, slope), Vector3(x, garage_under(mz, z0, z1) - 0.09, mz)))
+	bx("SteelGreen", Vector3(cx, beam_top - beam_h * 0.5, z0 + 0.1), Vector3(w + 0.3, beam_h, 0.3))
+	var roof := PackedVector2Array([Vector2(z0 - 0.6, garage_under(z0 - 0.6, z0, z1)), Vector2(z1 + 0.3, garage_under(z1 + 0.3, z0, z1)),
+		Vector2(z1 + 0.3, garage_under(z1 + 0.3, z0, z1) + 0.12), Vector2(z0 - 0.6, garage_under(z0 - 0.6, z0, z1) + 0.12)])
 	var roof_soup := MeshKit.Soup.new()
 	MeshKit.extrude_into(roof_soup, roof, w + 0.6, Transform3D(Basis(), Vector3(cx, 0, 0)))
 	garage_roof = MeshKit.inst(root, roof_soup.mesh(), _material("Corrugated"))   # its own node: hidden while a vehicle is driven inside
-	bx("Hazard", Vector3(cx, 6.45, z0 - 0.07), Vector3(w + 0.3, 0.12, 0.02))
-	_sign(root, "Sign_Garage", Vector3(cx, 6.95, z0 - 0.02), Vector2(4.0, 0.5), PI)
+	bx("Hazard", Vector3(cx, beam_top - beam_h + 0.07, z0 - 0.06), Vector3(w + 0.3, 0.1, 0.02))
+	_sign(root, "Sign_Garage", Vector3(cx, beam_top - 0.2, z0 - 0.07), Vector2(4.0, 0.36), PI)
 	_sign(root, "Sign_Safety", Vector3(x0 - 0.13, 2.6, z0 + 1.6), Vector2(1.5, 0.5), -PI * 0.5)
 	# workshop along the walls
 	prop(P_WORKBENCH, Vector3(x0 + 0.55, 0.0, 19.6), PI * 0.5)
 	prop(P_TOOLBOX, Vector3(x0 + 0.5, 0.95, 19.2), PI * 0.5)
 	prop(P_SHELF, Vector3(x0 + 0.4, 0.0, 21.5), PI * 0.5)
-	prop(P_SHELF, Vector3(11.8, 0.0, z1 - 0.4), PI)
-	prop(P_SHELF, Vector3(5.2, 0.0, z1 - 0.4), PI)
-	prop(P_ELEC, Vector3(9.8, 0.0, z1 - 0.35), PI)
-	prop(P_BOXES, Vector3(14.0, 0.0, 21.6), -PI * 0.5)
-	prop(P_BIN, Vector3(14.0, 0.0, 17.2), -PI * 0.5)
+	prop(P_SHELF, Vector3(11.8 + ox, 0.0, z1 - 0.4), PI)
+	prop(P_SHELF, Vector3(5.2 + ox, 0.0, z1 - 0.4), PI)
+	prop(P_ELEC, Vector3(9.8 + ox, 0.0, z1 - 0.35), PI)
+	prop(P_BOXES, Vector3(14.0 + ox, 0.0, 21.6), -PI * 0.5)
+	prop(P_BIN, Vector3(14.0 + ox, 0.0, 17.2), -PI * 0.5)
 	prop(P_CONE, Vector3(x0 + 0.6, 0.0, 16.8))
 	prop(P_CONE, Vector3(x0 + 1.0, 0.0, 17.2))
 	for k in range(3):                                                                   # oil drums
-		MeshKit.frustum_into(soup("PaintRed" if k != 1 else "SteelGreen"), Vector3(13.7 - 0.6 * (k % 2), 0, 19.0 + 0.62 * k), 0.29, 0.29, 0.88, 8)
+		MeshKit.frustum_into(soup("PaintRed" if k != 1 else "SteelGreen"), Vector3(13.7 + ox - 0.6 * (k % 2), 0, 19.0 + 0.62 * k), 0.29, 0.29, 0.88, 8)
 	solid("Garage shelving", Vector3((dx1 + x1) * 0.5, 0.9, z1 - 0.45), Vector3(x1 - dx1 - 0.4, 1.8, 0.6))       # behind the bays, clear of the door
 	solid("Garage workbench", Vector3(x0 + 0.5, 0.5, 20.2), Vector3(0.75, 1.0, 3.6))
-	solid("Garage drums", Vector3(13.6, 0.45, 19.6), Vector3(0.9, 0.9, 1.9))
+	solid("Garage drums", Vector3(13.6 + ox, 0.45, 19.6), Vector3(0.9, 0.9, 1.9))
 	light(Vector3(cx - 5, 5.6, 19.0), Color(0.9, 0.95, 1.0), 1.2, 9.0)
 	light(Vector3(cx + 5, 5.6, 19.0), Color(0.9, 0.95, 1.0), 1.2, 9.0)
 
-func _stations() -> void:
-	# Sales booth on the selling-station footprint (2.2 x 1.7 x 1.25 at -7, 10).
-	var s := Vector3(-7, 0, 10)
-	bx(M_WOOD, s + Vector3(0, 1.08, 0), Vector3(2.3, 0.08, 1.35))
-	bx("SteelGreen", s + Vector3(0, 0.52, 0), Vector3(2.2, 1.04, 1.25))
-	bx("Hazard", s + Vector3(0, 0.08, -0.63), Vector3(2.2, 0.16, 0.02))
-	bx("SteelPlate", s + Vector3(-0.6, 1.25, 0.2), Vector3(0.4, 0.26, 0.35), 0.2)        # cash register
-	bx("SteelPlate", s + Vector3(0.6, 1.14, 0.0), Vector3(0.6, 0.05, 0.5))               # weigh scale
-	for x in [-1.0, 1.0]:
-		bx("SteelGreen", s + Vector3(x, 1.75, 0.55), Vector3(0.1, 1.3, 0.1))
-	bx("CorrugatedRed", s + Vector3(0, 2.45, 0.15), Vector3(2.7, 0.08, 1.8), 0.0)
-	_sign(root, "Sign_Sales", s + Vector3(0, 2.66, -0.76), Vector2(1.6, 0.4), PI)
-	# Machinery order kiosk (1.4 x 1.5 x 1.0 at -2, 10).
-	var k := Vector3(-2, 0, 10)
-	bx("SteelPlate", k + Vector3(0, 0.62, 0), Vector3(1.4, 1.24, 1.0), 0.0, Vector2(0.92, 0.8))
-	var screen := PackedVector2Array([Vector2(-0.45, 1.24), Vector2(0.4, 1.24), Vector2(0.4, 1.36), Vector2(-0.45, 1.56)])
-	MeshKit.extrude_into(soup("SteelGreen"), screen, 1.2, Transform3D(Basis(), k))
-	bx("SteelGreen", k + Vector3(0.62, 1.6, 0.42), Vector3(0.08, 1.4, 0.08))
-	_sign(root, "Sign_Orders", k + Vector3(0.62, 2.4, 0.37), Vector2(1.0, 0.5), PI)
-	var glow := MeshKit.inst(root, QuadMesh.new(), MeshKit.flat(Color(0.35, 0.75, 0.6), 1.2), k + Vector3(0, 1.43, -0.27), Vector3(-0.5, PI, 0))
-	glow.scale = Vector3(0.8, 0.28, 1)
+## The operations yard and the quarry are two places. The yard is grey gravel ground inside a fence along its north edge; the only way
+## out to the quarry is the gate in the middle of that fence, which opens onto a gravel haul road running north into Area 1. Outside
+## the fence the ground is raw quarry dirt. The fence has colliders (so nothing walks or drives through it) and a gap for the gate.
+const FENCE_Z := -6.35
+const GATE_HALF := 4.8
+func _yard_boundary() -> void:
+	if game.blueprint:
+		_yard_boundary_blueprint()
+		return
+	var hub: Rect2 = game.hub_rect()
+	quad_flat(M_GRAVEL, Vector3(hub.get_center().x, 0, hub.get_center().y), hub.size, 0.0, 0.068)                    # the yard's own ground
+	quad_flat(M_GRAVEL, Vector3(0, 0, FENCE_Z - 11.0), Vector2(7.0, 22.0), 0.0, 0.066)              # the haul road beyond the gate
+	var x0 := hub.position.x
+	var x1 := hub.end.x
+	for side in [-1.0, 1.0]:
+		var a: float = GATE_HALF if side > 0.0 else x0
+		var b: float = x1 if side > 0.0 else -GATE_HALF
+		solid("Yard fence", Vector3((a + b) * 0.5, 0.7, FENCE_Z), Vector3(b - a, 1.4, 0.2))
+		var x: float = a
+		while x <= b + 0.01:
+			bx("SteelPlate", Vector3(x, 0.7, FENCE_Z), Vector3(0.14, 1.4, 0.14))                         # posts every 3 m
+			x += 3.0
+		bx(M_WOOD, Vector3((a + b) * 0.5, 1.15, FENCE_Z), Vector3(b - a, 0.07, 0.07))                    # two rails
+		bx(M_WOOD, Vector3((a + b) * 0.5, 0.65, FENCE_Z), Vector3(b - a, 0.07, 0.07))
+	for side in [-1.0, 1.0]:                                                                                # the gate: two tall posts with hazard bands, a lintel and the sign
+		bx("SteelGreen", Vector3(side * GATE_HALF, 1.7, FENCE_Z), Vector3(0.4, 3.4, 0.4))
+		bx("Hazard", Vector3(side * GATE_HALF, 0.55, FENCE_Z - 0.21), Vector3(0.4, 0.8, 0.02), PI)
+	bx("SteelGreen", Vector3(0, 3.25, FENCE_Z), Vector3(GATE_HALF * 2.0 + 0.4, 0.3, 0.3))
+	_sign(root, "Sign_Safety", Vector3(0, 3.25, FENCE_Z - 0.17), Vector2(2.6, 0.85), PI)
+	_sign(root, "Sign_Safety", Vector3(0, 3.25, FENCE_Z + 0.17), Vector2(2.6, 0.85), 0.0)
+
+## A fence run between two points on the ground (x, z): collision box, steel posts every 3 m and two rails. Industrial fencing, not walls.
+func _fence_line(a: Vector2, b: Vector2, collide := true, height := 1.4) -> void:
+	var d := b - a
+	var len := d.length()
+	if len < 0.2:
+		return
+	var yaw := atan2(d.x, d.y) - PI * 0.5            # the box's long axis (x) along the line
+	var c := (a + b) * 0.5
+	if collide:
+		solid("Yard fence", Vector3(c.x, height * 0.5, c.y), Vector3(len, height, 0.2), -atan2(d.y, d.x))
+	var n := int(ceil(len / 3.0))
+	for i in range(n + 1):
+		var p := a + d * (float(i) / float(n))
+		bx("SteelPlate", Vector3(p.x, height * 0.5, p.y), Vector3(0.14, height, 0.14))
+	var ang := -atan2(d.y, d.x)
+	bx(M_WOOD, Vector3(c.x, height * 0.82, c.y), Vector3(len, 0.07, 0.07), ang)
+	bx(M_WOOD, Vector3(c.x, height * 0.46, c.y), Vector3(len, 0.07, 0.07), ang)
+
+func _pads() -> void:
+	var ox: float = game.GARAGE_DX
+	quad_flat(M_CONCRETE, Vector3(5.0 + ox, 0, 18.7), Vector2(19.6, 7.6), 0.0, 0.075)         # garage slab
+	quad_flat(M_CONCRETE, game.OFFICE_POS, Vector2(6.4, 6.4), 0.0, 0.075)
+	quad_flat(M_CONCRETE, game.SHED_POS, Vector2(6.0, 6.0), 0.0, 0.075)
+	quad_flat(M_CONCRETE, game.TOOLSHED_POS, Vector2(6.0, 6.0), 0.0, 0.075)
+	quad_flat(M_CONCRETE, game.HOME_POS, Vector2(6.0, 6.0), 0.0, 0.075)
+	for slot in game.fleet.cfg.get("parking", []):                                        # painted bay lines
+		for side in [-1.4, 1.4]:
+			quad_flat("Hazard", Vector3(float(slot[0]) + side, 0, float(slot[2])), Vector2(0.12, 4.2), 0.0, 0.115)
+
+## The blueprint world's surroundings: ground beside the yard, the yard's roads, the quarry's industrial fence, the mountain range to the north,
+## and the mountain the west tunnel runs into. (The quarry's own surface is drawn by the pit zone; forests by the landscape.)
+func _blueprint_world() -> void:
+	var grass := "res://THE_VEIL_ASSETS_V2/Materials_Godot/Ground/M_Grnd_GrassDry.tres"     # dry grass around the property, bare soil inside the quarry fence
+	quad_flat(grass, Vector3(0, 0, 36.0), Vector2(400.0, 88.0), 0.0, 0.02)
+	quad_flat(grass, Vector3(-180.0, 0, -58.0), Vector2(40.0, 100.0), 0.0, 0.02)
+	quad_flat(grass, Vector3(180.0, 0, -58.0), Vector2(40.0, 100.0), 0.0, 0.02)
+	quad_flat(grass, Vector3(0, 0, -176.0), Vector2(420.0, 134.0), 0.0, 0.02)          # the land beyond the quarry up to the mountain range (no sky showing through)
+	_land_detail()
+	_pads()
+	# yard roads: the central road from the quarry gate, the cross road, the west road down to the service lane behind the garage, the lane itself
+	quad_flat(M_ASPHALT, Vector3(0, 0, 2.0), Vector2(7.0, 20.0), 0.0, 0.071)
+	quad_flat(M_ASPHALT, Vector3(0, 0, 11.5), Vector2(47.0, 6.0), 0.0, 0.071)
+	quad_flat(M_ASPHALT, Vector3(-19.5, 0, 20.5), Vector2(6.0, 18.0), 0.0, 0.071)
+	quad_flat(M_ASPHALT, Vector3(-6.75, 0, 25.4), Vector2(33.5, 5.0), 0.0, 0.071)
+	for z in [-5.0, 2.0, 9.0]:                                                           # centre dashes on the gate road
+		quad_flat("Hazard", Vector3(0, 0, z), Vector2(0.16, 2.0), 0.0, 0.074)
+	# the quarry's industrial fence (the south side, with the central gate, is _yard_boundary)
+	var fx := 126.0
+	var fz0 := -108.0
+	var fz1 := -8.0
+	_fence_line(Vector2(-fx, fz1), Vector2(-fx, fz0), false, 2.0)
+	_fence_line(Vector2(fx, fz1), Vector2(fx, fz0), false, 2.0)
+	_fence_line(Vector2(-fx, fz0), Vector2(fx, fz0), false, 2.0)
+	# the mountain range to the north: not interactable, only seen
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5150
+	var rs := MeshKit.Soup.new()
+	for i in range(22):
+		var x := -200.0 + float(i) * 19.5 + rng.randf_range(-6.0, 6.0)
+		var h := rng.randf_range(26.0, 52.0) * (1.0 - 0.45 * absf(x) / 220.0)
+		MeshKit.rock_into(rs, Vector3(x, -2.0, rng.randf_range(-170.0, -140.0)), Vector3(rng.randf_range(44.0, 70.0), h, rng.randf_range(36.0, 52.0)), 400 + i, 4, 8)
+	for i in range(14):
+		var x2 := -190.0 + float(i) * 29.0 + rng.randf_range(-8.0, 8.0)
+		MeshKit.rock_into(rs, Vector3(x2, -2.0, rng.randf_range(-128.0, -118.0)), Vector3(rng.randf_range(30.0, 46.0), rng.randf_range(8.0, 15.0), rng.randf_range(16.0, 24.0)), 500 + i, 3, 7)
+	var rock_mat := _mountain_material()
+	MeshKit.inst(root, rs.mesh(), rock_mat).name = "NorthRange"
+	# the west mountain with the tunnel: rock masses beside and above the tunnel (its own walls and roof are built by the delivery system)
+	var ms := MeshKit.Soup.new()
+	MeshKit.rock_into(ms, Vector3(-62.0, -1.0, 6.0), Vector3(74.0, 26.0, 40.0), 611, 4, 8)
+	MeshKit.rock_into(ms, Vector3(-66.0, -1.0, 52.0), Vector3(80.0, 30.0, 50.0), 612, 4, 8)
+	MeshKit.rock_into(ms, Vector3(-38.0, 5.2, 25.4), Vector3(34.0, 12.0, 16.0), 613, 3, 7)
+	MeshKit.rock_into(ms, Vector3(-86.0, -1.0, 27.0), Vector3(40.0, 20.0, 30.0), 614, 3, 7)
+	MeshKit.inst(root, ms.mesh(), rock_mat).name = "TunnelMountain"
+
+## The strata rock of the mountains, a touch darker and warmer than the quarry cliffs so the range reads as distant hills rather than pale boulder piles.
+func _mountain_material() -> Material:
+	var base := MeshKit.mat("CliffStrata")
+	if base is StandardMaterial3D:
+		var m := (base as StandardMaterial3D).duplicate() as StandardMaterial3D
+		m.albedo_color = Color(0.66, 0.58, 0.48)
+		return m
+	return base
+
+## Scatter on the land around the property: grass tufts, dark and pale patches, stones and pebbles, drawn as four instanced batches (one draw call each).
+## Kept off the yard, the roads, the quarry and the tunnel mouth.
+func _land_detail() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var tuft := MeshKit.Soup.new()
+	for bl in range(7):
+		var a := rng.randf() * TAU
+		MeshKit.frustum_into(tuft, Vector3(cos(a) * rng.randf_range(0.05, 0.45), 0.0, sin(a) * rng.randf_range(0.05, 0.45)), 0.08, 0.008, rng.randf_range(0.4, 0.95), 4)
+	var stone := MeshKit.Soup.new()
+	MeshKit.rock_into(stone, Vector3.ZERO, Vector3(1.0, 0.6, 1.0), 31, 3, 6)
+	var pebbles := MeshKit.Soup.new()
+	for pk in range(5):
+		MeshKit.rock_into(pebbles, Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6)), Vector3(0.25, 0.15, 0.22), 50 + pk, 2, 5)
+	var patch := MeshKit.Soup.new()
+	for k in range(9):
+		var a0 := float(k) / 9.0 * TAU
+		var a1 := float(k + 1) / 9.0 * TAU
+		patch.tri(Vector3.ZERO, Vector3(sin(a0) * (1.0 + 0.25 * sin(a0 * 3.0)), 0.0, cos(a0) * (1.0 + 0.25 * sin(a0 * 3.0))), Vector3(sin(a1) * (1.0 + 0.25 * sin(a1 * 3.0)), 0.0, cos(a1) * (1.0 + 0.25 * sin(a1 * 3.0))))
+	var hub: Rect2 = game.hub_rect()
+	# kind: [mesh, base colour, spread, count, scale range, lift]
+	var kinds := [
+		[tuft.mesh(), Color(0.56, 0.58, 0.3), 0.22, 900, Vector2(0.8, 1.7), 0.0],
+		[patch.mesh(), Color(0.5, 0.42, 0.27), 0.16, 260, Vector2(1.2, 3.2), 0.03],
+		[stone.mesh(), Color(0.6, 0.57, 0.5), 0.22, 150, Vector2(0.6, 1.6), -0.05],
+		[pebbles.mesh(), Color(0.55, 0.5, 0.42), 0.25, 260, Vector2(0.9, 1.8), 0.0],
+	]
+	for ki in range(kinds.size()):
+		var kd: Array = kinds[ki]
+		var xfs: Array = []
+		var tints: Array = []
+		var tries := 0
+		while xfs.size() < int(kd[3]) and tries < 6000:
+			tries += 1
+			var p := Vector2(rng.randf_range(-196.0, 196.0), rng.randf_range(-112.0, 78.0))
+			if p.x > -131.0 and p.x < 131.0 and p.y > -112.0 and p.y < -4.0:
+				continue                       # inside / at the quarry fence
+			if hub.grow(4.0).has_point(p) or (p.x > -70.0 and p.x < -20.0 and p.y > 16.0 and p.y < 36.0):
+				continue                       # the yard, and the service lane + tunnel approach
+			if p.x > 24.0 and p.x < 56.0 and p.y > -4.0 and p.y < 30.0:
+				continue                       # the east extension
+			var sc: float = rng.randf_range(float(kd[4].x), float(kd[4].y))
+			var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(sc, sc if ki != 1 else 1.0, sc))
+			xfs.append(Transform3D(basis, Vector3(p.x, float(kd[5]), p.y)))
+			var bc: Color = kd[1]
+			var f := rng.randf_range(1.0 - float(kd[2]), 1.0 + float(kd[2]))
+			tints.append(Color(clampf(bc.r * f, 0.0, 1.0), clampf(bc.g * f, 0.0, 1.0), clampf(bc.b * f, 0.0, 1.0)))
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = kd[0]
+		mm.instance_count = xfs.size()
+		for q in range(xfs.size()):
+			mm.set_instance_transform(q, xfs[q])
+			mm.set_instance_color(q, tints[q])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.name = "LandDetail%d" % ki
+		mmi.material_override = QuarryFormation._decor_material()
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 140.0
+		root.add_child(mmi)
+
+## The blueprint yard's dressing: a few lamps, the dumpster and cones, drums by the garage. (The old yard's scatter of mounds, scree and brush
+## is gone: the yard is gravel and buildings; everything green lives in the quarry and the forest.)
+func _site_props_blueprint() -> void:
+	for p in [Vector3(-21.0, 0, 8.0), Vector3(21.0, 0, 22.0), Vector3(-4.0, 0, 27.6), Vector3(21.0, 0, 2.0)]:
+		prop(P_POLE, p, 0.0)
+		solid("Light pole", p + Vector3(0, 2.0, 0), Vector3(0.35, 4.0, 0.35))
+		light(p + Vector3(0, 6.0, 0), Color(1.0, 0.82, 0.55), 1.4, 14.0)
+	prop(P_DUMPSTER, Vector3(9.5, 0, 24.2), PI * 0.5)
+	solid("Dumpster", Vector3(9.5, 0.65, 24.2), Vector3(1.2, 1.3, 2.0))
+	for p in [Vector3(-5.6, 0, -6.6), Vector3(5.6, 0, -6.6), Vector3(-12.0, 0, 25.0)]:
+		prop(P_CONE, p)
+	prop(P_BARRIER, Vector3(-13.5, 0, 9.0), 0.2)
+	prop(P_JUNCTION, Vector3(-21.8, 0.9, 14.0), -PI * 0.5)
+	prop(P_GRAVEL, Vector3(21.0, 0, 6.0), 0.0, 1.0)
+
+## The blueprint yard's boundary: the fence along the quarry's whole south edge (252 m, with the one central vehicle gate), the yard's own west,
+## east and south fences (gaps: the tunnel gate in the west, the east extension's gate), the yard's gravel and the gate posts.
+func _yard_boundary_blueprint() -> void:
+	var hub: Rect2 = game.hub_rect()
+	quad_flat(M_GRAVEL, Vector3(hub.get_center().x, 0, hub.get_center().y), hub.size, 0.0, 0.068)
+	quad_flat(M_GRAVEL, Vector3(0, 0, -16.0), Vector2(7.0, 16.0), 0.0, 0.066)                  # the road onto the quarry surface
+	var fz := -8.0
+	var fx := 126.0
+	_fence_line(Vector2(-fx, fz), Vector2(-GATE_HALF, fz), true, 2.0)
+	_fence_line(Vector2(GATE_HALF, fz), Vector2(fx, fz), true, 2.0)
+	var x0 := hub.position.x
+	var x1 := hub.end.x
+	var z1 := hub.end.y
+	_fence_line(Vector2(x0, fz), Vector2(x0, 21.3), true, 1.6)               # west, down to the tunnel gate
+	_fence_line(Vector2(x0, z1), Vector2(x1, z1), true, 1.6)                 # south
+	_fence_line(Vector2(x1, fz), Vector2(x1, z1), true, 1.6)                 # east: ONE closed fence. The old gate at z 9..15 led out to open woodland with nothing in it
+	# the old gap is a locked service gate now: two posts, a hazard-striped panel and a sign, with the fence's collider behind it
+	for gz in [9.0, 15.0]:
+		bx("SteelGreen", Vector3(x1, 1.5, gz), Vector3(0.3, 3.0, 0.3))
+	bx("Hazard", Vector3(x1, 1.2, 12.0), Vector3(0.08, 1.2, 5.6))
+	bx("SteelGreen", Vector3(x1, 2.4, 12.0), Vector3(0.12, 0.12, 5.8))
+	_sign(root, "Sign_Safety", Vector3(x1 + 0.1, 1.7, 12.0), Vector2(2.0, 0.65), PI * 0.5)
+	_sign(root, "Sign_Safety", Vector3(x1 - 0.1, 1.7, 12.0), Vector2(2.0, 0.65), -PI * 0.5)
+	for side in [-1.0, 1.0]:
+		bx("SteelGreen", Vector3(side * GATE_HALF, 1.7, fz), Vector3(0.4, 3.4, 0.4))
+		bx("Hazard", Vector3(side * GATE_HALF, 0.55, fz - 0.21), Vector3(0.4, 0.8, 0.02), PI)
+	bx("SteelGreen", Vector3(0, 3.25, fz), Vector3(GATE_HALF * 2.0 + 0.4, 0.3, 0.3))
+	_sign(root, "Sign_Safety", Vector3(0, 3.25, fz - 0.17), Vector2(2.6, 0.85), PI)
+	_sign(root, "Sign_Safety", Vector3(0, 3.25, fz + 0.17), Vector2(2.6, 0.85), 0.0)
 
 func _site_props() -> void:
-	prop(P_DUMPSTER, Vector3(-19.0, 0, 6.5), PI * 0.5)
-	solid("Dumpster", Vector3(-19.0, 0.65, 6.5), Vector3(1.2, 1.3, 2.0))
+	# Phase 1: the dumpster stands clear of Grandpa's truck (parked at x -21, z 5), which it used to touch
+	prop(P_DUMPSTER, Vector3(-16.6, 0, 6.5), PI * 0.5)
+	solid("Dumpster", Vector3(-16.6, 0.65, 6.5), Vector3(1.2, 1.3, 2.0))
 	if not game.in_hillside_zone(Vector3(-21.2, 0, 0.5), 1.0): # the Phase 6.1 hillside stands here now
 		for z in [-2.0, 0.5, 3.0]:
 			prop(P_RETAIN, Vector3(-21.2, 0, z), PI * 0.5)
@@ -549,23 +894,11 @@ func _site_props() -> void:
 	for p in [Vector3(-9.0, 0, 6.2), Vector3(-9.6, 0, 6.6), Vector3(12.6, 0, 4.4)]:
 		prop(P_CONE, p)                                                                   # off the haul road
 	prop(P_JUNCTION, Vector3(-16.7, 0.9, 12.8), -PI * 0.5)
-	for i in range(14):                                                                  # scree at the cliff feet
-		var a := TAU * (i + 0.3) / 14.0
-		if absf(wrapf(a, -PI, PI)) < 0.45 or game.in_hillside_zone(Vector3(cos(a) * 25.5, 0, sin(a) * 25.5), 1.0):
-			continue
-		prop(P_ROCKS, Vector3(cos(a) * 25.5, 0, sin(a) * 25.5), a, 1.3)
-	for p in [Vector3(-16.0, 0, -2.5), Vector3(16.0, 0, -2.5), Vector3(-8.0, 0, -22.5)]:   # clear of the Phase 5 formations
-		if game.in_hillside_zone(p, 1.0):
-			continue
-		prop(P_MOUND, p, p.x, 1.4)
+	# Phase yard pass: the decorative mounds, scree, grass, dead brush and stump that stood about the yard are gone - they looked like
+	# weeds and rubble that could not be cleaned. Only the placed gravel pile and the far-away rocks remain.
 	prop(P_GRAVEL, Vector3(15.5, 0, -13.5), 0.0, 1.2)
-	for p in [Vector3(-24.0, 0, 12.0), Vector3(24.0, 0, -6.0), Vector3(-6.0, 0, 25.5), Vector3(18.0, 0, -18.0), Vector3(-18.0, 0, -18.0)]:
-		if game.in_hillside_zone(p, 0.5):
-			continue
-		prop(P_WEEDS if int(p.x) % 2 == 0 else P_DEAD, p, p.z)
 	for p in [Vector3(46.0, 0, -10.0), Vector3(31.0, 0, 11.0), Vector3(47.0, 0, 11.0)]:
 		prop(P_ROCKS, p, p.x, 1.4)
-	prop(P_STUMP, Vector3(-23.0, 0, 15.0))
 
 func _atmosphere() -> void:
 	var env: Environment = game.sky_light.environment

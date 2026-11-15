@@ -7,7 +7,7 @@ class_name GearModels
 ##   tool tier numbers >= TIER_BASE are these tools: tier = TIER_BASE + index in IDS.
 
 const TIER_BASE := 10
-const IDS := ["pointed_chisel", "flat_chisel", "repaired_pickaxe", "sledgehammer", "steel_pickaxe", "hardened_pickaxe", "hand_splitter", "powered_hammer", "pneumatic_chisel"]
+const IDS := ["pointed_chisel", "flat_chisel", "repaired_pickaxe", "sledgehammer", "steel_pickaxe", "hardened_pickaxe", "hand_splitter", "powered_hammer", "pneumatic_chisel", "shovel", "ramp_plan"]
 
 const SWING := {"grip": Vector3(0.30, -0.42, -0.55), "scale": 0.8, "rest": -0.75, "yaw": 0.2, "wind": 0.1, "strike": -1.35}
 
@@ -15,13 +15,13 @@ const SWING := {"grip": Vector3(0.30, -0.42, -0.55), "scale": 0.8, "rest": -0.75
 ## `strike` are the pitch angles at the top of the back-swing and at the blow (the chisels tap with small angles, the
 ## sledgehammer winds up high over the shoulder, the splitter is pressed and its lever pumped).
 const POSE := {
-	"pointed_chisel": {"grip": Vector3(0.28, -0.40, -0.52), "scale": 1.0, "rest": -0.95, "yaw": 0.12, "wind": -0.45, "strike": -1.1, "tip": Vector3(0, 0.44, 0),
-		"hands": [["R", Vector3(0, 0.05, 0)]]},
-	"flat_chisel": {"grip": Vector3(0.28, -0.40, -0.52), "scale": 1.0, "rest": -0.95, "yaw": 0.12, "wind": -0.4, "strike": -1.12, "tip": Vector3(0, 0.43, 0),
-		"hands": [["R", Vector3(0, 0.05, 0)]]},
+	"pointed_chisel": {"grip": Vector3(0.28, -0.40, -0.52), "scale": 1.0, "rest": -0.95, "yaw": 0.12, "wind": -0.9, "strike": -1.05, "tip": Vector3(0, 0.44, 0),
+		"hands": [["L", Vector3(0, 0.12, 0)]]},
+	"flat_chisel": {"grip": Vector3(0.28, -0.40, -0.52), "scale": 1.0, "rest": -0.95, "yaw": 0.12, "wind": -0.8, "strike": -1.12, "tip": Vector3(0, 0.43, 0),
+		"hands": [["L", Vector3(0, 0.12, 0)]]},
 	"repaired_pickaxe": {"grip": Vector3(0.30, -0.42, -0.55), "scale": 0.8, "rest": -0.75, "yaw": 0.2, "wind": 0.1, "strike": -1.35, "tip": Vector3(0, 0.5, -0.28),
 		"hands": [["R", Vector3(0, 0.15, 0)], ["L", Vector3(0, 0.36, 0)]]},
-	"sledgehammer": {"grip": Vector3(0.32, -0.46, -0.5), "scale": 0.82, "rest": -0.55, "yaw": 0.15, "wind": 0.75, "strike": -1.5, "tip": Vector3(0, 0.74, -0.15), "lift": 0.1,
+	"sledgehammer": {"grip": Vector3(0.32, -0.46, -0.64), "scale": 0.82, "rest": -0.55, "yaw": 0.15, "wind": 0.75, "strike": -1.5, "tip": Vector3(0, 0.74, -0.15), "lift": 0.1,
 		"hands": [["R", Vector3(0, 0.12, 0)], ["L", Vector3(0, 0.4, 0)]]},
 	"steel_pickaxe": {"grip": Vector3(0.30, -0.42, -0.55), "scale": 0.78, "rest": -0.75, "yaw": 0.2, "wind": 0.1, "strike": -1.35, "tip": Vector3(0, 0.55, -0.31),
 		"hands": [["R", Vector3(0, 0.14, 0)], ["L", Vector3(0, 0.4, 0)]]},
@@ -31,6 +31,9 @@ const POSE := {
 		"hands": [["R", Vector3(0, 0.05, 0)], ["L", Vector3(0, 0.3, 0.26)]]},
 	"powered_hammer": {"grip": Vector3(0.28, -0.32, -0.5), "scale": 0.75, "power": true, "rest_rot": Vector3(0.1, 0.2, 0.0), "tip": Vector3(0, 0.12, -0.5), "spin": "pump_z", "amp": 0.012,
 		"hands": [["R", Vector3(0, 0.0, 0.08)], ["L", Vector3(-0.07, 0.14, -0.1)]]},
+	"shovel": {"grip": Vector3(0.30, -0.46, -0.55), "scale": 0.82, "rest": -0.9, "yaw": 0.18, "wind": -0.35, "strike": -1.6, "tip": Vector3(0, 0.84, -0.04), "style": "scoop", "impact_p": 0.5,
+		"hands": [["R", Vector3(0, 0.1, 0)], ["L", Vector3(0, 0.38, 0)]]},
+	"ramp_plan": {"grip": Vector3(0.28, -0.40, -0.52), "scale": 0.9, "rest": -0.45, "yaw": 0.15, "wind": -0.45, "strike": -0.5, "tip": Vector3(0, 0.5, -0.05), "hands": [["R", Vector3(0, 0.1, 0)]]},
 	"pneumatic_chisel": {"grip": Vector3(0.3, -0.14, -0.5), "scale": 0.75, "power": true, "rest_rot": Vector3(0.0, 0.3, 0.0), "model_pitch": 0.8, "tip": Vector3(0, -0.62, 0), "spin": "pump_y", "amp": 0.012,
 		"hands": [["R", Vector3(0.14, 0.0, 0)], ["L", Vector3(-0.14, 0.0, 0)]]},
 }
@@ -81,6 +84,22 @@ static func build_tool(id: String) -> Node3D:
 	n.name = "Gear_" + id
 	var b := Builder.new()
 	match id:
+		"ramp_plan":           # a survey staff with a striped marker flag and a rolled plan under the arm of the grip: the surveyor's tool
+			b.box("wood", Vector3(0, 0.3, 0), Vector3(0.03, 0.66, 0.03))
+			b.cyl("steel", Vector3(0, -0.02, 0), 0.02, 0.012, 0.06, 6)
+			b.box("orange", Vector3(0.0, 0.58, -0.07), Vector3(0.012, 0.13, 0.15))        # the flag
+			b.box("yellow", Vector3(0.0, 0.58, -0.07), Vector3(0.014, 0.04, 0.15))        # its stripe
+			b.cyl("rope", Vector3(0, 0.12, 0), 0.04, 0.04, 0.2, 8, Transform3D(Basis(Vector3(0, 0, 1), PI * 0.5), Vector3(0.0, 0.16, 0.0)))   # the rolled plan
+		"shovel":              # a spade: ash shaft with a D-grip, a socket, and a wide steel blade bent a little forward into a scoop
+			b.box("wood", Vector3(0, 0.34, 0), Vector3(0.036, 0.7, 0.036))
+			b.box("wood", Vector3(0, -0.02, 0), Vector3(0.17, 0.034, 0.034))         # the D-grip: top bar...
+			for x in [-0.075, 0.075]:
+				b.box("wood", Vector3(x, -0.07, 0), Vector3(0.026, 0.1, 0.03))         # ...and its two legs
+			b.cyl("steel", Vector3(0, 0.66, 0), 0.032, 0.036, 0.12, 6)                # socket
+			b.box("steel", Vector3(0, 0.82, -0.025), Vector3(0.19, 0.2, 0.014))        # the blade
+			b.box("steel", Vector3(0, 0.96, -0.045), Vector3(0.15, 0.1, 0.014), Vector2(0.6, 1.0))   # its tip, bent forward
+			b.box("bright", Vector3(0, 0.99, -0.05), Vector3(0.07, 0.03, 0.012))        # a worn, bright cutting edge
+			b.box("rust", Vector3(0.05, 0.84, -0.034), Vector3(0.05, 0.08, 0.004))      # a patch of rust
 		"pointed_chisel":      # slim steel shaft, taped grip, mushroomed strike end and a long pointed tip
 			b.box("dark", Vector3(0, 0.05, 0), Vector3(0.042, 0.15, 0.042))
 			b.cyl("steel", Vector3(0, -0.045, 0), 0.026, 0.018, 0.035, 6)
@@ -257,6 +276,19 @@ static func _load_pile(parent: Node3D, pos: Vector3, size: Vector3) -> Node3D:
 	load.set_meta("pile", mi)
 	return load
 
+## A wheel that can turn: its own node (named "Wheel_*", with its radius as meta) at `at`, built round the origin so rotate_x spins it on its axle.
+static func _wheel(parent: Node3D, wname: String, at: Vector3, r_tyre: float, w_tyre: float, r_hub: float, w_hub: float) -> void:
+	var pv := Node3D.new()
+	pv.name = wname
+	pv.position = at
+	pv.set_meta("radius", r_tyre)
+	var wb := Builder.new()
+	wb.along_x("dark", Vector3.ZERO, r_tyre, w_tyre, 12)
+	wb.along_x("bright", Vector3.ZERO, r_hub, w_hub, 8)
+	wb.box("steel", Vector3.ZERO, Vector3(w_hub * 0.6, r_tyre * 1.7, 0.03))          # spokes, so the turning shows
+	wb.finish(pv)
+	parent.add_child(pv)
+
 static func build_prop(id: String) -> Node3D:
 	var n := Node3D.new()
 	n.name = "Gear_" + id
@@ -272,8 +304,7 @@ static func build_prop(id: String) -> Node3D:
 				b.box("steel", Vector3(x, 0.36, 0), Vector3(0.05, 0.05, 1.12))
 			b.box("steel", Vector3(0, 0.3, 0.1), Vector3(0.9, 0.04, 0.04))              # axle
 			for x in [-0.46, 0.46]:
-				b.along_x("dark", Vector3(x, 0.28, 0.1), 0.28, 0.07, 12)
-				b.along_x("bright", Vector3(x, 0.28, 0.1), 0.07, 0.1, 8)
+				_wheel(n, "Wheel_L" if x < 0.0 else "Wheel_R", Vector3(x, 0.28, 0.1), 0.28, 0.07, 0.07, 0.1)
 			for x in [-0.28, 0.28]:
 				b.box("wood", Vector3(x, 0.52, -1.0), Vector3(0.04, 0.04, 0.95), Vector2(1, 1), Transform3D(Basis(Vector3.RIGHT, 0.0), Vector3.ZERO))
 			b.box("wood", Vector3(0, 0.55, -1.45), Vector3(0.64, 0.045, 0.045))          # pull bar
@@ -283,8 +314,7 @@ static func build_prop(id: String) -> Node3D:
 		"wheelbarrow": # single wheel, tapered tray, two handles, two legs
 			b.box("steel", Vector3(0, 0.5, 0.0), Vector3(0.52, 0.3, 0.66), Vector2(1.3, 1.25))
 			b.box("dark", Vector3(0, 0.36, 0.0), Vector3(0.4, 0.02, 0.56))
-			b.along_x("dark", Vector3(0, 0.24, -0.62), 0.24, 0.09, 12)
-			b.along_x("bright", Vector3(0, 0.24, -0.62), 0.07, 0.12, 8)
+			_wheel(n, "Wheel", Vector3(0, 0.24, -0.62), 0.24, 0.09, 0.07, 0.12)
 			for x in [-0.18, 0.18]:
 				b.box("wood", Vector3(x, 0.42, 0.62), Vector3(0.04, 0.04, 0.95))           # handles
 				b.box("dark", Vector3(x, 0.42, 1.05), Vector3(0.05, 0.05, 0.16))           # grips
@@ -298,8 +328,7 @@ static func build_prop(id: String) -> Node3D:
 			for z in [-0.2, 0.2]:
 				b.box("steel", Vector3(0, 0.5, z), Vector3(0.7, 0.04, 0.04))              # ribs
 			b.box("dark", Vector3(0, 0.36, 0.0), Vector3(0.5, 0.03, 0.66))
-			b.along_x("dark", Vector3(0, 0.26, -0.72), 0.27, 0.14, 12)
-			b.along_x("bright", Vector3(0, 0.26, -0.72), 0.09, 0.2, 8)
+			_wheel(n, "Wheel", Vector3(0, 0.26, -0.72), 0.27, 0.14, 0.09, 0.2)
 			for x in [-0.2, 0.2]:
 				b.box("steel", Vector3(x, 0.44, 0.65), Vector3(0.04, 0.04, 1.05))
 				b.box("dark", Vector3(x, 0.44, 1.12), Vector3(0.055, 0.055, 0.2))

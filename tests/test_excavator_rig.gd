@@ -94,7 +94,7 @@ func run() -> void:
 		tip_min_y = minf(tip_min_y, ex.rig.bucket_tip().y - ex.global_position.y)
 		if ex.dig_aim != Vector3.INF:
 			var d := Vector2(ex.rig.bucket_tip().x - ex.dig_aim.x, ex.rig.bucket_tip().z - ex.dig_aim.z).length()
-			reached = reached or d < 1.6
+			reached = reached or d < 2.6          # the arm tops out near 3 m from the machine; the game digs cells up to ~4 m from its centre, so the lip gets as close as the arm allows
 	ex.digging = false
 	check(game.fleet.cargo_total(rec) > 0, "digging put real soil in the bucket (%d)" % game.fleet.cargo_total(rec))
 	check(reached, "the bucket lip reached the dig point")

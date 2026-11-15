@@ -7,8 +7,8 @@ class_name QuarryBusiness
 signal milestone_reached(id: String)
 
 const PROFESSIONS := ["miner", "operator", "hauler", "clerk"]
-const MINERALS := ["limestone", "coal", "iron_ore", "copper_ore", "gold_ore"]
-const SELL_ORDER := ["gold_ore", "copper_ore", "crushed_stone", "iron_ore", "coal", "limestone"]
+const MINERALS := ["limestone", "coal", "iron_ore", "copper_ore", "gold_ore", "topsoil", "gravel"]
+const SELL_ORDER := ["gold_ore", "copper_ore", "crushed_stone", "iron_ore", "coal", "limestone", "gravel", "topsoil"]
 const MILESTONES := ["first_employee", "mechanized", "automated"]
 const CHAIN_STEPS := ["mined", "fed", "processed", "stored", "sold"]
 const TIME_STATS := ["strike_interval", "pickup_seconds", "load_seconds", "downtime", "handle_seconds", "sell_interval"]
@@ -23,7 +23,7 @@ var conveyors: Array = []
 var inventory := {}                    ## delivered, not yet placed: "crusher", "conveyor_left", ...
 var links: Array = []          # runtime, per conveyor: {"src": ep, "dst": ep, "resource": String}
 var crusher_outputs: Array = [] # runtime, per crusher: index of directly attached output storage or -1
-var authorized := {"limestone": false, "coal": false, "iron_ore": false, "crushed_stone": false, "copper_ore": false, "gold_ore": false}
+var authorized := {"limestone": false, "coal": false, "iron_ore": false, "crushed_stone": false, "copper_ore": false, "gold_ore": false, "topsoil": false, "gravel": false}
 var milestones := {"first_employee": false, "mechanized": false, "automated": false}
 var chain := {"mined": false, "fed": false, "processed": false, "stored": false, "sold": false}
 var expansion_unlocked := false
@@ -189,7 +189,10 @@ func assignment_valid(prof: String, a: Dictionary) -> bool:
 		"hauler":
 			return a.size() == 2 and a.get("src") is Dictionary and a.get("dst") is Dictionary and route_resource(a["src"], a["dst"]) != ""
 		"clerk":
-			return a.size() == 1 and str(a.get("station", "")) == "sell"
+			if a.size() == 1:
+				return str(a.get("station", "")) == "sell"
+			# or the clerk works a sorting table: {"station": "sorter", "index": n}
+			return a.size() == 2 and str(a.get("station", "")) == "sorter" and int(a.get("index", -1)) >= 0 and variant_of(int(a.get("index", -1))) == "sorter"
 	return false
 
 func assign(id: int, a: Dictionary) -> bool:
@@ -483,7 +486,7 @@ func sorter_sell(i: int) -> int:
 			continue
 		outputs[i]["items"][res] = int(outputs[i]["items"][res]) - n
 		outputs[i]["sorted"][res] = int(outputs[i]["sorted"].get(res, 0)) - n
-		var pay := int(round(float(n) * state.unit_price(res) * float(cfg.get("sort_bonus", 1.3))))
+		var pay := state.payout(res, n, float(cfg.get("sort_bonus", 1.3)))
 		state.add_income(pay, "sorted")
 		state.note_lifetime("sold", res, n)
 		total += pay
@@ -505,6 +508,8 @@ func ep_space(ep: Dictionary, res: String) -> int:
 		return 0
 	match str(ep["type"]):
 		"storage":
+			if not state.storage.has(res):
+				return 0                      # loose "soil" is not a stored material: it goes on the spoil heap
 			return maxi(0, state.storage_capacity() - state.total(state.storage))
 		"crusher":
 			if res != "limestone":
@@ -633,6 +638,57 @@ func _scan_crushers() -> void:
 			_add_daily("crushed", done)
 			check_milestones()
 
+# ---------------------------------------------------------------- selling from every store
+
+## Units of a material waiting in output storages and hoppers (the sorting table has its own sale).
+func output_units(res: String) -> int:
+	var n := 0
+	for i in range(outputs.size()):
+		if variant_of(i) != "sorter":
+			n += int(outputs[i]["items"].get(res, 0))
+	return n
+
+## Everything the sales booth can sell of a material: bag, storage bin, output storages and hoppers.
+func sellable_units(res: String) -> int:
+	return int(state.inventory.get(res, 0)) + int(state.storage.get(res, 0)) + output_units(res)
+
+## Sells up to `limit` units of a material from the bag, then the storage bin, then the output storages, as ONE sale (one
+## rounding, one payment). Returns {"units", "money", "bag", "storage", "output"}.
+func sell_material(res: String, limit := 1 << 30) -> Dictionary:
+	var out := {"units": 0, "money": 0, "bag": 0, "storage": 0, "output": 0}
+	if not state.inventory.has(res):
+		return out
+	var left := limit
+	var nb := mini(left, int(state.inventory[res]))
+	state.inventory[res] -= nb
+	left -= nb
+	var ns := mini(left, int(state.storage.get(res, 0)))
+	state.storage[res] = int(state.storage.get(res, 0)) - ns
+	left -= ns
+	var no := 0
+	for i in range(outputs.size()):
+		if left <= 0:
+			break
+		if variant_of(i) == "sorter":
+			continue
+		var t := mini(left, int(outputs[i]["items"].get(res, 0)))
+		if t > 0:
+			outputs[i]["items"][res] = int(outputs[i]["items"][res]) - t
+			left -= t
+			no += t
+	var units := nb + ns + no
+	if units <= 0:
+		return out
+	var pay := state.payout(res, units)
+	state.note_lifetime("sold", res, units)
+	state.add_income(pay, "sale")
+	out["units"] = units
+	out["money"] = pay
+	out["bag"] = nb
+	out["storage"] = ns
+	out["output"] = no
+	return out
+
 # ---------------------------------------------------------------- clerk sales
 
 func stock(res: String) -> int:
@@ -656,7 +712,7 @@ func clerk_sell(e: Dictionary) -> Dictionary:
 				break
 			left -= ep_take({"type": "output", "index": i}, res, left)
 		var units := want - left
-		var earned := int(floor(units * state.unit_price(res) * stat(e, "price_mult") + 0.0001))
+		var earned := state.payout(res, units, stat(e, "price_mult"))
 		state.add_income(earned, "clerk")
 		state.note_lifetime("sold", res, units)
 		_add_daily("revenue", earned)
@@ -726,31 +782,36 @@ func _flat(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
 
 ## Nearest compatible endpoint around `point`. `as_source` picks crusher output sides, else input sides.
-func _endpoint_near(point: Vector3, as_source: bool, skip_conveyor: int) -> Dictionary:
+func _endpoint_near(point: Vector3, as_source: bool, skip_conveyor: int, level := 0.0) -> Dictionary:
+	# Phase 1: a belt only connects to something on its own level (a physical connection): endpoints more than LEVEL_TOL above or below
+	# the belt end are not linked, however close they are in plan
 	for j in range(conveyors.size()):
 		if j == skip_conveyor:
 			continue
 		var ends := conveyor_ends(v3(conveyors[j]["position"]), float(conveyors[j]["yaw"]), str(conveyors[j].get("kind", "straight")))
-		if _flat(point, ends[1] if as_source else ends[0]) < 0.75:
+		var e: Vector3 = ends[1] if as_source else ends[0]
+		if _flat(point, e) < 0.75 and absf(level - v3(conveyors[j]["position"]).y) <= LEVEL_TOL:
 			return {"type": "conveyor", "index": j}
 	for i in range(state.crushers.size()):
-		if _flat(point, crusher_output_port(i) if as_source else crusher_input_port(i)) < 1.0:
+		if _flat(point, crusher_output_port(i) if as_source else crusher_input_port(i)) < 1.0 and absf(level - v3(state.crushers[i]["position"]).y) <= LEVEL_TOL:
 			return {"type": "crusher", "index": i}
 	for i in range(outputs.size()):
-		if _flat(point, v3(outputs[i]["position"])) < 1.7:
+		if _flat(point, v3(outputs[i]["position"])) < 1.7 and absf(level - v3(outputs[i]["position"]).y) <= LEVEL_TOL:
 			return {"type": "output", "index": i}
-	if _flat(point, storage_pos) < 2.0:
+	if _flat(point, storage_pos) < 2.0 and absf(level - storage_pos.y) <= LEVEL_TOL:
 		return {"type": "storage"}
 	if as_source and prog:
 		for i in range(prog.rigs.size()):
-			if _flat(point, prog.rig_bin_pos(prog.rigs[i])) < 1.3:
+			if _flat(point, prog.rig_bin_pos(prog.rigs[i])) < 1.3 and absf(level - prog.rig_bin_pos(prog.rigs[i]).y) <= LEVEL_TOL:
 				return {"type": "rig", "index": i}
 	return {}
+
+const LEVEL_TOL := 0.75
 
 ## Link description for a conveyor at pos/yaw (also used for the placement preview).
 func link_for(pos: Vector3, yaw: float, skip_conveyor := -1, kind := "straight") -> Dictionary:
 	var ends := conveyor_ends(pos, yaw, kind)
-	return {"src": _endpoint_near(ends[0], true, skip_conveyor), "dst": _endpoint_near(ends[1], false, skip_conveyor), "resource": ""}
+	return {"src": _endpoint_near(ends[0], true, skip_conveyor, pos.y), "dst": _endpoint_near(ends[1], false, skip_conveyor, pos.y), "resource": ""}
 
 func compute_links() -> void:
 	links.clear()
@@ -795,7 +856,7 @@ func describe_ep(ep: Dictionary) -> String:
 		"conveyor": return "Conveyor #%d" % (int(ep["index"]) + 1)
 		"deposit": return "Loose " + str(ep["resource"]).replace("_", " ")
 		"deposit_site": return "the deposit"
-		"sell": return "the selling station"
+		"sell": return "the office"
 		"rig": return "%s #%d" % [str(prog.machine(str(prog.rigs[int(ep["index"])]["type"]))["title"]), int(ep["index"]) + 1] if ep_valid(ep) else "a rig"
 	return "nothing"
 
@@ -830,6 +891,25 @@ func tick_conveyors(seconds: float) -> void:
 					c["resource"] = res
 		else:
 			c["pull"] = 0.0
+
+## What a belt piece is doing, for its lamp and belt colour: "disconnected" (nothing feeds it or it leads nowhere),
+## "blocked" (holds material that has reached the end but the next piece is full), "active" (carrying or loading)
+## or "idle" (connected, empty). Reads state only; it never moves material.
+func belt_status(i: int) -> String:
+	if i < 0 or i >= conveyors.size() or links.size() != conveyors.size():
+		return "disconnected"
+	var link: Dictionary = links[i]
+	var c: Dictionary = conveyors[i]
+	if int(c["items"]) > 0:
+		# material really slides along until it reaches the end; it is blocked there when nothing can take it (no next piece, or it is full)
+		if float(c["progress"]) >= 1.0 and (link["dst"].is_empty() or ep_space(link["dst"], str(c["resource"])) < 1):
+			return "blocked"
+		return "active"
+	if link["src"].is_empty() or link["dst"].is_empty():
+		return "disconnected"
+	if float(c["pull"]) > 0.0:
+		return "active"
+	return "idle"
 
 ## Units currently on belts; used to prove conservation in tests.
 func conveyor_total() -> int:

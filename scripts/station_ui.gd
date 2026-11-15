@@ -1,6 +1,6 @@
 extends PanelContainer
 class_name QuarryStationUI
-## Clickable station menu (sales booth, upgrade board, storage, machinery orders, crusher, rigs, pause).
+## Clickable station menu (sales, tool upgrades, storage, machinery orders, crusher, rigs, pause).
 ## One cozy panel with a header (title, cash, Close), a scrolling list of cards / rows, and a footer hint.
 ## Every action is a visible button; the number-key shortcuts stay as optional extras (see the footer hint).
 ## Buttons report through game.ui_click(), which debounces rapid clicks and shows the money pop-up.
@@ -20,6 +20,7 @@ var money_label: Label
 var scroll: ScrollContainer
 var list: VBoxContainer
 var foot: Label
+var bar_box: HBoxContainer          ## the action buttons of a menu (Sell all, Office computer ...): docked under the scrolling list so they are never cut off
 var pane: QuarryOfferPane            # the preview pane (shown when a menu offers things to buy)
 var offers := {}
 var selected_offer := ""
@@ -47,10 +48,10 @@ func setup(g) -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	root.add_child(top)
-	title_label = QuarryTheme.label("", 12, ACCENT, true)
+	title_label = QuarryTheme.fixed_label("", 12, ACCENT, true)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title_label)
-	money_label = QuarryTheme.label("", FS + 2, MONEY, false, true)
+	money_label = QuarryTheme.fixed_label("", FS + 2, MONEY, false, true)
 	top.add_child(money_label)
 	var close := Button.new()
 	close.text = "CLOSE [Esc]"
@@ -76,18 +77,33 @@ func setup(g) -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation", 6)
 	scroll.add_child(list)
-	foot = QuarryTheme.label("", FS, DIM)
+	bar_box = HBoxContainer.new()
+	bar_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar_box.add_theme_constant_override("separation", 8)
+	root.add_child(bar_box)
+	foot = QuarryTheme.fixed_label("", FS, DIM)
 	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foot.custom_minimum_size = Vector2(660, 0)
 	root.add_child(foot)
 
 ## Resizes the centred panel (base-canvas px); small menus such as Pause should not be a huge empty box.
 func fit(w: float, h: float) -> void:
+	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(960, 540)
+	w = minf(w, vp.x - 24.0)                      # never wider or taller than the window (a cut-off panel hides its buttons)
+	h = minf(h, vp.y - 24.0)
 	offset_left = -w * 0.5
 	offset_right = w * 0.5
 	offset_top = -h * 0.5
 	offset_bottom = h * 0.5
 	foot.custom_minimum_size.x = w - 40.0
+	grow_horizontal = Control.GROW_DIRECTION_BOTH            # if the content ever needs more room it grows from the centre, never off to one side
+	grow_vertical = Control.GROW_DIRECTION_BOTH
+	custom_minimum_size = Vector2(w, h)                       # the panel is exactly the size asked for unless its content really needs more
+	_nudge.call_deferred()                                   # a container keeps its old size when only the content got smaller: make it re-measure
+
+func _nudge() -> void:
+	offset_right += 0.5
+	offset_right -= 0.5
 
 func begin(title: String, money := -1, hint := "") -> void:
 	if title != _pane_menu:
@@ -96,10 +112,12 @@ func begin(title: String, money := -1, hint := "") -> void:
 	offers.clear()
 	if pane:
 		pane.visible = false
-		fit(700, 470)
 	_scroll_keep = scroll.scroll_vertical
 	for c in list.get_children():
 		list.remove_child(c)
+		c.queue_free()
+	for c in bar_box.get_children():
+		bar_box.remove_child(c)
 		c.queue_free()
 	buttons.clear()
 	_row_n = 0
@@ -108,9 +126,27 @@ func begin(title: String, money := -1, hint := "") -> void:
 	foot.text = hint
 	foot.visible = hint != ""
 	scroll.set_deferred("scroll_vertical", _scroll_keep)
+	call_deferred("_ensure_focus")
+
+## A menu always has one control focused once it is drawn (a pad or keyboard user is never stranded): the first usable button of the list, else the action bar.
+func _ensure_focus() -> void:
+	if not is_inside_tree() or not visible:
+		return
+	var fo := get_viewport().gui_get_focus_owner()
+	if fo != null and is_instance_valid(fo) and is_ancestor_of(fo) and fo.is_visible_in_tree() and not fo.is_queued_for_deletion() and not (fo is BaseButton and (fo as BaseButton).disabled):
+		return
+	var cands: Array = []
+	cands.append_array(list.find_children("*", "BaseButton", true, false))
+	cands.append_array(bar_box.find_children("*", "BaseButton", true, false))
+	cands.append_array(find_children("*", "BaseButton", true, false))
+	for c in cands:
+		var bt := c as BaseButton
+		if not bt.disabled and bt.focus_mode != Control.FOCUS_NONE and bt.is_visible_in_tree() and not bt.is_queued_for_deletion():
+			bt.grab_focus()
+			return
 
 func text(t: String, color := DIM, centered := false) -> Label:
-	var l := QuarryTheme.label(t, FS, color)
+	var l := QuarryTheme.fixed_label(t, FS, color)
 	if centered:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -119,42 +155,90 @@ func text(t: String, color := DIM, centered := false) -> Label:
 	list.add_child(l)
 	return l
 
-func _box(bg: Color, border: Color) -> PanelContainer:
+func _box(bg: Color, border: Color, margin := 8) -> PanelContainer:
 	var p := PanelContainer.new()
-	var s := QuarryTheme.panel_box(bg, border, 8, 2)
+	var s := QuarryTheme.panel_box(bg, border, margin, 2)
 	s.shadow_size = 0
-	p.add_theme_stylebox_override("panel", s)
+	s.content_margin_left = margin + 4                  # the same side margins with or without the art, so header captions line up with the rows
+	s.content_margin_right = margin + 4
+	# the generated inset-panel art (a bevelled, riveted plate) instead of a flat rectangle; the row colour only tints it
+	var tint := Color(bg.r / 0.19 * 0.6 + 0.4, bg.g / 0.145 * 0.6 + 0.4, bg.b / 0.1 * 0.6 + 0.4, 1.0) if bg.a > 0.0 else Color.WHITE
+	p.add_theme_stylebox_override("panel", UiSkin.box("panel_inset", s, [margin + 4, margin, margin + 4, margin], tint.clamp(Color(0.7, 0.7, 0.7), Color(1.2, 1.2, 1.2))) if bg.a > 0.0 else s)
 	list.add_child(p)
 	return p
 
 static var _styles := {}
 
 ## Button looks: "primary" (gold-green: Sell / Buy / Order), "toggle" (quiet outline: clerk on/off), default (brown).
-static func _style(kind: String, state: String) -> StyleBoxFlat:
+## Button looks. All are warm plates with a darker lower edge (so they read as raised keys) and a lighter top edge:
+##   "primary" (the default action button) brown plate, amber text edge   "main" the one call to action: amber fill, dark text
+##   "danger" muted red (erase, dismiss)   "toggle" a flat small switch
+static func _style(kind: String, state: String) -> StyleBox:
 	var k := kind + state
 	if _styles.has(k):
 		return _styles[k]
-	var bg := Color(0.27, 0.2, 0.13)
-	var border := QuarryTheme.BORDER
-	if kind == "primary":
-		bg = Color(0.27, 0.4, 0.2)
-		border = Color(0.62, 0.86, 0.48)
+	var bg := Color(0.31, 0.23, 0.15)
+	var edge := Color(0.62, 0.47, 0.29)
+	var low := Color(0.16, 0.11, 0.07)
+	if kind == "main":
+		bg = Color(0.80, 0.57, 0.20)
+		edge = Color(0.99, 0.82, 0.46)
+		low = Color(0.46, 0.30, 0.09)
+	elif kind == "danger":
+		bg = Color(0.46, 0.20, 0.15)
+		edge = Color(0.80, 0.42, 0.33)
+		low = Color(0.25, 0.09, 0.07)
 	elif kind == "toggle":
-		bg = Color(0.16, 0.13, 0.1)
-		border = Color(0.55, 0.47, 0.34)
+		bg = Color(0.18, 0.14, 0.11)
+		edge = Color(0.45, 0.38, 0.28)
+		low = Color(0.11, 0.09, 0.07)
+	var drop := 3
 	if state == "hover":
-		bg = bg.lightened(0.18)
-		border = border.lightened(0.2)
+		bg = bg.lightened(0.14)
+		edge = edge.lightened(0.15)
 	elif state == "pressed":
-		bg = bg.darkened(0.15)
-		border = QuarryTheme.ACCENT
+		bg = bg.darkened(0.12)
+		edge = edge.darkened(0.1)
+		drop = 1                                       # the key is pushed in
 	elif state == "disabled":
-		bg = Color(0.15, 0.125, 0.105, 0.9)
-		border = Color(0.3, 0.26, 0.21)
-	var sb := QuarryTheme.panel_box(bg, border, 6, 2)
+		bg = Color(0.17, 0.14, 0.115, 0.9)
+		edge = Color(0.28, 0.24, 0.2)
+		low = Color(0.12, 0.1, 0.085)
+		drop = 2
+	var art: String = {"primary": "btn_primary", "main": "btn_main", "danger": "btn_danger"}.get(kind, "")
+	if art != "" and UiSkin.has(art):
+		# the generated button art, with the state shown by tint: hover lighter, pressed darker (and sunk by the content margins), disabled = the grey plate
+		var a_name: String = art
+		var tint := Color.WHITE
+		if state == "hover":
+			tint = Color(1.14, 1.12, 1.1)
+		elif state == "pressed":
+			tint = Color(0.82, 0.8, 0.78)
+		elif state == "disabled":
+			a_name = "btn_disabled"
+		var content := [10, 5 + (2 if state == "pressed" else 0), 10, 5 - (2 if state == "pressed" else 0)]
+		var skinned: StyleBox = UiSkin.box(a_name, null, content, tint)
+		if skinned != null:
+			_styles[k] = skinned
+			return skinned
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = edge
+	sb.border_width_left = 1
+	sb.border_width_right = 1
+	sb.border_width_top = 1
+	sb.border_width_bottom = drop
+	sb.set_corner_radius_all(4)
+	sb.corner_detail = 3
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 3 + (3 - drop)           # the label sinks with the key
+	sb.content_margin_bottom = drop
+	sb.anti_aliasing = true
+	# the lower edge is darker than the sides: drawn as a second border via the shadow
+	sb.shadow_color = low
 	sb.shadow_size = 0
-	sb.content_margin_top = 3
-	sb.content_margin_bottom = 3
+	sb.shadow_offset = Vector2(0, 0)
 	_styles[k] = sb
 	return sb
 
@@ -165,19 +249,98 @@ func make_button(key: String, label: String, enabled: bool, action: Callable, mi
 			b.add_theme_stylebox_override(st, _style(kind, st))
 		if kind == "toggle":
 			b.add_theme_font_override("font", QuarryTheme.body())
-			b.add_theme_font_size_override("font_size", QuarryTheme.SMALL)
+			QuarryTheme.fixed_fit(b, QuarryTheme.SMALL)
+		if kind == "main":
+			for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+				b.add_theme_color_override(c, Color(0.16, 0.1, 0.04))
 		b.add_theme_color_override("font_disabled_color", Color(0.55, 0.5, 0.42))
+	var ring := StyleBoxFlat.new()                  # keyboard / pad focus: a thin soft outline, not a loud yellow box
+	ring.bg_color = Color(0, 0, 0, 0)
+	ring.set_border_width_all(1)
+	ring.border_color = Color(1, 1, 1, 0.28)
+	ring.set_corner_radius_all(3)
+	b.add_theme_stylebox_override("focus", ring)
 	b.text = label
 	b.disabled = not enabled
-	b.custom_minimum_size = Vector2(min_w, 24)
-	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(min_w, 40 if game.touch_mode else 24)       # a finger needs a taller target
+	b.focus_mode = Control.FOCUS_ALL                  # reachable with the d-pad / arrow keys, A / Enter presses
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if enabled else Control.CURSOR_ARROW
 	b.pressed.connect(func(): game.ui_click(key, action, b))
 	buttons[key] = b
 	return b
 
+## A full-width button in the list (menus such as Pause that are a column of choices rather than rows of cards).
+func vbutton(key: String, label: String, enabled: bool, action: Callable, kind := "primary", height := 30.0) -> Button:
+	var b := make_button(key, label, enabled, action, 200.0, kind)
+	b.custom_minimum_size.y = maxf(height, 40.0 if game.touch_mode else height)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_child(b)
+	return b
+
+## Two buttons side by side in the list.
+func vbutton_pair(a: Array, b: Array) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_child(h)
+	for d in [a, b]:
+		var btn := make_button(str(d[0]), str(d[1]), bool(d[2]), d[3], 90.0, str(d[4]) if d.size() > 4 else "primary")
+		btn.custom_minimum_size.y = 30.0
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(btn)
+
+## A labelled slider row ("Music" ... 70%) with a mute toggle; `on_change` gets 0..1.
+func slider_row(key: String, label: String, value: float, muted: bool, on_change: Callable, on_mute: Callable) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_child(h)
+	var l := QuarryTheme.fixed_label(label, FS, DIM)
+	l.custom_minimum_size = Vector2(58, 0)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(l)
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = 0.05
+	sl.value = value
+	sl.editable = not muted
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sl.custom_minimum_size = Vector2(120, 24)
+	sl.focus_mode = Control.FOCUS_ALL
+	var track := QuarryTheme.bar_box(Color(0.08, 0.06, 0.05, 0.95))
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	var fill := QuarryTheme.bar_box(QuarryTheme.ACCENT if not muted else Color(0.4, 0.34, 0.26))
+	fill.content_margin_top = 3
+	fill.content_margin_bottom = 3
+	var gtrack := UiSkin.box("bar_groove", null, [8, 5, 8, 5])
+	var gfill := UiSkin.box("bar_fill_green" if not muted else "bar_fill_red", null, [4, 5, 4, 5])
+	sl.add_theme_stylebox_override("slider", gtrack if gtrack != null else track)
+	sl.add_theme_stylebox_override("grabber_area", gfill if gfill != null else fill)
+	sl.add_theme_stylebox_override("grabber_area_highlight", gfill if gfill != null else fill)
+	if UiSkin.has("slider_grabber_gold"):
+		var gt := UiSkin.tex("slider_grabber_gold")
+		sl.add_theme_icon_override("grabber", gt)
+		sl.add_theme_icon_override("grabber_highlight", gt)
+		sl.add_theme_icon_override("grabber_disabled", gt)
+	buttons[key] = sl
+	h.add_child(sl)
+	var pct := QuarryTheme.fixed_label("muted" if muted else "%d%%" % int(round(value * 100.0)), FS, INK)
+	sl.value_changed.connect(func(v: float):
+		on_change.call(v)
+		pct.text = "%d%%" % int(round(v * 100.0)))
+	pct.custom_minimum_size = Vector2(44, 0)
+	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pct.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(pct)
+	var mute := make_button(key + "_mute", "UNMUTE" if muted else "MUTE", true, on_mute, 70.0, "toggle")
+	mute.custom_minimum_size.y = 24.0
+	h.add_child(mute)
+
 func _cell(t: String, color: Color, min_w: float, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
-	var l := QuarryTheme.label(t, FS, color)
+	var l := QuarryTheme.fixed_label(t, FS, color)
 	l.custom_minimum_size = Vector2(min_w, 0)
 	l.horizontal_alignment = align
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -195,8 +358,8 @@ func item(key: String, title: String, desc: String, price: int, level_text: Stri
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 1)
 	h.add_child(left)
-	left.add_child(QuarryTheme.label(title, FS + 1, ACCENT if locked_note == "" else DIM, false, true))
-	var d := QuarryTheme.label(desc, FS, DIM)
+	left.add_child(QuarryTheme.fixed_label(title, FS + 1, ACCENT if locked_note == "" else DIM, false, true))
+	var d := QuarryTheme.fixed_label(desc, FS, DIM)
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.custom_minimum_size = Vector2(250, 0)
 	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -212,7 +375,7 @@ func item(key: String, title: String, desc: String, price: int, level_text: Stri
 	else:
 		var pc := _cell(QuarryTheme.money_text(price) if price > 0 else "FREE", GOOD if affordable else WARN, 130, HORIZONTAL_ALIGNMENT_RIGHT)
 		pc.add_theme_font_override("font", QuarryTheme.bold())
-		pc.add_theme_font_size_override("font_size", FS + 1)
+		QuarryTheme.fixed_fit(pc, FS + 1)
 		mid.add_child(pc)
 	if level_text != "":
 		mid.add_child(_cell(level_text, DIM, 130, HORIZONTAL_ALIGNMENT_RIGHT))
@@ -241,8 +404,8 @@ func offer_item(key: String, title: String, desc: String, price: int, level_text
 	left.add_theme_constant_override("separation", 1)
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(left)
-	left.add_child(QuarryTheme.label(title, FS + 1, ACCENT if locked_note == "" else DIM, false, true))
-	var d := QuarryTheme.label(desc, FS - 1, DIM)
+	left.add_child(QuarryTheme.fixed_label(title, FS + 1, ACCENT if locked_note == "" else DIM, false, true))
+	var d := QuarryTheme.fixed_label(desc, FS - 1, DIM)
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.custom_minimum_size = Vector2(150, 0)
 	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -284,26 +447,27 @@ var _row_n := 0
 ## Table row: a swatch + cells (text, colour, width[, align[, bold]]) and trailing buttons
 ## [key, label, enabled, action, min_width, kind]. Rows alternate background shades; `header` rows are flat
 ## captions that keep the swatch column so headings line up with the values below.
-func row(cells: Array, btns: Array, swatch := Color(0, 0, 0, 0), header := false) -> void:
+func row(cells: Array, btns: Array, swatch := Color(0, 0, 0, 0), header := false, material := "") -> void:
 	var card: PanelContainer
 	if header:
-		card = _box(Color(0, 0, 0, 0), Color(0, 0, 0, 0)) # same margins as a row, so columns line up
+		card = _box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5) # same margins as a row, so columns line up
 		_row_n = 0
 	else:
-		card = _box(Color(0.21, 0.16, 0.11, 0.97) if _row_n % 2 == 0 else Color(0.16, 0.12, 0.085, 0.97), Color(0.36, 0.28, 0.19))
+		card = _box(Color(0.21, 0.16, 0.11, 0.97) if _row_n % 2 == 0 else Color(0.16, 0.12, 0.085, 0.97), Color(0.36, 0.28, 0.19), 5)      # compact rows: eight of them plus the buttons fit the panel
 		_row_n += 1
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
 	card.add_child(h)
-	var sw := ColorRect.new()
-	sw.color = swatch
-	sw.custom_minimum_size = Vector2(8, 20)
-	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(sw)
+	if material == "_":
+		var gap := Control.new()                                     # the header keeps the icon column so its captions line up
+		gap.custom_minimum_size = Vector2(28, 0)
+		h.add_child(gap)
+	elif material != "":
+		h.add_child(UiArt.material_icon(material, 28.0))             # a picture of the material in front of its name
 	for c in cells:
 		var cell := _cell(str(c[0]), c[1], float(c[2]), c[3] if c.size() > 3 else HORIZONTAL_ALIGNMENT_LEFT)
 		if header:
-			cell.add_theme_font_size_override("font_size", QuarryTheme.SMALL)
+			QuarryTheme.fixed_fit(cell, QuarryTheme.SMALL)
 		elif c.size() > 4 and bool(c[4]):
 			cell.add_theme_font_override("font", QuarryTheme.bold())
 		h.add_child(cell)
@@ -314,9 +478,6 @@ func row(cells: Array, btns: Array, swatch := Color(0, 0, 0, 0), header := false
 		h.add_child(make_button(str(bd[0]), str(bd[1]), bool(bd[2]), bd[3], float(bd[4]) if bd.size() > 4 else 96.0, str(bd[5]) if bd.size() > 5 else ""))
 
 func button_bar(btns: Array) -> void:
-	var h := HBoxContainer.new()
-	h.alignment = BoxContainer.ALIGNMENT_CENTER
-	h.add_theme_constant_override("separation", 8)
-	list.add_child(h)
+	var h := bar_box
 	for bd in btns:
 		h.add_child(make_button(str(bd[0]), str(bd[1]), bool(bd[2]), bd[3], float(bd[4]) if bd.size() > 4 else 150.0, str(bd[5]) if bd.size() > 5 else "primary"))

@@ -44,6 +44,7 @@ var skin := false             # Phase 8.7: one continuous rock surface over all 
 var skin_mi: MeshInstance3D
 var _skin_sig := []
 var label: Label3D
+var decor: Array = []         # [MeshInstance3D, column index]: surface vegetation and loose rock standing on the top layer
 
 func setup(main_node, p: QuarryProgression, id: String) -> void:
 	game = main_node
@@ -128,14 +129,18 @@ func setup(main_node, p: QuarryProgression, id: String) -> void:
 			stack.append(mi)
 		chunks.append(stack)
 		shown.append(prog.column_tiers(id, i) if skin else stack.size())
-	label = Label3D.new()
+	label = PixelLabel.new()
+	label.readout = true
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	label.font_size = 30
 	label.pixel_size = 0.008
 	label.outline_size = 8
 	label.visibility_range_end = 26.0
+	label.visible = not bool(f.get("no_label", false))
 	add_child(label)
+	if f.has("decor"):
+		_build_decor(f["decor"])
 	refresh(true)
 
 static func crack_material(stage: int) -> Material:
@@ -150,6 +155,149 @@ static func crack_material(stage: int) -> Material:
 			m.roughness = 1.0
 			_crack_mats.append(m)
 	return _crack_mats[clampi(stage, 0, 2)]
+
+## Natural surface of the filled quarry: scrub, grass tufts, stones, pebbles and patches of darker and lighter soil standing on the top layer, so the surface is not one
+## flat colour. Everything is drawn as five instanced batches (one draw call each, whatever the count), each instance tinted individually. They belong to the soil
+## they stand on: cutting that column hides them (refresh() collapses their instance to nothing).
+var _decor_groups: Array = []      ## [{"mm": MultiMesh, "base": Array[Transform3D], "col": Array[int], "on": Array[bool]}]
+
+func _build_decor(dd: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(dd.get("seed", 1))
+	var density := float(dd.get("density", 0.2))
+	var scrub := MeshKit.Soup.new()
+	MeshKit.rock_into(scrub, Vector3.ZERO, Vector3(1.5, 0.8, 1.5), 61, 3, 6)
+	var tuft := MeshKit.Soup.new()
+	for bl in range(7):
+		var a := rng.randf() * TAU
+		MeshKit.frustum_into(tuft, Vector3(cos(a) * rng.randf_range(0.05, 0.4), 0.0, sin(a) * rng.randf_range(0.05, 0.4)), 0.07, 0.008, rng.randf_range(0.35, 0.8), 4)
+	var stone := MeshKit.Soup.new()
+	MeshKit.rock_into(stone, Vector3.ZERO, Vector3(1.0, 0.65, 1.0), 77, 3, 6)
+	var pebbles := MeshKit.Soup.new()
+	for pk in range(5):
+		MeshKit.rock_into(pebbles, Vector3(rng.randf_range(-0.5, 0.5), 0.0, rng.randf_range(-0.5, 0.5)), Vector3(0.22, 0.14, 0.2), 90 + pk, 2, 5)
+	var patch := MeshKit.Soup.new()          # a low, irregular disc lying on the ground
+	var pn := 9
+	for k in range(pn):
+		var a0 := float(k) / float(pn) * TAU
+		var a1 := float(k + 1) / float(pn) * TAU
+		var r0 := 1.0 + 0.25 * sin(a0 * 3.0 + 1.0)
+		var r1 := 1.0 + 0.25 * sin(a1 * 3.0 + 1.0)
+		patch.tri(Vector3.ZERO, Vector3(sin(a0) * r0, 0.0, cos(a0) * r0), Vector3(sin(a1) * r1, 0.0, cos(a1) * r1))
+	# kind: [mesh, base colour, tint spread, share of the columns that get one, scale range, lift]
+	var kinds := [
+		[scrub.mesh(), Color(0.27, 0.37, 0.19), 0.2, 0.10, Vector2(0.8, 1.35), -0.05],
+		[tuft.mesh(), Color(0.55, 0.58, 0.3), 0.22, 0.30, Vector2(0.8, 1.5), 0.0],
+		[stone.mesh(), Color(0.62, 0.58, 0.5), 0.2, 0.07, Vector2(0.7, 1.4), -0.05],
+		[pebbles.mesh(), Color(0.6, 0.55, 0.47), 0.2, 0.22, Vector2(0.9, 1.6), 0.0],
+		[patch.mesh(), Color(0.55, 0.38, 0.25), 0.16, 0.30, Vector2(0.9, 2.0), 0.035],
+	]
+	var cols_list := []
+	for i in range(prog.column_count(fid)):
+		if prog.column_tiers(fid, i) > 0:
+			cols_list.append(i)
+	for ki in range(kinds.size()):
+		var kd: Array = kinds[ki]
+		var xfs: Array = []
+		var cols: Array = []
+		var tints: Array = []
+		for i in cols_list:
+			if rng.randf() > density * float(kd[3]) * 5.0:
+				continue
+			var lp := _local(i)
+			var sc: float = rng.randf_range(float(kd[4].x), float(kd[4].y))
+			var top := float(prog.column_tiers(fid, i)) * tier_h + float(kd[5])
+			var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(sc, sc * rng.randf_range(0.8, 1.2) if ki != 4 else 1.0, sc))
+			xfs.append(Transform3D(basis, Vector3(lp.x + rng.randf_range(-cell * 0.4, cell * 0.4), top, lp.z + rng.randf_range(-cell * 0.4, cell * 0.4))))
+			cols.append(i)
+			var base_c: Color = kd[1]
+			var f := rng.randf_range(1.0 - float(kd[2]), 1.0 + float(kd[2]))          # one brightness factor: the hue stays natural (dry grass stays dry grass)
+			tints.append(Color(clampf(base_c.r * f, 0.0, 1.0), clampf(base_c.g * f, 0.0, 1.0), clampf(base_c.b * f, 0.0, 1.0)))
+		if xfs.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = kd[0]
+		mm.instance_count = xfs.size()
+		for q in range(xfs.size()):
+			mm.set_instance_transform(q, xfs[q])
+			mm.set_instance_color(q, tints[q])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.name = "Decor%d" % ki
+		mmi.material_override = _decor_material()
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 110.0
+		add_child(mmi)
+		var on: Array = []
+		on.resize(xfs.size())
+		on.fill(true)
+		var clean: Array = []
+		clean.resize(xfs.size())
+		clean.fill(false)
+		_decor_groups.append({"mm": mm, "base": xfs, "col": cols, "on": on, "clean": clean, "overgrowth": ki != 4})
+	_apply_cleanup_state()
+
+static var _decor_mat: StandardMaterial3D
+
+static func _decor_material() -> StandardMaterial3D:
+	if _decor_mat == null:
+		_decor_mat = StandardMaterial3D.new()
+		_decor_mat.vertex_color_use_as_albedo = true
+		_decor_mat.vertex_color_is_srgb = true
+		_decor_mat.albedo_color = Color(1, 1, 1)
+		_decor_mat.roughness = 1.0
+		_decor_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _decor_mat
+
+## The overgrowth (scrub, grass, loose stones and pebbles) is cleaned off the ground: everything within `radius` metres of a world point, or all of it.
+## The patches of darker and lighter soil are just dirt and stay. Returns how many pieces were cleared.
+func clean_decor(world_pos: Vector3, radius: float, everything := false) -> int:
+	var lp := to_local(world_pos)
+	var n := 0
+	for g in _decor_groups:
+		if not bool(g["overgrowth"]):
+			continue
+		var base: Array = g["base"]
+		var clean: Array = g["clean"]
+		for q in range(base.size()):
+			if bool(clean[q]):
+				continue
+			var o: Vector3 = (base[q] as Transform3D).origin
+			if everything or Vector2(o.x - lp.x, o.z - lp.z).length() <= radius:
+				clean[q] = true
+				n += 1
+	if n > 0:
+		_refresh_decor()
+	return n
+
+## Re-applies what the site cleanup has already done (a loaded save, or the world being rebuilt): around every cleared weed and heap, or everywhere
+## once the whole site is clean.
+func _apply_cleanup_state() -> void:
+	if prog == null or not prog.cfg.has("cleanup_filled") or not prog.filled_world():
+		return
+	if bool(prog.cleanup.get("done", false)):
+		clean_decor(Vector3.ZERO, 0.0, true)
+		return
+	for id in prog.cleanup_ids():
+		if bool(prog.cleanup["cleared"].get(str(id), false)):
+			var p2: Vector2 = prog.cleanup_pos(str(id))
+			clean_decor(to_global(Vector3(0, 0, 0)) * 0.0 + Vector3(p2.x, 0.0, p2.y), 7.0)
+
+## Shows or hides each decoration with the soil under it (an instance with zero scale draws nothing).
+func _refresh_decor() -> void:
+	for g in _decor_groups:
+		var mm: MultiMesh = g["mm"]
+		var on: Array = g["on"]
+		var cols: Array = g["col"]
+		var base: Array = g["base"]
+		var clean: Array = g["clean"]
+		for q in range(cols.size()):
+			var want: bool = prog.chunks_left(fid, int(cols[q])) > 0 and not bool(clean[q])
+			if want != bool(on[q]):
+				on[q] = want
+				mm.set_instance_transform(q, base[q] if want else Transform3D(Basis.from_scale(Vector3.ZERO), (base[q] as Transform3D).origin))
 
 ## Re-reads the column counts. `instant` skips crumble animations (building, loading).
 func refresh(instant := false) -> void:
@@ -194,6 +342,11 @@ func refresh(instant := false) -> void:
 	if skin and sig != _skin_sig:
 		_skin_sig = sig
 		_rebuild_skin(sig)
+		_refresh_decor()                 # only when the surface really changed
+		if fid == "q_top" and game and game.has_method("soil_follow_topsoil"):
+			game.soil_follow_topsoil()   # loose soil never floats over a column that was just dug
+	elif not skin:
+		_refresh_decor()
 	label.position = Vector3(0, top_y + 0.7, 0)
 	update_label()
 	if nav_changed and not instant and game:
@@ -219,7 +372,13 @@ func _rebuild_skin(heights: Array) -> void:
 		var base := origin + Vector3((float(gx) - 0.5) * cell, 0, (float(gy) - 0.5) * cell)
 		var jx := (_corner_noise(gx, gy, 1) - 0.5) * 2.0 * jit
 		var jz := (_corner_noise(gx, gy, 2) - 0.5) * 2.0 * jit
-		var jy := -_corner_noise(gx, gy, 3) * 0.10
+		# the outer boundary of the grid stays exactly on the grid line: a wobbling edge pulled the soil back from the ground around it and left a
+		# strip of void (the background colour showing) all round the quarry
+		if gx == 0 or gx == d.x:
+			jx = 0.0
+		if gy == 0 or gy == d.y:
+			jz = 0.0
+		var jy := -_corner_noise(gx, gy, 3) * (0.02 if str(prog.fdef(fid).get("frame", "")) == "pit" else 0.10)       # the walking surface and what you see agree to 2 cm (the collider top is flat)
 		if h <= 0.0:
 			return Vector3(base.x + jx, 0.0, base.z + jz)
 		return Vector3(base.x + jx, h + jy, base.z + jz)

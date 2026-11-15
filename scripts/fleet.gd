@@ -149,26 +149,66 @@ func load_ratio(v: Dictionary) -> float:
 func accel(v: Dictionary) -> float:
 	var s := spec(str(v["type"]))
 	var penalty := float(cfg.get("load_penalty", 0.45))
-	var a := float(s["accel"])
+	var a := float(s["accel"]) * tuning(kind(str(v["type"])), "accel")
 	if upgrades["engine"]:
 		a *= float(cfg["upgrades"]["engine"]["accel_mult"])
 		penalty *= float(cfg["upgrades"]["engine"]["load_penalty_mult"])
 	return a * (1.0 - penalty * load_ratio(v))
 
+## data/vehicles.json "tuning": global multipliers for balancing, by vehicle family.
+func tuning(kind_name: String, what: String) -> float:
+	var t: Dictionary = cfg.get("tuning", {})
+	return float(t.get("%s_%s_mult" % [kind_name, what], 1.0))
+
 func max_speed(v: Dictionary) -> float:
-	var m := float(spec(str(v["type"]))["max_speed"])
+	var m := float(spec(str(v["type"]))["max_speed"]) * tuning(kind(str(v["type"])), "speed")
 	if upgrades["engine"]:
 		m *= float(cfg["upgrades"]["engine"]["speed_mult"])
 	return m
 
 # ------------------------------------------------------------------ material handling
 
-func add_cargo(v: Dictionary, res: String, n: int) -> int:
+func add_cargo(v: Dictionary, res: String, n: int, origin := "") -> int:
 	var taken := mini(n, space(v))
 	if taken <= 0 or not (state.inventory.has(res) or res == "soil"):
 		return 0
 	v["cargo"][res] = int(v["cargo"].get(res, 0)) + taken
+	if origin != "" and res != "soil":
+		_give_origin(v, {origin: taken})
 	return taken
+
+## Phase 1: cargo remembers the excavation area it came from ({area id: units}); loading a truck moves that record with the rock and a
+## delivery to a destination spends it, so a shipment is counted once, for the area it was cut in.
+func _give_origin(v: Dictionary, parts: Dictionary) -> void:
+	if not v.has("origin"):
+		v["origin"] = {}
+	for a in parts:
+		v["origin"][a] = int(v["origin"].get(a, 0)) + int(parts[a])
+
+func take_origin(v: Dictionary, n: int) -> Dictionary:
+	var out := {}
+	var o: Dictionary = v.get("origin", {})
+	for a in o.keys():
+		if n <= 0:
+			break
+		var k := mini(n, int(o[a]))
+		out[a] = k
+		o[a] = int(o[a]) - k
+		n -= k
+		if int(o[a]) <= 0:
+			o.erase(a)
+	if o.is_empty():
+		v.erase("origin")          # an empty record is no record (saves stay identical to the old format when nothing is tracked)
+	return out
+
+func _origin_total(v: Dictionary) -> int:
+	var n := 0
+	for a in v.get("origin", {}):
+		n += int(v["origin"][a])
+	return n
+
+func rock_cargo(v: Dictionary) -> int:
+	return cargo_total(v) - int(v["cargo"].get("soil", 0))
 
 func take_cargo(v: Dictionary, res: String, n: int) -> int:
 	var taken := mini(n, int(v["cargo"].get(res, 0)))
@@ -201,10 +241,15 @@ func scoop_pile(v: Dictionary, id: String) -> int:
 ## Material the target cannot accept stays in the vehicle.
 func dump_to(v: Dictionary, ep: Dictionary) -> int:
 	var moved := 0
+	v["delivered"] = {}
 	for res in v["cargo"].keys():
 		var n := business.ep_put(ep, res, int(v["cargo"][res]), false)
 		take_cargo(v, res, n)
 		moved += n
+		if res != "soil" and n > 0:
+			var parts := take_origin(v, n)
+			for a in parts:
+				v["delivered"][a] = int(v["delivered"].get(a, 0)) + int(parts[a])
 	return moved
 
 ## Loader bucket -> truck bed.
@@ -216,6 +261,8 @@ func transfer(from: Dictionary, to: Dictionary) -> int:
 		var n := add_cargo(to, res, int(from["cargo"][res]))
 		take_cargo(from, res, n)
 		moved += n
+		if res != "soil" and n > 0:
+			_give_origin(to, take_origin(from, n))      # the rock keeps the area it was cut in
 	return moved
 
 ## Rubble regrows one unit per pile every `pile_regen_minutes` of game time.
@@ -257,14 +304,29 @@ func restore(data: Dictionary) -> void:
 			for o in vehicles:
 				if str(o["type"]) == str(raw["type"]):
 					same += 1
-			vehicles.append({"id": int(raw.get("id", 0)), "type": str(raw["type"]), "position": raw["position"].duplicate(), "yaw": float(raw.get("yaw", 0.0)), "cargo": cargo,
-				"name": str(raw.get("name", "%s %d" % [spec(str(raw["type"]))["title"], same]))})
+			var rec := {"id": int(raw.get("id", 0)), "type": str(raw["type"]), "position": raw["position"].duplicate(), "yaw": float(raw.get("yaw", 0.0)), "cargo": cargo,
+				"name": str(raw.get("name", "%s %d" % [spec(str(raw["type"]))["title"], same]))}
+			var org := {}
+			if raw.get("origin") is Dictionary:
+				for a in raw["origin"]:
+					if int(raw["origin"][a]) > 0:
+						org[str(a)] = int(raw["origin"][a])
+			if not org.is_empty():
+				rec["origin"] = org
+			if bool(raw.get("auto", false)) and kind(str(raw["type"])) in ["excavator", "truck"] and str(raw["type"]) != "starter_excavator":
+				rec["auto"] = true                                   # auto crew (scripts/auto_crew.gd) keeps running after a load
+				if raw.get("auto_home") is Array and raw["auto_home"].size() == 3:
+					rec["auto_home"] = raw["auto_home"].duplicate()
+			vehicles.append(rec)
 	next_id = int(data.get("next_id", 1))
 	for v in vehicles:
 		next_id = maxi(next_id, int(v["id"]) + 1)
 		# Never trust a saved load above capacity.
 		while cargo_total(v) > capacity(v):
 			take_cargo(v, v["cargo"].keys()[0], cargo_total(v) - capacity(v))
+		var over: int = _origin_total(v) - rock_cargo(v)      # the record can never claim more rock than the bed holds
+		if over > 0:
+			take_origin(v, over)
 	for k in upgrades:
 		upgrades[k] = bool(data.get("upgrades", {}).get(k, false))
 	var cap := int(cfg.get("pile_max", 30))

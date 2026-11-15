@@ -24,10 +24,31 @@ var income_label: Label
 var badge_label: Label
 var hint_text := "WASD move  SHIFT sprint  left click mine  E use  M manage  B build  F5 save  ESC pause"
 var _income_override := ""
+var minimap: QuarryMinimap
+var map_plate: QuarryPlate
+var loc_label: Label
+var loc_root: Control
+var _loc_text := ""
+var menu_open := false            ## a menu is open: the plates fade out so they do not show through it
+var conversation := false         ## someone is talking (Grandpa, a new hire) or an opening shot plays: the plates step aside the same way, so the scene and the speech are all there is
+var _menu_fade := 1.0
+var _loc_t := 0.0
+var _loc_check := 0.0
+var drive_plate: QuarryPlate
+var drive_name: Label
+var drive_speed_bar: ProgressBar
+var drive_speed_label: Label
+var drive_load_bar: ProgressBar
+var drive_load_label: Label
+var drive_hint: Label
 var stage_label: Label
 var objective_label: Label
 var objective_bar: ProgressBar
 var objective_detail: Label
+var objective_rows: VBoxContainer     ## the same lines as objective_detail, drawn with the checkbox art (the label keeps the text)
+var objective_pct: Label
+var progress_box: VBoxContainer
+var progress_blocks: Array = []   ## up to three {root, title, value, bar, note, target}: the site cleanup and open area contracts, each with its own bar
 var status_label: Label
 var prompt_panel: PanelContainer
 var prompt_label: Label
@@ -45,6 +66,8 @@ var dura_label: Label
 var popups: Control
 var toast_root: Control
 var card: PanelContainer
+var letter: QuarryLetter                 ## Grandpa's letters (a sheet of paper, several pages when long)
+var letter_callback: Callable
 var fade_rect: ColorRect
 var card_title: Label
 var card_body: Label
@@ -72,6 +95,29 @@ func setup(main_node) -> void:
 	theme = QuarryTheme.theme()
 	_build()
 	shown_money = float(game.state.money)
+	if OS.has_feature("mobile") or game.touch_mode:
+		get_viewport().size_changed.connect(_apply_safe_area)
+		_apply_safe_area()
+	get_viewport().size_changed.connect(func(): QuarryTheme.refresh_pixel_text(get_tree()))      # pixel-font labels follow the window scale
+	QuarryTheme.refresh_pixel_text.call_deferred(get_tree())
+
+## Keeps the plates out of a phone's notch and rounded corners: the display's safe area, converted from window pixels to canvas units, as insets
+## (left, top, right, bottom). Zero on a desktop, where the whole window is safe.
+static func safe_insets(safe: Rect2i, window: Vector2i, canvas: Vector2) -> Vector4:
+	if window.x <= 0 or window.y <= 0 or safe.size.x <= 0 or safe.size.y <= 0:
+		return Vector4.ZERO
+	var kx := canvas.x / float(window.x)
+	var ky := canvas.y / float(window.y)
+	return Vector4(maxf(0.0, float(safe.position.x)) * kx, maxf(0.0, float(safe.position.y)) * ky,
+		maxf(0.0, float(window.x - safe.end.x)) * kx, maxf(0.0, float(window.y - safe.end.y)) * ky)
+
+func _apply_safe_area() -> void:
+	var win := DisplayServer.window_get_size()
+	var ins := safe_insets(DisplayServer.get_display_safe_area(), win, get_viewport().get_visible_rect().size)
+	offset_left = ins.x
+	offset_top = ins.y
+	offset_right = -ins.z
+	offset_bottom = -ins.w
 
 func _panel(pos_preset: int, strip := Color(0, 0, 0, 0)) -> PanelContainer:
 	var p := QuarryPlate.new(8, strip)
@@ -92,10 +138,67 @@ func _bar(parent: Control, h: float, color: Color) -> ProgressBar:
 	b.custom_minimum_size = Vector2(0, h)
 	b.max_value = 1.0
 	b.step = 0.0
-	b.add_theme_stylebox_override("fill", QuarryTheme.bar_box(color))
 	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var groove := StyleBoxFlat.new()                  # a plain inset groove: the fill always fits it exactly, whatever the panel width
+	groove.bg_color = Color(0.09, 0.07, 0.05, 0.95)
+	groove.border_color = Color(0.38, 0.30, 0.18)
+	groove.set_border_width_all(1)
+	groove.set_corner_radius_all(3)
+	groove.content_margin_left = 1
+	groove.content_margin_right = 1
+	groove.content_margin_top = 1
+	groove.content_margin_bottom = 1
+	b.add_theme_stylebox_override("background", groove)
+	b.custom_minimum_size = Vector2(0, maxf(h, 10.0))
+	b.clip_contents = true
+	set_bar_color(b, color)
 	parent.add_child(b)
 	return b
+
+## Which fill art matches a colour: green (good), gold (accent / money), red (warning / cleanup), blue (info).
+static func fill_art_for(c: Color) -> String:
+	if c.r > 0.8 and c.g < 0.62:
+		return "bar_fill_red"
+	if c.b > c.r and c.b > c.g * 0.9:
+		return "bar_fill_blue"
+	if c.g > c.r + 0.05:
+		return "bar_fill_green"
+	return "bar_fill_gold"
+
+func set_bar_color(b: ProgressBar, color: Color) -> void:
+	var f := StyleBoxFlat.new()
+	f.bg_color = color
+	f.set_corner_radius_all(2)
+	f.border_color = color.lightened(0.35)               # a lit top edge
+	f.border_width_top = 2
+	f.anti_aliasing = false
+	b.add_theme_stylebox_override("fill", f)
+
+## One titled progress row for the objective plate: TITLE ....... value / bar / small note.
+func _progress_block(parent: Control) -> Dictionary:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 2)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.visible = false
+	parent.add_child(root)
+	root.add_child(HSeparator.new())
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(head)
+	var title := QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.INK, false, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.custom_minimum_size = Vector2(150, 0)
+	head.add_child(title)
+	var value := QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.ACCENT, false, true)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(value)
+	var bar := _bar(root, 6, QuarryTheme.GOOD)
+	var note := QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(226, 0)
+	root.add_child(note)
+	return {"root": root, "title": title, "value": value, "bar": bar, "note": note, "target": 0.0}
 
 func _build() -> void:
 	# ---- top-left: time + money
@@ -111,26 +214,81 @@ func _build() -> void:
 	v.add_child(trow)
 	time_icon = HudIcon.new("sun", 13)
 	trow.add_child(time_icon)
-	time_label = QuarryTheme.label("DAY 1  08:00", 12, QuarryTheme.DIM, true)
+	time_label = QuarryTheme.hud_label("DAY 1  08:00", QuarryTheme.HUD + 1, QuarryTheme.DIM)
 	trow.add_child(time_label)
 	var mrow := HBoxContainer.new()
 	mrow.add_theme_constant_override("separation", 5)
 	mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(mrow)
 	mrow.add_child(HudIcon.new("coin", 16))
-	money_label = QuarryTheme.label("$0", QuarryTheme.HERO, QuarryTheme.MONEY, false, true)
+	money_label = QuarryTheme.fixed_label("$0", QuarryTheme.HERO, QuarryTheme.MONEY, false, true)
 	mrow.add_child(money_label)
-	income_label = QuarryTheme.label("", QuarryTheme.BODY, QuarryTheme.GOOD)
+	income_label = QuarryTheme.fixed_label("", QuarryTheme.BODY, QuarryTheme.GOOD)
 	v.add_child(income_label)
-	badge_label = QuarryTheme.label("", QuarryTheme.SMALL, QuarryTheme.DIM)   # deliveries waiting, unconnected belts
+	badge_label = QuarryTheme.hud_label("", QuarryTheme.SMALL, QuarryTheme.DIM)   # deliveries waiting, unconnected belts
 	badge_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(badge_label)
+	# ---- under it: the map, with a caption for the objective marker
+	map_plate = QuarryPlate.new(5, QuarryTheme.ACCENT)
+	map_plate.name = "MapPlate"
+	add_child(map_plate)
+	map_plate.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_plate.position = Vector2(10, 92)
+	var mv := _vbox(map_plate, 2)
+	minimap = QuarryMinimap.new()
+	minimap.name = "Minimap"
+	mv.add_child(minimap)
+	minimap.setup(game)
+	# ---- top-centre: where you are (fades in on a change)
+	loc_root = Control.new()
+	loc_root.name = "LocationBanner"
+	loc_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(loc_root)
+	loc_root.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	loc_root.set_anchor(SIDE_LEFT, 0.5)
+	loc_root.set_anchor(SIDE_RIGHT, 0.5)
+	loc_root.offset_left = -200
+	loc_root.offset_right = 200
+	loc_root.offset_top = 8
+	loc_root.offset_bottom = 36
+	loc_label = QuarryTheme.fixed_label("", QuarryTheme.HEAD, QuarryTheme.ACCENT, true, false, true)
+	loc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loc_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loc_root.add_child(loc_label)
+	loc_root.modulate.a = 0.0
+	# ---- bottom-left: the machine you are driving (speed, load, what the right button does)
+	drive_plate = QuarryPlate.new(7, QuarryTheme.MONEY)
+	drive_plate.name = "DrivePlate"
+	drive_plate.visible = false
+	add_child(drive_plate)
+	drive_plate.set_anchor(SIDE_LEFT, 0.0)
+	drive_plate.set_anchor(SIDE_RIGHT, 0.0)
+	drive_plate.set_anchor(SIDE_TOP, 1.0)
+	drive_plate.set_anchor(SIDE_BOTTOM, 1.0)
+	drive_plate.offset_left = 10
+	drive_plate.offset_right = 226
+	drive_plate.offset_bottom = -30
+	drive_plate.offset_top = -128
+	drive_plate.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var dv := _vbox(drive_plate, 2)
+	drive_name = QuarryTheme.fixed_label("", 12, QuarryTheme.ACCENT, true)
+	dv.add_child(drive_name)
+	drive_speed_bar = _bar(dv, 5, QuarryTheme.ACCENT)
+	drive_speed_label = QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	dv.add_child(drive_speed_label)
+	drive_load_bar = _bar(dv, 6, QuarryTheme.GOOD)
+	drive_load_label = QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	dv.add_child(drive_load_label)
+	drive_hint = QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.INK)
+	drive_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	drive_hint.custom_minimum_size = Vector2(192, 0)
+	dv.add_child(drive_hint)
 	# ---- top-right: objective
 	var tr := _panel(Control.PRESET_TOP_RIGHT, QuarryTheme.GOOD)
 	tr.name = "ObjectivePlate"
-	tr.custom_minimum_size = Vector2(310, 0)
+	tr.custom_minimum_size = Vector2(250, 0)
 	tr.set_anchor(SIDE_LEFT, 1.0)
-	tr.offset_left = -320
+	tr.offset_left = -260
 	tr.offset_right = -10
 	tr.offset_top = 10
 	var v2 := _vbox(tr, 3)
@@ -139,20 +297,36 @@ func _build() -> void:
 	srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v2.add_child(srow)
 	srow.add_child(HudIcon.new("flag", 13))
-	stage_label = QuarryTheme.label("STAGE 1", 12, QuarryTheme.ACCENT, true)
+	stage_label = QuarryTheme.fixed_label("STAGE 1", 12, QuarryTheme.ACCENT, true)
 	srow.add_child(stage_label)
-	objective_label = QuarryTheme.label("", QuarryTheme.BODY)
+	var nrow := HBoxContainer.new()
+	nrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v2.add_child(nrow)
+	objective_label = QuarryTheme.fixed_label("", QuarryTheme.BODY)
 	objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	objective_label.custom_minimum_size = Vector2(286, 0)
-	v2.add_child(objective_label)
-	objective_bar = _bar(v2, 7, QuarryTheme.ACCENT)
-	objective_detail = QuarryTheme.label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	objective_label.custom_minimum_size = Vector2(170, 0)
+	objective_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nrow.add_child(objective_label)
+	objective_pct = QuarryTheme.fixed_label("", QuarryTheme.BODY, QuarryTheme.ACCENT, false, true)
+	objective_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	nrow.add_child(objective_pct)
+	objective_bar = _bar(v2, 8, QuarryTheme.ACCENT)
+	objective_detail = QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
 	objective_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	objective_detail.custom_minimum_size = Vector2(286, 0)
+	objective_detail.custom_minimum_size = Vector2(226, 0)
 	v2.add_child(objective_detail)
-	status_label = QuarryTheme.label("", QuarryTheme.BODY, QuarryTheme.INK)
+	objective_rows = VBoxContainer.new()
+	objective_rows.add_theme_constant_override("separation", 2)
+	v2.add_child(objective_rows)
+	progress_box = VBoxContainer.new()
+	progress_box.add_theme_constant_override("separation", 5)
+	progress_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v2.add_child(progress_box)
+	for pi in range(3):
+		progress_blocks.append(_progress_block(progress_box))
+	status_label = QuarryTheme.fixed_label("", QuarryTheme.BODY, QuarryTheme.INK)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.custom_minimum_size = Vector2(286, 0)
+	status_label.custom_minimum_size = Vector2(226, 0)
 	v2.add_child(status_label)
 	# ---- bottom: tool + bag
 	bottom = HBoxContainer.new()
@@ -181,12 +355,13 @@ func _build() -> void:
 	tv.add_child(tname)
 	tool_icon = HudIcon.new("hammer", 14)
 	tname.add_child(tool_icon)
-	tool_label = QuarryTheme.label("ROCK HAMMER", 12, QuarryTheme.ACCENT, true)
+	tool_label = QuarryTheme.fixed_label("ROCK HAMMER", 12, QuarryTheme.ACCENT, true)
 	tname.add_child(tool_label)
 	power_bar = _bar(tv, 5, QuarryTheme.ACCENT)
-	power_label = QuarryTheme.label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	power_bar.visible = false                         # the tool plate has no progress bar: the name, power and tool lines say it all
+	power_label = QuarryTheme.fixed_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
 	tv.add_child(power_label)
-	tool_pips = QuarryTheme.label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	tool_pips = QuarryTheme.hud_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
 	tv.add_child(tool_pips)
 	var bp := QuarryPlate.new(8, QuarryTheme.GOOD)
 	bp.name = "BagPlate"
@@ -198,16 +373,19 @@ func _build() -> void:
 	brow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bv.add_child(brow)
 	brow.add_child(HudIcon.new("bag", 14))
-	bag_label = QuarryTheme.label("BAG 0/18", 12, QuarryTheme.ACCENT, true)
+	bag_label = QuarryTheme.hud_label("BAG 0/18", QuarryTheme.HUD + 1, QuarryTheme.ACCENT)
 	brow.add_child(bag_label)
 	bag_bar = _bar(bv, 6, QuarryTheme.GOOD)
-	bag_items = QuarryTheme.label("", QuarryTheme.SMALL, QuarryTheme.DIM)
+	bag_items = QuarryTheme.hud_label("", QuarryTheme.SMALL, QuarryTheme.DIM)
 	bag_items.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	bag_items.custom_minimum_size = Vector2(150, 0)
 	bv.add_child(bag_items)
 	# ---- prompt + message above the bottom bar
 	prompt_panel = QuarryPlate.new(7)
 	prompt_panel.name = "PromptPlate"
+	if UiSkin.has("plate_prompt"):
+		prompt_panel.skinned = true
+		prompt_panel.add_theme_stylebox_override("panel", UiSkin.box("plate_prompt", null, [18, 8, 18, 8]))
 	add_child(prompt_panel)
 	prompt_panel.set_anchor(SIDE_LEFT, 0.5)
 	prompt_panel.set_anchor(SIDE_RIGHT, 0.5)
@@ -219,15 +397,15 @@ func _build() -> void:
 	prompt_panel.offset_bottom = -64
 	prompt_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var pv := _vbox(prompt_panel, 1)
-	prompt_label = QuarryTheme.label("", QuarryTheme.BODY)
+	prompt_label = QuarryTheme.fixed_label("", QuarryTheme.BODY)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pv.add_child(prompt_label)
-	message_label = QuarryTheme.label("", QuarryTheme.BODY, QuarryTheme.ACCENT)
+	message_label = QuarryTheme.fixed_label("", QuarryTheme.BODY, QuarryTheme.ACCENT)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pv.add_child(message_label)
-	hint_label = QuarryTheme.label("", QuarryTheme.SMALL, Color(0.82, 0.76, 0.62))
+	hint_label = QuarryTheme.fixed_label("", QuarryTheme.SMALL, Color(0.82, 0.76, 0.62))
 	hint_label.visible = false
 	add_child(hint_label)
 	hints = QuarryKeyHints.new()
@@ -283,7 +461,7 @@ func _build() -> void:
 	dura_root.offset_top = 18
 	dura_root.offset_bottom = 48
 	dura_bar = _bar(dura_root, 5, QuarryTheme.ACCENT)
-	dura_label = QuarryTheme.label("", QuarryTheme.BODY, QuarryTheme.INK)
+	dura_label = QuarryTheme.fixed_label("", QuarryTheme.BODY, QuarryTheme.INK, false, false, true)
 	dura_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	dura_root.add_child(dura_label)
 	dura_root.modulate.a = 0.0
@@ -316,10 +494,10 @@ func _build() -> void:
 	card.offset_top = -225
 	card.offset_bottom = 225
 	var cv := _vbox(card, 8)
-	card_title = QuarryTheme.label("", QuarryTheme.HEAD, Color(0.36, 0.22, 0.12), true)
+	card_title = QuarryTheme.fixed_label("", QuarryTheme.HEAD, Color(0.36, 0.22, 0.12), true)
 	card_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cv.add_child(card_title)
-	card_body = QuarryTheme.label("", QuarryTheme.BODY, Color(0.17, 0.11, 0.06))
+	card_body = QuarryTheme.fixed_label("", QuarryTheme.BODY, Color(0.17, 0.11, 0.06))
 	card_body.add_theme_constant_override("line_spacing", 4)
 	card_body.remove_theme_color_override("font_shadow_color")
 	card_body.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
@@ -327,7 +505,15 @@ func _build() -> void:
 	card_body.custom_minimum_size = Vector2(500, 0)
 	card_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cv.add_child(card_body)
-	card_hint = QuarryTheme.label("E / CLICK  CONTINUE", 12, Color(0.5, 0.36, 0.2), true)
+	letter = QuarryLetter.new()
+	letter.name = "Letter"
+	add_child(letter)
+	letter.closed.connect(func():
+		var cb := letter_callback
+		letter_callback = Callable()
+		if cb.is_valid():
+			cb.call())
+	card_hint = QuarryTheme.hud_label("E / CLICK  CONTINUE", QuarryTheme.HUD, Color(0.5, 0.36, 0.2))
 	card_hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 	card_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cv.add_child(card_hint)
@@ -365,7 +551,7 @@ func popup_resource(res: String, n: int, text: String) -> void:
 		entry[0].set_meta("age", minf(float(entry[0].get_meta("age")), 0.15))
 		entry[2] = 0.0
 		return
-	var l := QuarryTheme.label("+%d %s" % [n, text.to_upper()], 11, QuarryTheme.RES_COLORS.get(res, QuarryTheme.INK))
+	var l := QuarryTheme.fixed_label("+%d %s" % [n, text.to_upper()], 12, QuarryTheme.RES_COLORS.get(res, QuarryTheme.INK), false, false, true)
 	l.set_meta("age", 0.0)
 	l.set_meta("life", 1.05)
 	l.set_meta("origin", size * 0.5 + Vector2(26 + randf_range(-6, 6), -8 + randf_range(-4, 4)))
@@ -396,7 +582,7 @@ func _money_popup(amount: int, gain: bool, anchor: Vector2) -> void:
 		lab.text = ("+" if gain else "-") + QuarryTheme.money_text(int(entry[1]))
 		lab.set_meta("fade_start", maxf(float(lab.get_meta("fade_start")), float(lab.get_meta("age")) + 1.0)) # linger a moment longer
 		return
-	var l := QuarryTheme.label(("+" if gain else "-") + QuarryTheme.money_text(amount), 11, QuarryTheme.MONEY if gain else Color(1.0, 0.33, 0.3), false, true)
+	var l := QuarryTheme.fixed_label(("+" if gain else "-") + QuarryTheme.money_text(amount), 12, QuarryTheme.MONEY if gain else Color(1.0, 0.33, 0.3), false, true)
 	l.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.02, 0.9))
 	l.add_theme_constant_override("outline_size", 3)
 	popups.add_child(l)
@@ -435,12 +621,14 @@ func show_mining(text: String, fraction: float) -> void:
 	dura_bar.value = clampf(fraction, 0.0, 1.0)
 	dura_timer = 1.2
 
+## Every story card (the first-day notes, the fossil, the egg, discoveries) is now a sheet of paper like Grandpa's letter, never the old full-width beige box. The old card
+## nodes stay hidden (their text is kept for anything that reads it).
 func show_card(title: String, body: String, callback := Callable()) -> void:
 	card_title.text = title
 	card_body.text = body
-	card_callback = callback
-	card.visible = true
-	card.modulate.a = 0.0
+	card_callback = Callable()
+	letter_callback = callback
+	letter.open_letter(title, body, false)
 
 ## Fades the screen to black (alpha 1) or back (0), used when going to sleep.
 var _fade_tween: Tween
@@ -457,10 +645,32 @@ func fade_to(alpha: float, seconds: float) -> void:
 func fade_alpha() -> float:
 	return fade_rect.color.a
 
+## Shows a letter from Grandpa on a sheet of paper. `callback` runs when the last page has been put away.
+func show_letter(title: String, text: String, callback := Callable()) -> void:
+	letter_callback = callback
+	letter.open_letter(title, text)
+
 func card_open() -> bool:
-	return card.visible
+	return card.visible or (letter != null and letter.visible)
+
+## E or a click on a story card: closes it. On a letter it turns the page first. Returns true once nothing is open any more.
+func card_advance() -> bool:
+	if letter != null and letter.visible:
+		return letter.advance() and not letter.visible
+	close_card()
+	return true
+
+## Esc: the paper folds away (animated). close_card() below closes at once (code and tests).
+func card_dismiss() -> void:
+	if letter != null and letter.visible:
+		letter.close()
+	else:
+		close_card()
 
 func close_card() -> void:
+	if letter != null and letter.visible:
+		letter.close(true)
+		return
 	if not card.visible:
 		return
 	card.visible = false
@@ -475,6 +685,24 @@ func _process(delta: float) -> void:
 	_now += delta
 	if game == null or game.state == null:
 		return
+	_update_location(delta)
+	_update_drive_plate()
+	var hide_plates := menu_open or conversation
+	_menu_fade = move_toward(_menu_fade, 0.0 if hide_plates else 1.0, delta * 7.0)
+	for nm in ["TopLeftPlate", "MapPlate", "ObjectivePlate", "DrivePlate"]:
+		var pn := get_node_or_null(nm) as CanvasItem
+		if pn != null:
+			pn.modulate.a = _menu_fade
+	if bottom != null:
+		bottom.modulate.a = _menu_fade
+	hints.modulate.a = _menu_fade
+	if hotbar_view != null:
+		hotbar_view.modulate.a = _menu_fade
+		hotbar_view.visible = _menu_fade > 0.02
+	loc_root.visible = not hide_plates
+	var tlp := get_node_or_null("TopLeftPlate") as Control
+	if tlp != null and map_plate != null:
+		map_plate.position.y = tlp.position.y + tlp.size.y + 6.0       # the map always sits just under the time / money plate, whatever its height
 	var st: QuarryState = game.state
 	# money count-up
 	var target := float(st.money)
@@ -510,14 +738,17 @@ func _process(delta: float) -> void:
 	var want_prompt := 1.0 if prompt_label.text != "" or message_label.visible else 0.0
 	prompt_alpha = move_toward(prompt_alpha, want_prompt, delta * 6.0)
 	prompt_panel.modulate.a = prompt_alpha
-	prompt_panel.visible = prompt_alpha > 0.01
+	prompt_panel.visible = prompt_alpha > 0.01 and not hide_plates
 	# keep the prompt just above the tool/bag bar whatever their heights
 	var bar_top := bottom.get_global_rect().position.y
 	prompt_panel.offset_bottom = bar_top - size.y - 6.0
 	prompt_panel.offset_top = prompt_panel.offset_bottom - prompt_panel.get_combined_minimum_size().y
 	hints.visible = tutorial
 	if tutorial:
-		hints.set_hints(game.hud_hints())
+		var hint_items: Array = game.hud_hints()
+		if game.gamepad != null and game.gamepad.active:
+			hint_items = QuarryGamepad.pad_hints(hint_items, game.driving != null, game.placement)
+		hints.set_hints(hint_items)
 	_update_build_plate(delta)
 	_ease_bars(delta)
 	# durability bar fade
@@ -527,6 +758,64 @@ func _process(delta: float) -> void:
 	_update_toasts(delta)
 	if card.visible:
 		card.modulate.a = move_toward(card.modulate.a, 1.0, delta * 4.0)
+
+## The location banner: checked a few times a second, shown for a few seconds when the place changes (never polls the world every frame).
+func _update_location(delta: float) -> void:
+	_loc_check -= delta
+	if _loc_check <= 0.0:
+		_loc_check = 0.25
+		var here: String = game.hud_location()
+		if here != "" and here != _loc_text:
+			_loc_text = here
+			loc_label.text = here
+			_loc_t = 3.2
+	_loc_t = maxf(0.0, _loc_t - delta)
+	loc_root.modulate.a = move_toward(loc_root.modulate.a, clampf(_loc_t / 0.8, 0.0, 1.0) if _loc_t < 0.8 else 1.0, delta * 3.0)
+
+## The vehicle plate: shown only while a machine is driven, in place of the hand tool.
+func _update_drive_plate() -> void:
+	var info: Dictionary = game.hud_drive_info()
+	var driving: bool = not info.is_empty()
+	drive_plate.visible = driving
+	var tp := bottom.get_node_or_null("ToolPlate")
+	if tp != null:
+		tp.visible = not driving
+	if not driving:
+		return
+	drive_name.text = str(info["name"])
+	var mx := maxf(0.1, float(info["max_speed"]))
+	drive_speed_bar.value = clampf(float(info["speed"]) / mx, 0.0, 1.0)
+	drive_speed_label.text = "%.1f m/s   top %.1f" % [float(info["speed"]), mx]
+	var cap := maxi(1, int(info["capacity"]))
+	drive_load_bar.value = clampf(float(info["load"]) / float(cap), 0.0, 1.0)
+	drive_load_label.text = "%s %d / %d%s" % ["BUCKET" if str(info["kind"]) in ["loader", "excavator"] else "BED", int(info["load"]), cap, ("  %s" % game.prog.display(str(info["carried"]))) if str(info["carried"]) != "" else ""]
+	set_bar_color(drive_load_bar, QuarryTheme.WARN if int(info["load"]) >= cap else QuarryTheme.GOOD)
+	drive_hint.text = str(info["action"]) if str(info["action"]) != "" else "WASD drive  Space brake  R recover  E exit"
+
+## The hotbar: boxed slots (number, icon, name) centred above the bottom plates; the tool in hand is lit.
+var hotbar_view: QuarryHotbar
+func _set_hotbar(prog: QuarryProgression) -> void:
+	if hotbar_view == null:
+		hotbar_view = QuarryHotbar.new()
+		add_child(hotbar_view)
+		hotbar_view.set_anchor(SIDE_LEFT, 0.5)
+		hotbar_view.set_anchor(SIDE_RIGHT, 0.5)
+		hotbar_view.set_anchor(SIDE_TOP, 0.0)
+		hotbar_view.set_anchor(SIDE_BOTTOM, 0.0)
+		hotbar_view.offset_left = -110
+		hotbar_view.offset_right = 110
+		hotbar_view.offset_top = 6
+		hotbar_view.offset_bottom = 40
+		tool_pips.visible = false
+	var bar := prog.hotbar()
+	var slots := []
+	for i in range(bar.size()):
+		var t: Dictionary = prog.gear_def(str(bar[i])) if str(bar[i]) != "" else prog.tools()[clampi(game.state.tool_tier, 0, prog.tools().size() - 1)]
+		var cl := str(t.get("class", ""))
+		var kind := "shovel" if cl == "digging" else "flag" if cl == "survey" else ("hammer" if str(bar[i]) == "" and game.state.tool_tier == 0 else "pick")
+		var title := str(t.get("title", "?"))
+		slots.append({"name": "Plan" if cl == "survey" else title.split(" ")[-1], "kind": kind})
+	hotbar_view.set_slots(slots, prog.hotbar_slot())
 
 func refresh_panels() -> void:
 	var st: QuarryState = game.state
@@ -538,14 +827,17 @@ func refresh_panels() -> void:
 		top_dps = maxf(top_dps, prog.tool_dps(ti))
 	_pow_target = prog.tool_dps() / top_dps
 	power_label.text = "Mining power %.0f a second" % prog.tool_dps()
-	tool_icon.set_kind("hammer" if st.tool_tier == 0 else "pick")
-	var hard: String = ["", "Stone and coal", "Up to iron", "Up to copper", "Anything, gold too"][clampi(int(t.get("max_hardness", 1)), 0, 4)]
-	tool_pips.text = "Tool %d of %d   %s" % [st.tool_tier + 1, prog.tools().size(), hard]
+	tool_icon.set_kind("flag" if str(t.get("class", "")) == "survey" else "shovel" if str(t.get("class", "")) == "digging" else ("hammer" if st.tool_tier == 0 and st.equipped == "" else "pick"))
+	var hard: String = "Topsoil and gravel" if str(t.get("class", "")) == "digging" else ["", "Stone and coal", "Up to iron", "Up to copper", "Anything, gold too"][clampi(int(t.get("max_hardness", 1)), 0, 4)]
+	if str(t.get("class", "")) == "survey":
+		hard = "Plans and builds haul ramps"
+	power_label.text = "%s" % hard if str(t.get("class", "")) in ["digging", "survey"] else power_label.text
+	_set_hotbar(prog)
 	var used := st.total(st.inventory)
 	var cap := st.capacity()
 	bag_label.text = "BAG %d/%d" % [used, cap]
 	_bag_target = float(used) / float(maxi(1, cap))
-	(bag_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = QuarryTheme.WARN if used >= cap else QuarryTheme.GOOD
+	set_bar_color(bag_bar, QuarryTheme.WARN if used >= cap else QuarryTheme.GOOD)
 	var items := []
 	for k in QuarryState.RESOURCE_NAMES:
 		if int(st.inventory[k]) > 0:
@@ -557,16 +849,33 @@ func refresh_panels() -> void:
 		var info := prog.stage_info(next)
 		stage_label.text = "STAGE %d/%d  %s" % [prog.stage + 1, prog.stages().size(), str(prog.stage_info()["title"]).to_upper()]
 		var reqs := prog.requirement_progress(next)
-		var frac := 1.0
+		var frac_sum := 0.0
+		var frac_n := 0
 		var detail := []
+		var done_n := 0
+		var more := 0
 		for r in reqs:
-			frac = minf(frac, float(r[1]) / maxf(0.0001, float(r[2])))
+			frac_sum += clampf(float(r[1]) / maxf(0.0001, float(r[2])), 0.0, 1.0)         # the bar is the AVERAGE of the requirements: every bit of work moves it
+			frac_n += 1
 			var done_r := float(r[1]) >= float(r[2]) - 0.00001
-			# a full checklist: finished requirements stay visible and ticked, so progress is never a surprise
-			detail.append("%s %s%s" % ["[x]" if done_r else "[ ]", r[0], "" if done_r else "  (%s)" % _amount(r)])
+			# compact checklist: only the first few open requirements are spelled out; finished ones are counted so progress is never a surprise
+			if done_r:
+				done_n += 1
+			elif detail.size() < 3:
+				detail.append("[ ] %s  (%s)" % [r[0], _amount(r)])
+			else:
+				more += 1
+		if done_n > 0:
+			detail.append("[x] %d done" % done_n)
+		if more > 0:
+			detail.append("+%d more" % more)
 		objective_label.text = "Next: %s" % str(info["title"])
-		_obj_target = clampf(frac, 0.0, 1.0)
+		var frac := frac_sum / float(maxi(1, frac_n))
+		var all_met: bool = prog.requirements_met(next)
+		_obj_target = 1.0 if all_met else minf(frac, 0.99)
+		objective_pct.text = "%d%%" % (100 if all_met else clampi(int(ceil(frac * 100.0 - 0.0001)), 0, 99))
 		objective_detail.text = "\n".join(detail) if not detail.is_empty() else "Ready!"
+		_objective_rows(detail)
 	else:
 		stage_label.text = "STAGE %d/%d  %s" % [prog.stage + 1, prog.stages().size(), str(prog.stage_info()["title"]).to_upper()]
 		# every business stage is done: the quarry itself is the goal
@@ -578,7 +887,23 @@ func refresh_panels() -> void:
 		if not nxt.is_empty():
 			hint = "\nNext: %s - %s" % [str(nxt.get("title", "")), ("opens at %d%% cut" % int(float(nxt.get("unlock", 0.6)) * 100.0)) if prog.level_built(ql + 1) else "being surveyed"]
 		objective_detail.text = "Level cut: %d%%%s" % [int(_obj_target * 100.0), hint]
-	status_label.text = game.hud_status_text()
+		_objective_rows(Array(objective_detail.text.split("\n")))
+		objective_pct.text = "%d%%" % int(_obj_target * 100.0)
+	status_label.text = game.hud_status_text(false)
+	var rows: Array = game.hud_progress_rows()
+	for bi in range(progress_blocks.size()):
+		var blk: Dictionary = progress_blocks[bi]
+		blk["root"].visible = bi < rows.size()
+		if bi < rows.size():
+			var rw: Dictionary = rows[bi]
+			blk["title"].text = str(rw["title"])
+			blk["value"].text = str(rw["value"])
+			blk["note"].text = str(rw["note"])
+			blk["note"].visible = str(rw["note"]) != ""
+			blk["target"] = clampf(float(rw["frac"]), 0.0, 1.0)
+			set_bar_color(blk["bar"], rw["color"])
+			blk["value"].add_theme_color_override("font_color", rw["color"])
+	status_label.visible = status_label.text != ""
 	var badge_lines := []
 	var warn := false
 	for b in game.hud_badges():
@@ -591,6 +916,11 @@ func refresh_panels() -> void:
 func _amount(r: Array) -> String:
 	if str(r[0]).begins_with("Earn"):
 		return "%s / %s" % [QuarryTheme.money_text(int(r[1])), QuarryTheme.money_text(int(r[2]))]
+	if r.size() > 3:
+		match str(r[3]):
+			"pct": return "%d%%" % int(float(r[1]) / maxf(0.0001, float(r[2])) * 100.0)
+			"count": return "%d/%d" % [int(r[1]), int(r[2])]
+			"flag": return "0/1" if float(r[1]) < float(r[2]) else "done"
 	if str(r[0]).begins_with("Clear"):
 		return "%d%%" % int(float(r[1]) * 100.0)
 	return "%d/%d" % [int(r[1]), int(r[2])]
@@ -648,14 +978,15 @@ func _make_toast(title: String, sub: String, kind: String) -> Control:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var border: Color = {"unlock": QuarryTheme.ACCENT, "milestone": QuarryTheme.GOOD, "sale": QuarryTheme.MONEY, "warn": QuarryTheme.WARN}.get(kind, QuarryTheme.BORDER_HI)
-	p.add_theme_stylebox_override("panel", QuarryTheme.panel_box(QuarryTheme.BG, border, 10, 3))
+	var toast_art: String = "plate_banner" if kind == "milestone" else "plate_toast"
+	p.add_theme_stylebox_override("panel", UiSkin.box(toast_art, QuarryTheme.panel_box(QuarryTheme.BG, border, 10, 3), [20, 12, 20, 12]))
 	toast_root.add_child(p)
 	var v := _vbox(p, 1)
-	var t := QuarryTheme.label(title.to_upper(), 16 if kind == "milestone" else 12, border, true)
+	var t := QuarryTheme.fixed_label(title.to_upper(), 16 if kind == "milestone" else 12, border, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
 	if sub != "":
-		var s := QuarryTheme.label(sub, QuarryTheme.BODY, QuarryTheme.INK)
+		var s := QuarryTheme.fixed_label(sub, QuarryTheme.BODY, QuarryTheme.INK)
 		s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		if sub.length() > 52: # long subtitles wrap inside the toast instead of running off the screen
 			s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -676,6 +1007,9 @@ func _ease_bars(delta: float) -> void:
 	power_bar.value = lerpf(power_bar.value, _pow_target, k)
 	if absf(objective_bar.value - _obj_target) < 0.002:
 		objective_bar.value = _obj_target
+	for blk in progress_blocks:
+		var pb: ProgressBar = blk["bar"]
+		pb.value = lerpf(pb.value, float(blk["target"]), k)
 
 ## The blueprint plate shows while placing or moving a structure and in construction mode: what, how it is turned, whether the
 ## ground is valid, what it costs and what it connects to.
@@ -699,18 +1033,50 @@ func _update_build_plate(delta: float) -> void:
 	for c in build_lines.get_children():
 		build_lines.remove_child(c)
 		c.queue_free()
-	build_lines.add_child(QuarryTheme.label("BLUEPRINT", 12, Color(0.55, 0.78, 1.0), true))
-	build_lines.add_child(QuarryTheme.label(str(info.get("title", "")), QuarryTheme.BODY, QuarryTheme.INK, false, true))
+	build_lines.add_child(QuarryTheme.fixed_label("BLUEPRINT", 12, Color(0.55, 0.78, 1.0), true))
+	build_lines.add_child(QuarryTheme.fixed_label(str(info.get("title", "")), QuarryTheme.BODY, QuarryTheme.INK, false, true))
 	if info.has("rotation"):
-		build_lines.add_child(QuarryTheme.label("Turned %d degrees" % int(info["rotation"]), QuarryTheme.BODY, QuarryTheme.DIM))
+		build_lines.add_child(QuarryTheme.fixed_label("Turned %d degrees" % int(info["rotation"]), QuarryTheme.BODY, QuarryTheme.DIM))
 	if info.has("grid"):
-		build_lines.add_child(QuarryTheme.label("Grid snap: %s" % ("ON" if info["grid"] else "OFF"), QuarryTheme.BODY, QuarryTheme.DIM))
+		build_lines.add_child(QuarryTheme.fixed_label("Grid snap: %s" % ("ON" if info["grid"] else "OFF"), QuarryTheme.BODY, QuarryTheme.DIM))
 	if info.has("valid"):
-		build_lines.add_child(QuarryTheme.label("Ground: %s" % ("VALID" if info["valid"] else "BLOCKED"), QuarryTheme.BODY, QuarryTheme.GOOD if info["valid"] else QuarryTheme.WARN, false, true))
+		build_lines.add_child(QuarryTheme.fixed_label("Ground: %s" % ("VALID" if info["valid"] else "BLOCKED"), QuarryTheme.BODY, QuarryTheme.GOOD if info["valid"] else QuarryTheme.WARN, false, true))
 	if info.has("price"):
-		build_lines.add_child(QuarryTheme.label("Cost: %s" % (QuarryTheme.money_text(int(info["price"])) if int(info["price"]) > 0 else "already paid"), QuarryTheme.BODY, QuarryTheme.MONEY))
+		build_lines.add_child(QuarryTheme.fixed_label("Cost: %s" % (QuarryTheme.money_text(int(info["price"])) if int(info["price"]) > 0 else "already paid"), QuarryTheme.BODY, QuarryTheme.MONEY))
 	if str(info.get("hint", "")) != "":
-		var hl := QuarryTheme.label(str(info["hint"]).strip_edges(), QuarryTheme.SMALL, QuarryTheme.DIM)
+		var hl := QuarryTheme.fixed_label(str(info["hint"]).strip_edges(), QuarryTheme.SMALL, QuarryTheme.DIM)
 		hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hl.custom_minimum_size = Vector2(210, 0)
 		build_lines.add_child(hl)
+
+## The checklist with the generated checkbox art: "[ ] ..." open, "[x] ..." done, anything else a plain note.
+func _objective_rows(lines: Array) -> void:
+	for c in objective_rows.get_children():
+		c.queue_free()
+	var art := UiSkin.has("checkbox_empty") and UiSkin.has("checkbox_done")
+	objective_detail.visible = not art
+	if not art:
+		return
+	for ln in lines:
+		var t := str(ln)
+		var mark := ""
+		if t.begins_with("[ ] ") or t.begins_with("[x] "):
+			mark = "checkbox_empty" if t.begins_with("[ ] ") else "checkbox_done"
+			t = t.substr(4)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 5)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var box := TextureRect.new()
+		box.custom_minimum_size = Vector2(14, 14)
+		box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		box.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		box.texture = UiSkin.tex(mark) if mark != "" else null
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(box)
+		var l := QuarryTheme.fixed_label(t, QuarryTheme.SMALL, QuarryTheme.DIM if mark != "checkbox_done" else QuarryTheme.GOOD)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(206, 0)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(l)
+		objective_rows.add_child(row)

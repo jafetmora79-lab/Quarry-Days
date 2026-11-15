@@ -26,8 +26,7 @@
   "vehicles": {
     "loader": {
       "title": "Front Loader",
-      "price": 3200,
-      "requires": "mechanized",
+      "price": 3200, 
       "capacity": 6,
       "accel": 3.2,
       "max_speed": 5.0,
@@ -48,15 +47,14 @@
     "compact_truck": {
       "title": "Compact Haul Truck",
       "kind": "truck",
-      "price": 4200,
-      "requires": "mechanized",
+      "price": 4200, 
       "gate": "industry",
       "capacity": 12,
-      "accel": 3.0,
-      "max_speed": 6.5,
-      "reverse_speed": 3.0,
-      "turn": 1.5,
-      "brake": 8.0,
+      "accel": 4.6,
+      "max_speed": 10.5,
+      "reverse_speed": 4.5,
+      "turn": 1.8,
+      "brake": 11.0,
       "size": [
         1.8,
         1.6,
@@ -66,18 +64,18 @@
       "accel_label": "High",
       "best_use": "Small, affordable loads and tight yards",
       "cab_paint": "PaintYellow",
-      "bed_paint": "PaintYellow"
+      "bed_paint": "PaintYellow",
+      "auto_cost": 3
     },
     "truck": {
       "title": "Dump Truck",
-      "price": 6500,
-      "requires": "automated",
+      "price": 6500, 
       "capacity": 20,
-      "accel": 2.6,
-      "max_speed": 7.5,
-      "reverse_speed": 3.0,
-      "turn": 1.1,
-      "brake": 8.0,
+      "accel": 4.0,
+      "max_speed": 12.0,
+      "reverse_speed": 4.8,
+      "turn": 1.5,
+      "brake": 11.0,
       "size": [
         2.2,
         1.8,
@@ -87,20 +85,20 @@
       "speed_label": "Medium",
       "accel_label": "Medium",
       "best_use": "Everyday hauling between the pit, storage and the crushers",
-      "gate": "large"
+      "gate": "large",
+      "auto_cost": 4
     },
     "heavy_truck": {
       "title": "Heavy Dump Truck",
       "kind": "truck",
-      "price": 12500,
-      "requires": "automated",
+      "price": 12500, 
       "gate": "large",
       "capacity": 44,
-      "accel": 1.8,
-      "max_speed": 6.0,
-      "reverse_speed": 2.6,
-      "turn": 0.85,
-      "brake": 7.0,
+      "accel": 3.0,
+      "max_speed": 10.0,
+      "reverse_speed": 4.2,
+      "turn": 1.2,
+      "brake": 10.0,
       "size": [
         2.5,
         2.1,
@@ -110,20 +108,20 @@
       "accel_label": "Low",
       "best_use": "Bulk material between the pit and the plant",
       "cab_paint": "PaintRed",
-      "bed_paint": "PaintOrange"
+      "bed_paint": "PaintOrange",
+      "auto_cost": 6
     },
     "industrial_truck": {
       "title": "Industrial Haul Truck",
       "kind": "truck",
-      "price": 24000,
-      "requires": "automated",
+      "price": 24000, 
       "gate": "deep",
       "capacity": 90,
-      "accel": 1.3,
-      "max_speed": 5.5,
-      "reverse_speed": 2.2,
-      "turn": 0.65,
-      "brake": 6.0,
+      "accel": 2.3,
+      "max_speed": 9.0,
+      "reverse_speed": 3.6,
+      "turn": 0.95,
+      "brake": 9.0,
       "size": [
         3.0,
         2.6,
@@ -133,20 +131,20 @@
       "accel_label": "Very low",
       "best_use": "Late-game bulk transport from the deepest levels",
       "cab_paint": "PaintOrange",
-      "bed_paint": "PaintRed"
+      "bed_paint": "PaintRed",
+      "auto_cost": 9
     },
     "compact_excavator": {
       "title": "Compact Excavator",
       "kind": "excavator",
-      "price": 7500,
-      "requires": "automated",
+      "price": 7500, 
       "gate": "large",
       "capacity": 8,
-      "accel": 1.8,
-      "max_speed": 3.2,
-      "reverse_speed": 2.0,
-      "turn": 1.3,
-      "brake": 8.0,
+      "accel": 2.8,
+      "max_speed": 4.6,
+      "reverse_speed": 3.0,
+      "turn": 1.7,
+      "brake": 10.0,
       "size": [
         2.0,
         2.2,
@@ -159,20 +157,20 @@
       "speed_label": "Slow",
       "accel_label": "Medium",
       "best_use": "Digging soft rock (limestone, coal, iron) and clearing loose rock fast",
-      "paint": "PaintYellow"
+      "paint": "PaintYellow",
+      "auto_cost": 3
     },
     "heavy_excavator": {
       "title": "Heavy Excavator",
       "kind": "excavator",
-      "price": 32000,
-      "requires": "automated",
+      "price": 32000, 
       "gate": "deep",
       "capacity": 20,
-      "accel": 1.4,
-      "max_speed": 2.6,
-      "reverse_speed": 1.6,
-      "turn": 0.9,
-      "brake": 7.0,
+      "accel": 2.2,
+      "max_speed": 3.8,
+      "reverse_speed": 2.5,
+      "turn": 1.2,
+      "brake": 9.0,
       "size": [
         3.0,
         3.2,
@@ -185,7 +183,8 @@
       "speed_label": "Very slow",
       "accel_label": "Low",
       "best_use": "High-volume excavation, copper included",
-      "paint": "PaintOrange"
+      "paint": "PaintOrange",
+      "auto_cost": 6
     },
     "starter_excavator": {
       "title": "Grandpa's Mini Excavator",
@@ -194,11 +193,11 @@
       "starter": true,
       "gate": "grandpa",
       "capacity": 3,
-      "accel": 1.2,
-      "max_speed": 1.8,
-      "reverse_speed": 1.2,
-      "turn": 1.0,
-      "brake": 8.0,
+      "accel": 1.9,
+      "max_speed": 2.8,
+      "reverse_speed": 1.9,
+      "turn": 1.3,
+      "brake": 9.0,
       "size": [
         1.6,
         2.0,
@@ -219,11 +218,11 @@
       "price": 0,
       "gate": "grandpa",
       "capacity": 10,
-      "accel": 1.6,
-      "max_speed": 3.2,
-      "reverse_speed": 3.0,
-      "turn": 1.5,
-      "brake": 8.0,
+      "accel": 3.0,
+      "max_speed": 6.0,
+      "reverse_speed": 4.0,
+      "turn": 1.7,
+      "brake": 10.0,
       "size": [
         1.8,
         1.6,
@@ -327,5 +326,13 @@
       ],
       "expansion": true
     }
+  },
+  "tuning": {
+    "_comment": "Global handling multipliers for balancing: applied on top of each vehicle's own numbers.",
+    "truck_speed_mult": 1.0,
+    "truck_accel_mult": 1.0,
+    "excavator_speed_mult": 1.0,
+    "excavator_accel_mult": 1.0,
+    "loader_speed_mult": 1.0
   }
 }

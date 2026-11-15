@@ -25,6 +25,9 @@ var deflect_t := 0.0
 var bob_t := 0.0
 var moving := 0.0
 var _t := 0.0
+var obstruct := 0.0         ## 0..1 set by the game: something solid (a wall, a desk) is right in front, so the tool is tucked down and back instead of poking through it
+var _obs := 0.0
+var suppressed := false     ## the game keeps the tool out of sight (at the computer): other code that shows or hides it respects this
 
 ## Per-tool first-person pose. Camera space: -Z is forward, +X right, +Y up. Swing tools hold their handle along +Y
 ## from the grip; `rest`/`wind`/`strike` are pitch angles (rad) about the grip (negative = working end forward).
@@ -64,6 +67,8 @@ func equip(t: int, instant := false) -> void:
 		_show(t)
 		equip_t = 1.0
 		return
+	if pending_tier == t:
+		return                                   # already swapping to it (the game asks every frame: never restart the swap)
 	pending_tier = t
 	equip_t = 0.0
 
@@ -120,16 +125,42 @@ func _process(delta: float) -> void:
 	var off := Vector3.ZERO
 	var rest: float = def.get("rest", 0.0)
 	var weight := 0.0
+	var strike_p := -1.0
 	if not is_power:
 		rot.x = rest
 		rot.y = float(def.get("yaw", 0.0))
 		if phase >= 0.0:
 			phase += delta / duration
 			var p := phase
+			strike_p = p
 			var wind: float = def["wind"]
 			var strike: float = def["strike"]
 			var ang := rest
-			if p < 0.42:                                  # wind-up: ease out, working end goes up and back
+			var scoop: bool = str(def.get("style", "")) == "scoop"
+			if scoop:
+				# a shovel: lower the blade toward the soil, drive it in, lift the load, bring it back to rest
+				var mid := lerpf(rest, strike, 0.45)
+				if p < 0.3:
+					var a := p / 0.3
+					ang = lerpf(rest, mid, 1.0 - pow(1.0 - a, 2.0))
+					off = Vector3(0.0, -0.1, -0.04) * a
+				elif p < 0.52:
+					var a2 := (p - 0.3) / 0.22
+					ang = lerpf(mid, strike, a2 * a2)
+					off = Vector3(0.0, lerpf(-0.1, -0.16, a2), lerpf(-0.04, -0.16, a2))
+					weight = a2 * a2
+				elif p < 0.8:
+					var a3 := (p - 0.52) / 0.28
+					var e3 := 1.0 - pow(1.0 - a3, 3.0)
+					ang = lerpf(strike, wind, e3)
+					off = Vector3(0.0, lerpf(-0.16, 0.07, e3), lerpf(-0.16, -0.05, e3))
+					weight = 1.0 - clampf(a3 * 2.0, 0.0, 1.0)
+				else:
+					var a4 := (p - 0.8) / 0.2
+					var e4 := 1.0 - pow(1.0 - a4, 3.0)
+					ang = lerpf(wind, rest, e4)
+					off = Vector3(0.0, 0.07, -0.05).lerp(Vector3.ZERO, e4)
+			elif p < 0.42:                                  # wind-up: ease out, working end goes up and back
 				var a := p / 0.42
 				ang = lerpf(rest, wind, 1.0 - pow(1.0 - a, 3.0))
 				off = Vector3(0.0, 0.07 + float(def.get("lift", 0.0)), -0.10) * a
@@ -144,7 +175,7 @@ func _process(delta: float) -> void:
 				ang = lerpf(strike, rest, e) + sin(a * PI) * 0.05
 				off = Vector3(0.0, -0.03, -0.12).lerp(Vector3.ZERO, e)
 				weight = 1.0 - clampf(a * 2.0, 0.0, 1.0)
-			if p >= 0.58 and not impact_done:
+			if p >= float(def.get("impact_p", 0.58)) and not impact_done:
 				impact_done = true
 				if on_impact.is_valid():
 					on_impact.call()
@@ -156,6 +187,10 @@ func _process(delta: float) -> void:
 	else:
 		var rr: Vector3 = def["rest_rot"]
 		rot = rr
+	_obs = move_toward(_obs, obstruct, delta * 5.0)          # eased both ways: no pop when a wall comes or goes
+	if _obs > 0.0:
+		rot.x += 0.45 * _obs
+		off += Vector3(0.03, -0.14, 0.14) * _obs
 	if deflect_t > 0.0:
 		deflect_t = maxf(0.0, deflect_t - delta)
 		rot.x += sin(deflect_t / 0.3 * PI) * 0.5
@@ -192,6 +227,8 @@ func _process(delta: float) -> void:
 				"pump_z":
 					if phase < 0.0:
 						spinner.position.z = -0.33 - absf(sin(_t * 48.0)) * 0.05 * v
+	if model and model.has_meta("striker"):
+		_pose_striker(model.get_meta("striker"), strike_p)
 	pivot.rotation = rot
 	var placed := base + bob + off + Vector3(0, -lower, 0)
 	# working end in camera space, then pull it toward the point on the crosshair ray where the rock is
@@ -216,6 +253,8 @@ func _build(t: int, with_hands := true) -> Node3D:
 		var gn := GearModels.build_tool(GearModels.id_of(t))
 		gn.rotation.x = float(_def(t).get("model_pitch", 0.0))      # the pneumatic chisel leans forward like the jackhammer
 		_add_hands(gn, t)
+		if GearModels.id_of(t) in ["pointed_chisel", "flat_chisel"]:
+			_add_striker(gn, t)
 		for gi in gn.find_children("*", "GeometryInstance3D", true, false):
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		return gn
@@ -311,24 +350,70 @@ const GLOVE := Color(0.17, 0.18, 0.21)
 const SLEEVE := Color(0.86, 0.46, 0.16)        # the miners' orange work jacket
 const BAND := Color(0.86, 0.86, 0.78)          # reflective cuff band
 
-func _add_hands(n: Node3D, t: int) -> void:
+func _hand_frame(t: int) -> Array:
 	var def: Dictionary = _def(t)
 	var pivot_b := Basis.from_euler(def["rest_rot"]) if bool(def.get("power", false)) else Basis.from_euler(Vector3(float(def.get("rest", 0.0)), float(def.get("yaw", 0.0)), 0.0))
 	var model_b := Basis.from_euler(Vector3(float(def.get("model_pitch", 0.0)), 0.0, 0.0))
-	var inv := (pivot_b * model_b).inverse()
-	var inv_s := 1.0 / float(def.get("scale", 1.0))
+	return [(pivot_b * model_b).inverse(), 1.0 / float(def.get("scale", 1.0))]
+
+func _add_hands(n: Node3D, t: int) -> void:
+	var def: Dictionary = _def(t)
+	var fr := _hand_frame(t)
 	for h in (def["hands"] if def.has("hands") else HANDS[t]):
-		var right: bool = h[0] == "R"
-		var dir_m: Vector3 = (inv * (HAND_R_DIR if right else HAND_L_DIR)).normalized()
-		var at: Vector3 = h[1]
-		var basis := VeilRig.basis_zy(dir_m, Vector3.UP)
-		# gloved fist closed round the handle, a thumb on top, a reflective cuff band, then the jacket sleeve
-		var fist := MeshKit.inst(n, MeshKit.box(Vector3(0.075, 0.07, 0.085) * inv_s), MeshKit.flat(GLOVE), at)
-		fist.basis = basis
-		var thumb := MeshKit.inst(n, MeshKit.box(Vector3(0.028, 0.03, 0.06) * inv_s), MeshKit.flat(SKIN), at + (basis * Vector3(0.0, 0.045, -0.02)) * inv_s)
-		thumb.basis = basis
-		var band := MeshKit.inst(n, MeshKit.box(Vector3(0.088, 0.088, 0.02) * inv_s), MeshKit.flat(BAND), at + dir_m * 0.075 * inv_s)
-		band.basis = basis
-		var arm := MeshKit.box(Vector3(0.085, 0.085, 0.30) * inv_s)
-		var af := MeshKit.inst(n, arm, MeshKit.flat(SLEEVE), at + dir_m * 0.22 * inv_s)
-		af.basis = basis
+		_hand(n, h[0] == "R", h[1], fr[0], fr[1])
+
+## One gloved fist with its cuff band and jacket sleeve, closed at `at` (model space) of `parent`; the sleeve runs toward the screen edge.
+func _hand(n: Node3D, right: bool, at: Vector3, inv: Basis, inv_s: float, cam_dir := Vector3.ZERO) -> void:
+	var dir_m: Vector3 = (inv * (cam_dir if cam_dir != Vector3.ZERO else (HAND_R_DIR if right else HAND_L_DIR))).normalized()
+	var basis := VeilRig.basis_zy(dir_m, Vector3.UP)
+	# a real forearm: a tapered sleeve with a rolled cuff, a gloved fist with knuckles and a thumb, all rounded (cylinders, not boxes)
+	var along := Basis(Quaternion(Vector3.UP, dir_m))      # +Y of this basis runs down the forearm, away from the grip
+	var glove := MeshKit.flat(GLOVE)
+	var fist_m := MeshKit.frustum(0.040 * inv_s, 0.036 * inv_s, 0.085 * inv_s, 10)
+	var fist := MeshKit.inst(n, fist_m, glove, at - dir_m * 0.02 * inv_s)
+	fist.basis = along
+	var knuckle_m := MeshKit.frustum(0.022 * inv_s, 0.018 * inv_s, 0.09 * inv_s, 8)       # the row of knuckles across the back of the hand
+	var knuckle := MeshKit.inst(n, knuckle_m, glove, at + (basis * Vector3(0.0, 0.03, 0.01)) * inv_s)
+	knuckle.basis = Basis(Quaternion(Vector3.UP, basis * Vector3(1, 0, 0)))
+	var thumb := MeshKit.inst(n, MeshKit.frustum(0.014 * inv_s, 0.011 * inv_s, 0.06 * inv_s, 6), MeshKit.flat(SKIN), at + (basis * Vector3(0.0, 0.038, -0.025)) * inv_s)
+	thumb.basis = Basis(Quaternion(Vector3.UP, basis * Vector3(0, 0, 1)))
+	var cuff := MeshKit.inst(n, MeshKit.frustum(0.046 * inv_s, 0.046 * inv_s, 0.022 * inv_s, 10), MeshKit.flat(BAND), at + dir_m * 0.066 * inv_s)
+	cuff.basis = along
+	var sleeve := MeshKit.inst(n, MeshKit.frustum(0.048 * inv_s, 0.064 * inv_s, 0.30 * inv_s, 10), MeshKit.flat(SLEEVE), at + dir_m * 0.085 * inv_s)
+	sleeve.basis = along
+
+## Chisels are held in one hand and struck with a small hammer in the other. The striker (hammer head, handle, fist and sleeve) is its own node:
+## it draws back, drives onto the chisel's strike end exactly at the impact moment, and recovers (see _pose_striker).
+const STRIKER_DIR := Vector3(0.85, -0.5, 0.15)     ## the striking forearm runs out to the right edge, away from the camera, so it never clips it
+const STRIKE_POINT := Vector3(0, -0.075, 0)      ## the chisel's mushroomed strike end, model space
+func _add_striker(n: Node3D, t: int) -> void:
+	var fr := _hand_frame(t)
+	var inv: Basis = fr[0]
+	var inv_s: float = fr[1]
+	var striker := Node3D.new()
+	striker.name = "Striker"
+	n.add_child(striker)
+	var dir_m: Vector3 = (inv * STRIKER_DIR).normalized()
+	var basis := VeilRig.basis_zy(dir_m, Vector3.UP)
+	MeshKit.inst(striker, MeshKit.box(Vector3(0.07, 0.055, 0.07)), MeshKit.mat("SteelPlate"), Vector3.ZERO)
+	MeshKit.inst(striker, MeshKit.box(Vector3(0.05, 0.012, 0.05)), MeshKit.mat("SteelPlate"), Vector3(0, 0.032, 0))
+	var handle := MeshKit.inst(striker, MeshKit.box(Vector3(0.028, 0.028, 0.2)), MeshKit.mat(QuarryArt.M_WOOD), dir_m * 0.1)
+	handle.basis = basis
+	_hand(striker, true, dir_m * 0.17, inv, inv_s, STRIKER_DIR)
+	n.set_meta("striker", striker)
+
+## Striker position along the chisel's axis behind the strike end: drawn back during the wind-up, driving in over the strike stretch so the face meets the
+## chisel at phase 0.58 (the frame the damage lands), then recovering. `p` is the swing phase, or -1 when idle (hovering just behind the chisel).
+func _pose_striker(striker: Node3D, p: float) -> void:
+	var d := 0.12
+	if p >= 0.0:
+		if p < 0.42:
+			var a := p / 0.42
+			d = lerpf(0.12, 0.24, 1.0 - pow(1.0 - a, 3.0))
+		elif p < 0.58:
+			var a2 := (p - 0.42) / 0.16
+			d = lerpf(0.24, 0.0, a2 * a2)
+		else:
+			var a3 := clampf((p - 0.58) / 0.42, 0.0, 1.0)
+			d = lerpf(0.0, 0.12, 1.0 - pow(1.0 - a3, 3.0))
+	striker.position = STRIKE_POINT + Vector3(0, -0.03 - d, 0)

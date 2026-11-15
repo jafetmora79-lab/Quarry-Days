@@ -1,12 +1,12 @@
 extends RefCounted
 class_name QuarryState
 
-const RESOURCE_NAMES := ["limestone", "coal", "iron_ore", "crushed_stone", "copper_ore", "gold_ore"]
+const RESOURCE_NAMES := ["limestone", "coal", "iron_ore", "crushed_stone", "copper_ore", "gold_ore", "topsoil", "gravel"]
 const UPGRADE_NAMES := ["reinforced_pickaxe", "larger_backpack", "faster_mining", "efficient_crusher", "expanded_storage", "hauling_harness"]
 var config: Dictionary
 var money: int
-var inventory := {"limestone": 0, "coal": 0, "iron_ore": 0, "crushed_stone": 0, "copper_ore": 0, "gold_ore": 0}
-var storage := {"limestone": 0, "coal": 0, "iron_ore": 0, "crushed_stone": 0, "copper_ore": 0, "gold_ore": 0}
+var inventory := {"limestone": 0, "coal": 0, "iron_ore": 0, "crushed_stone": 0, "copper_ore": 0, "gold_ore": 0, "topsoil": 0, "gravel": 0}
+var storage := {"limestone": 0, "coal": 0, "iron_ore": 0, "crushed_stone": 0, "copper_ore": 0, "gold_ore": 0, "topsoil": 0, "gravel": 0}
 var upgrades := {}
 var clock_minutes := 480.0
 var player_position := [0.0, 1.0, 8.0]
@@ -22,6 +22,8 @@ var gear: Array = []                         ## ids of the extra tools bought be
 var equipped := ""                           ## "" = the ladder tool of tool_tier, else the id of an owned extra tool in hand
 var price_mult := 1.0                        ## buyers' pay factor of the current progression stage (see progression "price_mult")
 var soil_units: Array = []                   ## soil units left per cell of the working ground (Phase 10.2); empty = untouched
+var ramps: Array = []                        ## temporary haul ramps (scripts/ramps.gd): [{x, z, yaw, y0, y1, len, w, base, stage}]
+var plan_outlines := true                    ## the ring outlines in the 3D world (the quarry plan's switch)
 var soil_dumped := 0                         ## soil units hauled to the spoil heap, ever
 var carts: Array = []
 var cart_load := {}                          ## cart id -> {resource: units}: what each cart carries (Phase 9.6)
@@ -117,7 +119,7 @@ func cart_sell(id: String, key: String, n: int) -> int:
 		return 0
 	_cart_pull(id, key, m)
 	note_lifetime("sold", key, m)
-	add_income(int(round(float(m) * unit_price(key))), "sale")
+	add_income(payout(key, m), "sale")
 	return m
 
 ## Every unit the player owns in any container (bag, storage, carts): the conserved quantity in transfers.
@@ -131,8 +133,12 @@ func note_lifetime(kind: String, key: String, amount: int) -> void:
 	if amount > 0:
 		lifetime[kind][key] = int(lifetime[kind].get(key, 0)) + amount
 
+## The bin is sized for the trucks of the stage: the stage adds room (storage_stage_bonus, set by the progression) so a truck
+## bed can always be tipped; Expanded Storage adds more on top.
+var storage_stage_bonus := 0
+
 func storage_capacity() -> int:
-	return int(config.get("storage_capacity", 40)) + (40 if upgrades["expanded_storage"] else 0)
+	return int(config.get("storage_capacity", 40)) + storage_stage_bonus + (60 if upgrades["expanded_storage"] else 0)
 
 func total(items: Dictionary) -> int:
 	var result := 0
@@ -154,12 +160,31 @@ func sell(key: String, amount: int) -> int:
 	var sold: int = mini(amount, int(inventory[key]))
 	inventory[key] -= sold
 	note_lifetime("sold", key, sold)
-	add_income(int(round(float(sold) * unit_price(key))), "sale")
+	add_income(payout(key, sold), "sale")
+	return sold
+
+## Sells what is in the storage bin (not only what is in the bag).
+func sell_storage(key: String, amount: int) -> int:
+	if not storage.has(key) or amount <= 0:
+		return 0
+	var sold: int = mini(amount, int(storage[key]))
+	if sold <= 0:
+		return 0
+	storage[key] -= sold
+	note_lifetime("sold", key, sold)
+	add_income(payout(key, sold), "sale")
 	return sold
 
 ## What the buyers pay for one unit right now (the base price times the stage's pay factor).
 func unit_price(key: String) -> float:
 	return float(config["prices"].get(key, 0)) * price_mult
+
+## What `units` of a material pay: the price times the units, rounded to whole dollars, but never $0 for a real sale of a
+## material that has a price (a lot of 1 topsoil pays $1, not nothing). Every sale path uses this one rule.
+func payout(key: String, units: int, factor := 1.0) -> int:
+	if units <= 0 or unit_price(key) <= 0.0:
+		return 0
+	return maxi(1, int(round(float(units) * unit_price(key) * factor)))
 
 ## Every revenue source goes through here so lifetime earnings (stage progress) stay honest.
 func add_income(amount: int, source := "sale") -> void:
@@ -351,7 +376,7 @@ func regrow_eta(kind: String) -> float:
 	return maxf(0.0, float(d["regrow_at"]) - clock_minutes)
 
 func snapshot() -> Dictionary:
-	return {"version": 2, "tool_tier": tool_tier, "earned": earned, "money": money, "inventory": inventory.duplicate(true), "storage": storage.duplicate(true), "upgrades": upgrades.duplicate(true), "clock_minutes": clock_minutes, "player_position": player_position.duplicate(), "player_yaw": player_yaw, "deposits": deposits.duplicate(true), "crushers": crushers.duplicate(true), "lifetime": lifetime.duplicate(true), "gear": gear.duplicate(), "equipped": equipped, "carts": carts.duplicate(), "cart_load": cart_load.duplicate(true), "cart_pos": cart_pos.duplicate(true), "soil_units": soil_units.duplicate(), "soil_dumped": soil_dumped}
+	return {"version": 2, "tool_tier": tool_tier, "earned": earned, "money": money, "inventory": inventory.duplicate(true), "storage": storage.duplicate(true), "upgrades": upgrades.duplicate(true), "clock_minutes": clock_minutes, "player_position": player_position.duplicate(), "player_yaw": player_yaw, "deposits": deposits.duplicate(true), "crushers": crushers.duplicate(true), "lifetime": lifetime.duplicate(true), "gear": gear.duplicate(), "equipped": equipped, "carts": carts.duplicate(), "cart_load": cart_load.duplicate(true), "cart_pos": cart_pos.duplicate(true), "soil_units": soil_units.duplicate(), "soil_dumped": soil_dumped, "ramps": ramps.duplicate(true), "plan_outlines": plan_outlines}
 
 func restore(data: Dictionary) -> bool:
 	# Version 1 = Phase 1 saves; version 2 adds Phase 2 business data stored beside this snapshot.
@@ -407,6 +432,11 @@ func restore(data: Dictionary) -> bool:
 	for u in data.get("soil_units", []):
 		soil_units.append(maxi(0, int(u)))
 	soil_dumped = maxi(0, int(data.get("soil_dumped", 0)))
+	ramps = []
+	for rr in data.get("ramps", []):
+		if rr is Dictionary:
+			ramps.append((rr as Dictionary).duplicate())
+	plan_outlines = bool(data.get("plan_outlines", true))
 	cart_pos = {}
 	var cp = data.get("cart_pos", {})
 	if cp is Dictionary:

@@ -7,7 +7,7 @@ class_name QuarryWorker
 
 enum { MOVING, ARRIVED, BLOCKED }
 
-const RESOURCE_COLORS := {"limestone": Color(0.67, 0.66, 0.56), "coal": Color(0.17, 0.19, 0.21), "iron_ore": Color(0.52, 0.29, 0.23), "crushed_stone": Color(0.75, 0.73, 0.66), "copper_ore": Color(0.36, 0.52, 0.42), "gold_ore": Color(0.78, 0.62, 0.24)}
+const RESOURCE_COLORS := {"limestone": Color(0.67, 0.66, 0.56), "coal": Color(0.17, 0.19, 0.21), "iron_ore": Color(0.52, 0.29, 0.23), "crushed_stone": Color(0.75, 0.73, 0.66), "copper_ore": Color(0.36, 0.52, 0.42), "gold_ore": Color(0.78, 0.62, 0.24), "topsoil": Color(0.4, 0.29, 0.19), "gravel": Color(0.6, 0.57, 0.5)}
 
 var game
 var business: QuarryBusiness
@@ -690,7 +690,7 @@ func _miner(delta: float) -> void:
 	var ep := {"type": "deposit_site", "id": dep}
 	if game.is_formation(dep):
 		# Stay on one exposed column until it is gone, so the miner keeps working one face.
-		if mine_dep != dep or mine_col < 0 or game.prog.column_units(dep, mine_col) <= 0 or not game.prog.column_exposed(dep, mine_col):
+		if mine_dep != dep or mine_col < 0 or game.prog.column_units(dep, mine_col) <= 0 or game.prog.extraction_block(dep, mine_col, "crew") != "":
 			mine_dep = dep
 			mine_col = game.formation_column(dep, global_position)
 		if mine_col < 0:
@@ -801,11 +801,56 @@ func _operator(delta: float) -> void:
 		e["task"] = "Waiting for limestone in hopper"
 
 # --- sales clerk ---
+## A clerk assigned to a sorting table: walks to it, and while the table's real sorting timer runs (business.tick_sorters) works the rocks with a
+## sorting motion; when the table is idle and holds unsorted rock the clerk starts the next batch (the same call as the SORT A BATCH button).
+func _sorter_clerk(delta: float) -> void:
+	var idx := int(e["assignment"].get("index", -1))
+	var ep := {"type": "output", "index": idx}
+	if idx < 0 or idx >= business.outputs.size() or business.variant_of(idx) != "sorter":
+		e["warning"] = "Assigned sorting table unavailable"
+		_wait(delta, "No sorting table")
+		return
+	if str(e["warning"]).begins_with("Assigned sorting"):
+		e["warning"] = ""
+	var tpos := QuarryBusiness.v3(business.outputs[idx]["position"])
+	var r := ARRIVED
+	if _flat(global_position, tpos) < 2.3:
+		_halt(delta)                       # already at the bench: stand and work, no shuffling about for the exact spot
+	else:
+		r = goto_workplace(ep, delta)
+	if r == MOVING:
+		e["task"] = "Walking to sorting table #%d" % (idx + 1)
+	if r != ARRIVED:
+		return
+	_face(tpos)
+	if business.sorter_busy(idx):
+		anim = "sort"
+		anim_phase = 0.0
+		var left := float(business.outputs[idx].get("sort_left", 0.0))
+		e["task"] = "Sorting rock (%.0fs)" % left
+		return
+	var any := false
+	for res in QuarryBusiness.SORTABLE:
+		if business.sorter_unsorted(idx, res) > 0:
+			any = true
+	if any and can_work_now():
+		business.sorter_start(idx)
+		e["task"] = "Starting a batch"
+		return
+	anim = "paperwork"
+	e["task"] = "Waiting for rock on the table" if not any else "Waiting"
+
+func can_work_now() -> bool:
+	return business.can_work(e)
+
 func _clerk(delta: float) -> void:
+	if str(e["assignment"].get("station", "sell")) == "sorter":
+		_sorter_clerk(delta)
+		return
 	var ep := {"type": "sell"}
 	var r := goto_workplace(ep, delta)
 	if r == MOVING:
-		e["task"] = "Walking to selling station"
+		e["task"] = "Walking to the office"
 	if r != ARRIVED:
 		return
 	var any := false
@@ -847,7 +892,7 @@ func _bark_tick(delta: float) -> void:
 	if _flat(global_position, game.player.global_position) > 14.0 or game.dialog_worker == self:
 		return
 	if bark_label == null:
-		bark_label = Label3D.new()
+		bark_label = PixelLabel.new()
 		bark_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		bark_label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		bark_label.font_size = 22

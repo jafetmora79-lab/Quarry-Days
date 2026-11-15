@@ -1,5 +1,40 @@
 # Changelog
 
+### Playtest round 2
+- **Sunrise and sunset:** a golden-hour glow while the sun is near the horizon: the sun gets low, the light turns orange (sunset) or soft rose (sunrise), the horizon, haze, clouds and sun disc warm up, ambient light follows.
+- **Minimap:** a real top-down picture of the property (an orthographic camera renders it every few seconds, so digging shows); markers and the arrow sit on top. Headless runs keep the schematic map.
+- **Hotbar:** small, top centre, never over the plates, fades with them in menus. **Progress bars:** plain inset groove with a lit fill that always fits the panel.
+- **Ramps:** drawn from every side (the top was culled and looked invisible), a pale gravel surface; right click erases the ramp under the crosshair.
+- **Survey stakes removed** (dashed lines remain). **Digging** the starter area is limited to its survey rectangle.
+
+### Ramp and hotbar fixes (from play-testing)
+- **Ramps:** only offered in a hollow (the ground must rise around the foot - never in the open yard), 3.2 m wide, at most one 4.2 m climb per ramp (taller needs a staging ramp inside a deep hole), and loose rocks, debris and heaps on the floor no longer make the foot "not level".
+- **Held tool:** the swap animation restarted every frame (the game re-asked for the tool each frame), so a new tool only appeared after opening a menu. It now completes in about half a second. The "tuck against a wall" no longer triggers on ramps and ground.
+- **Hotbar:** boxed slots (number, icon, name) centred above the bottom plates; the tool in hand is lit in amber.
+
+### Ground gaps and the objective window
+- **Holes round the quarry fixed:** the topsoil field's outer edge no longer wobbles (it pulled back from the grass and left a strip of void showing the background colour), and the grass now covers everything outside the field exactly - the old cut-out did not match the soil, which left a whole band bare along the south side. `tests/test_ground_cover.gd` samples the ring round the field.
+- **Objective window:** the stage bar is the average of its requirements with a percentage, "Clear Grandpa's overgrown site" counts real weeds and rubble (14/40, not 0%), the cleanup and each open area contract get their own bar, and percentages round up so the first bit of work shows (never 100% before the end). `tests/test_objective_progress.gd` keeps them honest.
+
+### Menus, HUD and walking polish
+- **Conversations:** while Grandpa or a new hire talks (and during the opening shots) the HUD plates, objective, hint bar and prompt fade out, the dialog sits at the bottom edge, and nobody is outlined.
+- **No outline on people:** workers and Grandpa are never highlighted (it spoiled the character art).
+- **Cleanup markers:** weeds and rubble heaps pulse in a red outline with a thin red ring and a faint red beam instead of the yellow beam and disc.
+- **Buttons:** one new set of raised keys (brown default, amber for the main action, muted red for dangerous ones) across every menu.
+- **Pause menu:** rebuilt as a compact column (RESUME, SAVE / LOAD, MAIN MENU, music slider with mute, NEW GAME) - the old one ran off the window and cut its button row. Station panels are now clamped to the window.
+- **Walking bump fixed:** the ledge-climb check treated a brush against the flat ground as a ledge, lifting the player 20 cm and freezing them for 0.2 s at random spots (this was the "bump" near the quarry entrance). It now reacts only to real walls; `tests/test_entrance_walk.gd` walks the entrance and fence lines to keep it that way. The blueprint quarry also no longer builds invisible ramp curbs.
+
+### Machinery overhaul (branch claude/quarry-machinery-overhaul)
+- **Auto crew (J / R3 / AUTO button):** a bought excavator or dump truck can run itself. The excavator digs, swings and loads a truck, crusher, output, storage or the spoil heap; the truck hauls on the nav route (round the soil field too), turns, backs up, tips and returns. It uses the normal dig / dump / transfer code, so nothing is created or lost. Running cost per bucket / trip is `auto_cost` in `data/vehicles.json` ($3-$9). The flag is saved with the vehicle.
+- **Belts and crushers:** a lamp on each belt shows active / idle / blocked / disconnected; crushers vibrate and animate at their real processing speed.
+- **Deliveries:** stationary machinery arrives on a flatbed with a crate (cosmetic; the order is paid and in inventory at once). K / L3 / SKIP skips any delivery with the same end state.
+- **Workers:** idle fidgets (look round, wipe brow); a clerk can be assigned to a sorting table (sorting pose, starts batches).
+- **Rigs and breakers:** stabiliser legs, chassis hum / kick per blow, heavy breaker slower and heavier.
+- **Sorting table, carts, compressor:** rocks in their own colours and per-mineral trays; carts have turning wheels, lean, tip out and show the player's hands on the handles; the compressor runs, shakes and drives a visible air hose only while an air tool works.
+- **First person:** chisels are held and struck with a hammer; every tool stays clear of the camera; each tool's hit sound follows its power and class.
+- **Opening:** two establishing shots before the meeting with Grandpa (skippable, once only).
+- **Tests:** `tools/run_tests.sh` runs every suite in parallel (about 3 minutes); `--changed` runs only the suites that touch changed files.
+
 ### The named cast
 - **Every person has their own model:** Grandpa Walter, Dr. Evelyn Marsh and all twelve hireable workers (Rosa, Dmitri, Ines, Nia, Tomas, Hana, Sofia, Bram, Lucia, Felix, Petra, Omar). Each has a distinct face, nose, ears, build, height and posture, plus their own hair, outfit and gear: hard hats, hi-vis, coveralls, ear defenders, glasses, beards and moustaches, tool belts, radios, gloves, a satchel and a cardigan. Built in THE VEIL's pixel low-poly style by `tools/character_cast/` (see its README).
 - **Same rig as before:** the existing 22-bone humanoid with the same sockets and bone frames, so every worker animation, tool grip and Walter's cutscenes work unchanged.
@@ -33,6 +68,17 @@
 - Newly hired workers step out of the service gate and walk in.
 - New test: `tests/test_delivery.gd`.
 
+
+## Quarry OS, office and building overhaul (claude/quarry-os-buildings)
+- QUARRY OS: the office computer is a windowed 90s-style desktop (`scripts/quarry_os.gd`, `quarry_os_window.gd`): teal pattern wallpaper, 32 px shortcuts, taskbar with start button, window buttons and the in-game clock, drag / minimise / restore / close / raise, windows clamped to the desktop, pixel cursor (integer scaled). Eight applications host the existing management pages on real game state (new Sales page uses `business.sell_material`). Art in `assets/ui/os/` (generated by `tools/make_os_art.py`, replaceable, with drawn fallbacks).
+- E at the desk glides the camera to a physical CRT monitor (0.7 s), then opens the desktop; leaving glides back (0.55 s). Movement and tools are suspended throughout; clicks on the desktop never swing the tool.
+- Office furnished (desk, CRT, keyboard, lamp, bookcase, maps, rug); house gets kitchen, table, bathroom; storage shed and workshop get roof frames, louvres, crates, drums, bins; all buildings get rafter tails, gutters, ridge caps, barge boards, porch awnings with lanterns; doors get hinges, panels, creak/thunk sounds (synthesized), 0.5 s swing.
+- Tests: `test_quarry_os` (desktop, windows, clock, camera, walkability flood-fill of every building, layouts at 4 window sizes); older card-grid assertions updated.
+
+## Typography overhaul and spoil heap (claude/typography-spoil-pile)
+- One typographic system, all fonts packaged (SIL OFL): Pixelify Sans (titles, signs, buttons, equipment/stage names), Silkscreen (HUD labels, day/time, minimap), Nunito Sans (dialogue, letters, descriptions), VT323 (machine readouts). Resources `assets/fonts/qd_*.tres`, set as the project default font; Atkinson removed.
+- `QuarryTheme` gains `display()/hud()/mono()`, `hud_label()/mono_label()` and size tokens (TITLE, SECTION, DIALOG); `PixelLabel` uses Pixelify for signs and VT323 for readouts (`readout = true`); pegboard tool names rendered at 2x texture size; letters 20 px at 1080p; dialogue body 20 px.
+- Spoil heap is a square highlighted amber pad whose pile grows with soil dumped (cube-root, full at 500). New `test_spoil_pile`.
 
 ## Quarry Days — world polish (home, sleep, intro, hangar view, walls, ground)
 
@@ -265,3 +311,73 @@ Priority: one continuous rock surface, then the simple background. No visual che
 - Buyable freely placed crusher with collision-aware placement, input/output bins and real processing timer.
 - Continuous 48-minute day/night cycle, save/load of machine state and individual uncollected pieces, pause menu and synthesized effects.
 - Headless test suite covering the economy, mining, crusher, upgrades, placement, clock and save/load.
+
+## HUD art integration
+- Generated HUD sheets cut by `tools/ui_sheet_cut.py` into `assets/ui/hud/`; `UiSkin` nine-slices them with flat fallbacks.
+- Skinned: panels, buttons, key caps, bars, dialog frames, prompt plate, toasts/banners, sliders.
+- Portraits are snips of the real 3D models only; no generated faces.
+- Not yet skinned: objective checklist markers, minimap frame, icon mapping, main-menu buttons.
+
+## Economy and progression repair (branch claude/economy-repair)
+- Prices no longer change with the stage (all multipliers 1.0). Sales never round down to $0.
+- The sales booth sells from the bag, the storage bin and the output storages in one sale, and lists only what you own.
+- Loose soil can no longer be tipped into storage (it was a script error); the spoil heap counts it toward Area 1 and pays nothing. Truck prompts say what a load earns.
+- Rebalanced prices, rewards and stage earnings (see docs/ECONOMY_REPAIR.md). Player upgrades are gated by stage.
+- Vehicles need only money and the stage: no automation milestone. The storage bin grows with the stage (80 / 140 base at Moving Mountains / Deeper Ground).
+- Fixed unreachable rewards (lockbox, first gold), the gold bench now has rig pads, the permit is gone from the new quarry, more iron pockets in Area 2.
+- Office computer is now a fake desktop (shortcut icons, sticky note with the next goal, taskbar); the storage bin shows a capacity bar and material icons, only for what you own, with Store/Take everything.
+
+## Machine cabs, boarding and repair camera (branch claude/machine-cabs, on top of claude/economy-repair)
+- Loader, dump truck and excavators have real cabs: seat, steering wheel or joysticks, dashboard with lamps, pedals, ignition key, floor mat, hinged door, foot steps and grab rail.
+- Climbing in and out is a first-person sequence (door, step, doorway, seat); Tab toggles cab view while driving. Grandpa's first start climbs in, turns the key (dash lamps flicker with the stall) and climbs out.
+- Repairs: the camera moves to a vantage for each part; the hose now runs along the boom (it used to float in front of the cab) and is attached to it.
+
+## Terrain excavation and Grandpa's letter (branch claude/terrain-letter, on top of claude/machine-cabs)
+- Root cause of the holes and floating platforms: the loose-soil field (0.9 m of soil drawn and collided as its own layer) stood on top of the topsoil layer without being linked to it. An emptied soil cell drew a made-up limestone patch instead of the layer beneath, and digging topsoil left the soil above it floating over the hole. Soil now follows the topsoil columns (also repairs old saves), and an emptied cell shows the real layer.
+- Grandpa's letter is a compact sheet of aged paper (unfolds in 0.55 s, folds, curled corner, hand-drawn signature), paginated when long; E or a click turns the page, Esc puts it away, no mining or swings while it is open.
+
+## UI, windows and world bounds (branch claude/ui-windows-bounds, on top of claude/terrain-letter)
+- The coloured strips at the left of every HUD box and of every table row are gone.
+- Every story card (Your First Day, the fossil, the egg, discoveries) is a sheet of paper like Grandpa's letter; the old beige box is no longer shown. Table rows in the shops and storage use the bevelled panel art with material icons.
+- Windows are real: the walls of the office, home and tool shed are cut around each opening, each window has a reveal, frame, two sashes of clear glass, casing, sill and curtains, and you can see into the room. Glass on all machines is clear, so their cabs show.
+- The highlight outline no longer draws round glass or cab interiors (it produced stray yellow slivers).
+- The yard's east gap, which led out to empty woodland, is closed with a locked service gate.
+
+## Battery pocket, office back window, tool plate, workbench (branch claude/battery-tools-ui)
+- The excavator's hood has a real pocket for the battery; the repair lowers the battery into it and clips the cables on top (bought excavators come with one).
+- The office's back-wall window (which ran past the corner) is gone.
+- The tool plate has no progress bar.
+- The workbench and its pegboard no longer offer tools or carts you own or have outgrown (a tool is outgrown when nothing about it beats what you have).
+
+## Architecture repair (claude/architecture-repair)
+- Roofs rebuilt as two thin sheets with overhanging eaves and rakes; the gable ends are now real wall (same material as the walls) under the sheets instead of being sealed inside a solid roof block; a frieze closes the eave gap, a flat ceiling closes the attic; trim follows the slope (rake boards were tilted the wrong way); porch awnings (overlapped the sign, hung a lantern in mid-air) removed; foundations are a real plinth flush with the floor.
+- Garage: the header, columns on footings and sloping rafters now follow the roof line; truss ends no longer poke through the roof, side walls follow the slope (no gap), sign mounted on the header.
+- Workshop walls are industrial; the workshop's hidden placeholder roof slab no longer shows; office desk stands against the back wall with the CRT facing the room and a chair (collider at seat height, aiming at it also targets the computer); dining chairs moved clear of the door swing; bathroom partitions end at the ceiling; shed drums are round and clear of the shelving.
+- `test_architecture`: roofs, garage slope, floating-detail registry, door swing arcs.
+
+## Workstation and interaction polish (claude/workstation-interaction)
+- Prompts share one format ("E — Use the computer", "E — Open storage"); the computer, the swivel chair and doors now really get the outline (doors and the merged-art desk had nothing to outline before: `_highlight_meshes_for`, a silhouette proxy for the CRT and desk).
+- The mouse lies to the sitter's right of the keyboard; the chair has a seat-height collider and aiming at it uses the computer.
+- Leaving the computer: the tool dips away on entry and rises back into the hand on exit (`tool_view.suppressed` keeps blueprint hands from re-showing it); the cursor starts centred on the desktop.
+- The held tool tucks down and back when a wall, desk or machine is closer than ~0.9 m (never for rock or rubble you are working).
+- `test_workstation`: layout orientation, outline coverage, prompt format, camera path clearance from 15 spots, triple-enter, shop-from-desktop exit, clicks on desktop / cards / menus never swing the tool.
+
+## Typography and branding polish (claude/typography-branding)
+- Main menu title is QUARRY DAYS (two lines, Pixelify Sans, 42 base px); the computer header says QUARRY DAYS; project and window title were already Quarry Days.
+- Pixel fonts (Silkscreen, VT323) are sized to their pixel grid for the current window and re-sized when it changes; a 15 px on-screen floor applies to every themed label, button and theme (`QuarryTheme.fit_size`); Pixelify Sans now renders smooth (it was unfiltered); project default theme `assets/ui/qd_theme.tres` (tooltips and unthemed controls). Letter pagination follows the fitted size.
+- `test_typography`; `docs/TYPOGRAPHY.md`.
+
+## Quarry OS final polish (claude/quarry-os-polish)
+- Desktop: shortcuts in a 4 x 2 grid (operations on top, money and planning below) with margins and equal spacing, hover brightening, a sticky note with the game's real next goal, a wordmark; taskbar buttons carry the app icon; hover and active states differ; styled scroll bars and progress bars.
+- Windows: per-app minimum sizes and a corner resize grip clamped to the desktop; section headings in Pixelify Sans; Esc closes the start menu first.
+- Quarry Plan: headline "now cutting" with real progress toward the next level, ACTIVE / OPEN / NEXT / LOCKED tags, depth, materials, progress bars, road costs and shortfalls. Sales: separate bag / bin / output columns and totals; only owned materials listed.
+- `test_quarry_os_polish`.
+- Typography follow-up: the readable-floor growth is capped (+1 base unit, text of the HUD and shop panels keeps its design size, pixel-font snapping may enlarge a label by 2 base units at most) after the first version burst the shop panel and HUD plates at 1280x720; the computer's Machinery pane follows the window size.
+
+## Excavation overhaul (claude/excavation-overhaul)
+- Space jumps (0.9 m) and climbs ledges up to 1.25 m with an eased two-stage mantle; landing dips the view slightly. No air jumps; blocked during menus, dialogue, cards and the computer.
+- Shovel for loose ground, hammer / pickaxes for rock, with the reason shown when the tool does not suit; hotbar on 1-9 and the wheel; Q is now the quarry plan. Starter gear (`"starter": true`): shovel and ramp plan.
+- The column under the player can be dug away; the player drops onto the new surface.
+- Temporary haul ramps (ramp plan tool): validated preview, solid graded wedge, staging, removal rules, saved. A loaded truck drives up and down in the test.
+- The quarry plan (Q): rings, contract vs overall progress, outlines switch, roads and ramps; survey stakes stand on real ground and completed levels lose theirs.
+- Tests: `test_movement`, `test_ramps`, `test_excavation_gameplay`; the old "column under the player is protected" assertions now assert the new rule.

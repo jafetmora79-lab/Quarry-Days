@@ -5,7 +5,7 @@ class_name QuarryVehicle
 ## move_and_slide collisions against terrain, structures, workers and other vehicles.
 ## Material lives in QuarryFleet as unit counts; the meshes only visualise it.
 
-const RESOURCE_COLORS := {"limestone": Color(0.67, 0.66, 0.56), "coal": Color(0.17, 0.19, 0.21), "iron_ore": Color(0.52, 0.29, 0.23), "crushed_stone": Color(0.75, 0.73, 0.66), "copper_ore": Color(0.36, 0.52, 0.42), "gold_ore": Color(0.78, 0.62, 0.24)}
+const RESOURCE_COLORS := {"limestone": Color(0.67, 0.66, 0.56), "coal": Color(0.17, 0.19, 0.21), "iron_ore": Color(0.52, 0.29, 0.23), "crushed_stone": Color(0.75, 0.73, 0.66), "copper_ore": Color(0.36, 0.52, 0.42), "gold_ore": Color(0.78, 0.62, 0.24), "topsoil": Color(0.4, 0.29, 0.19), "gravel": Color(0.6, 0.57, 0.5)}
 
 var game
 var fleet: QuarryFleet
@@ -27,6 +27,8 @@ var driven := false:
 			return
 		driven = v
 		_engine_toggle(v)
+var cab_view := false           ## Tab: the camera sits in the driver's seat (see CabInterior / QuarryBoarding) instead of behind the machine
+var auto_drive := false         ## the auto crew (scripts/auto_crew.gd) is steering it: `input` is obeyed like a driver's, but with no camera
 var speed := 0.0
 var input := {"throttle": 0.0, "steer": 0.0, "brake": false}
 var settled_frames := 0
@@ -80,6 +82,11 @@ var boom_m := 0.0
 var stick_m := 0.0
 var curl_m := 0.0
 var _keys_live := false
+var turret_yaw := 0.0         ## what the cab actually shows: it eases toward `swing` (slewing has inertia) instead of snapping
+var _turret_vel := 0.0
+var _turret_roll := 0.0
+var _prev_yaw := 0.0
+var _vib_t := 0.0
 var joint_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 per joint; read from the keys while driven
 var bucket: Node3D
 var bucket_load: MeshInstance3D
@@ -93,6 +100,8 @@ var bed_tilt := 0.0
 var unload_timer := 0.0
 var unload_target := {}
 var wheels: Array = []
+var track_mats: Array = []     ## excavator tread materials: the texture scrolls as the machine moves
+var _prev_pos := Vector3.INF
 # Phase 5: smoothed visuals
 var shown_load := 0.0       ## visual cargo that eases toward the real cargo (spills out / fills in)
 var curl_timer := 0.0       ## loader bucket curl when it scoops
@@ -369,9 +378,10 @@ func control(delta: float) -> void:
 	data = fleet.vehicle(vehicle_id)
 	if data.is_empty():
 		return
-	var throttle := float(input["throttle"]) if driven else 0.0
-	var steer := float(input["steer"]) if driven else 0.0
-	var braking := bool(input["brake"]) if driven else true
+	var live := driven or auto_drive
+	var throttle := float(input["throttle"]) if live else 0.0
+	var steer := float(input["steer"]) if live else 0.0
+	var braking := bool(input["brake"]) if live else true
 	var busy := unload_timer > 0.0 or dump_timer > 0.0
 	if busy:
 		throttle = 0.0
@@ -403,7 +413,7 @@ func control(delta: float) -> void:
 	if has_meta("delivering"):
 		_animate(delta) # an NPC is driving it into its bay (see scripts/delivery.gd)
 		return
-	var parked := not driven and absf(speed) < 0.01 and is_on_floor() and settled_frames > 5
+	var parked := not live and absf(speed) < 0.01 and is_on_floor() and settled_frames > 5
 	if parked:
 		_animate(delta)
 		return
@@ -453,31 +463,70 @@ func recover() -> void:
 
 ## Chase camera that never ends up behind a wall: a ray from the pivot toward the wanted spot stops it at the first
 ## solid thing (hangar back wall, building, rock), so you always see the vehicle, also inside the equipment garage.
-func _pull_camera_in() -> void:
+const CAM_PROBE := 0.32          ## radius of the sphere swept from the pivot to the wanted camera spot (a little more than the near-plane half-size)
+
+## Frame-rate-independent exponential easing: the same feel at 30 and 144 fps (a fixed lerp factor per frame is not).
+static func ease_toward(cur: Vector3, goal: Vector3, rate: float, dt: float) -> Vector3:
+	return cur.lerp(goal, 1.0 - exp(-rate * dt))
+
+## The chase camera never ends up inside a wall: a SPHERE swept from the pivot toward the wanted spot stops at the first solid thing (hangar
+## back wall, building, rock), so the lens never pokes into geometry. It pulls in at once when blocked (no clipping frame) and eases back out.
+func _pull_camera_in(delta := -1.0) -> void:
 	var dist := cam_distance()
 	var want_local := Vector3(0, 1.6, dist)
 	var from := cam_pivot.global_position
 	var to := cam_pivot.to_global(want_local)
-	var q := PhysicsRayQueryParameters3D.create(from, to)
+	var sp := SphereShape3D.new()
+	sp.radius = CAM_PROBE
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sp
+	q.transform = Transform3D(Basis.IDENTITY, from)
+	q.motion = to - from
 	q.collision_mask = 1
 	q.exclude = [get_rid()]
-	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty():
-		camera.position = want_local
-		return
-	var p: Vector3 = hit["position"] + (hit["normal"] as Vector3) * 0.35
-	var l := cam_pivot.to_local(p)
-	camera.position = l if l.length() > 1.8 else want_local.normalized() * 1.8
+	var fr: PackedFloat32Array = get_world_3d().direct_space_state.cast_motion(q)
+	var goal := want_local
+	if fr.size() == 2 and fr[0] < 1.0:
+		goal = cam_pivot.to_local(from.lerp(to, fr[0]))
+		if goal.length() < 1.8:
+			goal = want_local.normalized() * 1.8
+	if delta < 0.0 or goal.length() < camera.position.length():
+		camera.position = goal                                      # blocked, or no time step given: place it at once
+	else:
+		camera.position = ease_toward(camera.position, goal, 7.0, delta)   # open space again: glide back out
 
 func _animate(delta: float) -> void:
-	if driven:
+	if driven and cab_view and has_meta("cab"):
+		var c: Dictionary = get_meta("cab")
+		cam_pivot.rotation = Vector3(clampf(cam_pitch, -0.9, 0.45), swing if (vkind == "excavator" and turret != null) else cam_yaw, 0)
+		camera.global_position = (c["ref"] as Node3D).to_global(c["eye"])          # the head of the person in the seat; the mouse looks around
+	elif driven:
 		_kick = move_toward(_kick, 0.0, delta * 0.06)
 		cam_pivot.rotation = Vector3(cam_pitch + _kick, swing if (vkind == "excavator" and turret != null) else cam_yaw, 0)
-		_pull_camera_in()
+		_pull_camera_in(delta)
 		if absf(speed) > 1.0:
-			cam_yaw = lerp_angle(cam_yaw, 0.0, delta * 0.6)
+			cam_yaw = lerp_angle(cam_yaw, 0.0, 1.0 - exp(-0.6 * delta))      # the view swings back behind the machine at the same pace at any frame rate
+	# wheels, rollers and tracks follow the distance the machine has really travelled along its heading: driven, delivered by script,
+	# or carried by anything else, they turn the same way
+	var travelled := 0.0
+	if _prev_pos != Vector3.INF:
+		var dp := global_position - _prev_pos
+		if dp.length() < 3.0:
+			travelled = dp.dot(forward())
+	_prev_pos = global_position
+	if absf(travelled) < 0.0005 and absf(speed) > 0.05 and not has_meta("delivering"):
+		travelled = speed * delta
 	for w in wheels:
-		w.rotate_x(-speed * delta / 0.5)
+		w.rotate_x(-travelled / float(w.get_meta("radius", 0.5)) if w.has_meta("radius") else -travelled / 0.5)
+	# crawler tracks run at different speeds when the machine turns (a skid-steer: the inside track slows, the outside one speeds up)
+	var yaw_d := angle_difference(_prev_yaw, rotation.y) if delta > 0.0 else 0.0
+	_prev_yaw = rotation.y
+	if absf(yaw_d) > 1.0:
+		yaw_d = 0.0
+	for ti in range(track_mats.size()):
+		var sm := track_mats[ti] as StandardMaterial3D
+		var side := -1.0 if ti == 0 else 1.0                  # track_mats are built left (x -0.8) then right (x +0.8)
+		sm.uv1_offset.x = fposmod(sm.uv1_offset.x + float(sm.get_meta("scroll_sign", 1.0)) * (travelled + side * yaw_d * 0.8), 1.0)
 	var n := fleet.cargo_total(data)
 	# cargo visuals ease: material pours out over the dump instead of vanishing in one frame
 	shown_load = move_toward(shown_load, float(n), delta * maxf(4.0, absf(float(n) - shown_load) * 2.2))
@@ -516,6 +565,8 @@ func _animate(delta: float) -> void:
 				guard += 1
 			boom_m = clampf((th - base_th) / 0.45, -1.0, 1.0)
 		arm.rotation.x = th
+		if vkind == "excavator":
+			VehicleModels.update_boom_ram(self)
 		if stick != null:
 			stick.rotation.x = stick_m * 0.7
 		var tilt := sin(clampf(dump_timer / 1.0, 0.0, 1.0) * PI) * 1.1
@@ -534,7 +585,7 @@ func _animate(delta: float) -> void:
 				unload_target = {}
 		var want := 0.95 if unload_timer > 0.0 else 0.0
 		bed_tilt = move_toward(bed_tilt, want, delta * 1.1)
-		bed.rotation.x = -0.95 * smoothstep(0.0, 0.95, bed_tilt) # ram eases in and out
+		bed.rotation.x = 0.95 * smoothstep(0.0, 0.95, bed_tilt) # the front of the bed (-z) rises about the rear hinge; the ram eases in and out
 		VehicleModels.update_truck_ram(self)
 		bed_load.visible = shown_load > 0.2
 		if bed_load.visible:
@@ -721,7 +772,19 @@ func _joints(delta: float) -> void:
 	stick_m = clampf(stick_m + float(joint_in["stick"]) * 0.9 * delta, -1.0, 1.0)
 	curl_m = clampf(curl_m + float(joint_in["curl"]) * 0.9 * delta, -1.0, 1.0)
 	if turret != null:
-		turret.rotation.y = swing
+		# the cab spins up and slows down like a real slewing ring (a short critically-damped ease), leans a touch into the start and stop,
+		# and the engine shakes it very slightly while the machine is working
+		var prev := turret_yaw
+		turret_yaw = lerp_angle(turret_yaw, swing, 1.0 - exp(-14.0 * delta))
+		var vel := angle_difference(prev, turret_yaw) / maxf(delta, 0.0001)
+		var acc := (vel - _turret_vel) / maxf(delta, 0.0001)
+		_turret_vel = vel
+		_turret_roll = lerpf(_turret_roll, clampf(-acc * 0.004, -0.035, 0.035), 1.0 - exp(-12.0 * delta))
+		turret.rotation.y = turret_yaw
+		turret.rotation.z = _turret_roll
+		_vib_t += delta
+		var working := driven or digging
+		turret.position.y = (0.004 * sin(_vib_t * 53.0) + 0.002 * sin(_vib_t * 31.0)) if working else move_toward(turret.position.y, 0.0, delta * 0.05)
 
 func start_unload(target: Dictionary) -> void:
 	unload_target = target

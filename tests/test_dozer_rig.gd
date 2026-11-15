@@ -112,6 +112,11 @@ func run() -> void:
 	dz.input = {"throttle": 0.0, "steer": 0.0, "brake": true}
 	await frames(90)
 	# spread what is carried (no storage or spoil in reach here)
+	# the machine has driven on (the soil is climbable now): back it up to where the ground was cut, so there is room to spread into
+	dz.global_position = Vector3(cc.x, 0.2, cc.z + 7.0)
+	dz.rotation.y = 0.0
+	dz.speed = 0.0
+	await frames(20)
 	var before_ground: int = soil.total()
 	var spread: int = game.vehicle_dump(dz)
 	check(spread > 0 and int(rec["cargo"].get("soil", 0)) == carried - spread and soil.total() == before_ground + spread, "right click spreads the soil back onto the ground (%d)" % spread)

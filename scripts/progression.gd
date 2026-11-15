@@ -13,6 +13,7 @@ signal stage_reached(index: int)
 signal formation_cleared(id: String)
 signal site_cleared
 signal quarry_level_reached(level: int)
+signal road_built_signal(level: int)
 
 const MIN_PER_SECOND := 0.5 # in-game minutes per real second (48-minute day)
 
@@ -27,7 +28,7 @@ var quarry_level := 1                  ## Phase 7.1: the deepest of the four qua
 const SCHEMA := 3                      ## save schema of the progression block: 1 = before Phase 7.1 (no field), 2 = quarry levels, 3 = Phase 9 twelve-stage ladder
 var rigs: Array = []
 var next_rig_id := 1
-var story := {"intro_seen": false, "found": {}, "read": {}, "visits": {}, "journal": [], "fossil": "", "companion": {"state": "none"}, "milestones": {}, "excavator": {"battery": false, "hose": false, "fuel": false, "started": false, "granted": false, "legacy": false, "carry": ""}}
+var story := {"intro_seen": false, "found": {}, "read": {}, "visits": {}, "journal": [], "fossil": "", "companion": {"state": "none"}, "milestones": {}, "excavator": {"battery": false, "hose": false, "fuel": false, "started": false, "granted": false, "legacy": false, "carry": ""}, "areas": {}, "quarry_world": "filled", "roads": {}}
 ## Phase 6.2 tutorial: weeds and rubble heaps still on the site. "cleared": id -> true, "units": heap id -> units
 ## left (heaps keep their remaining stone when saved), "done": the whole site is clean (hillside unlocked).
 var cleanup := {"cleared": {}, "units": {}, "done": false}
@@ -85,6 +86,47 @@ func cycle_tool() -> String:
 	state.equipped = str(opts[(i + 1) % opts.size()])
 	return state.equipped
 
+## The hotbar: the tools in hand-reach, in a fixed order - the shovel first, then the ladder tool ("" stands for it: hammer, pickaxes, drills), then the other tools you own.
+func hotbar() -> Array:
+	var out := []
+	if "shovel" in state.gear:
+		out.append("shovel")
+	out.append("")
+	for id in held_options():
+		if str(id) != "" and str(id) != "shovel":
+			out.append(str(id))
+	return out
+
+## Puts tool number `slot` (0-based) of the hotbar in hand. Returns the id selected, or null when the slot is empty.
+func select_slot(slot: int):
+	var bar := hotbar()
+	if slot < 0 or slot >= bar.size():
+		return null
+	state.equipped = str(bar[slot])
+	return state.equipped
+
+func hotbar_slot() -> int:
+	return maxi(0, hotbar().find(state.equipped))
+
+## Every game owns Grandpa's shovel. A new game starts with it in hand; an older save keeps whatever tool it had in hand and simply gains the shovel.
+func ensure_starter_tools(new_game := false) -> void:
+	for id in gear_ids():
+		if bool(cfg["gear"][id].get("starter", false)) and not (id in state.gear):
+			state.gear.append(id)                 # the shovel and the ramp plan: everyone owns them
+	if new_game:
+		state.equipped = "shovel"
+
+## "" when the tool in hand suits the material; otherwise a short reason: loose ground (topsoil, gravel) is dug with a shovel, rock is cut with a pick or hammer.
+func tool_suits(res: String, tier := -1) -> String:
+	var t := tool(tier)
+	var loose := bool(material(res).get("loose", false))
+	var digs := str(t.get("class", "")) == "digging"
+	if loose and not digs:
+		return "Requires a shovel. Press 1 to take it out."
+	if digs and not loose:
+		return "Requires a pickaxe or a hammer for rock."
+	return ""
+
 ## Which of the five existing 3D tool models is shown for the tool in hand (extra tools reuse one; see the gear "model").
 func model_tier() -> int:
 	var t := tool()
@@ -104,6 +146,39 @@ func tool_modifier(res: String) -> float:
 func tool_aoe() -> Vector2:
 	var t := tool()
 	return Vector2(float(t.get("aoe", 0)), float(t.get("aoe_frac", 0.0)))
+
+## An unowned tool or cart that you have already outgrown: nothing it can do beats what you own (same or harder rock, cutting at least as fast; a cart that holds
+## no more than one you have). The workbench does not offer it, and the pegboard stops hanging it.
+func gear_obsolete(id: String) -> bool:
+	var g := gear_def(id)
+	if g.is_empty() or owns(id):
+		return false
+	var kind := str(g.get("kind", "tool"))
+	if kind == "cart":
+		var best_cap := 0
+		for c in state.carts:
+			best_cap = maxi(best_cap, int(cfg.get("gear", {}).get(str(c), {}).get("capacity", 0)))
+		return best_cap >= int(g.get("capacity", 0))
+	if kind != "tool":
+		return false
+	var gh := int(g.get("max_hardness", 1))
+	for res in ["limestone", "coal", "iron_ore", "copper_ore", "gold_ore"]:
+		var h := int(material(res).get("hardness", 1))
+		if h > gh:
+			continue
+		var g_dps := (float(g["dps"]) if g.has("dps") else float(g.get("power", 0.0)) / maxf(0.01, float(g.get("interval", 1.0)))) * float(g.get("affinity", {}).get(res, 1.0))
+		var best := 0.0
+		for i in range(mini(state.tool_tier, tools().size() - 1) + 1):
+			if int(tools()[i].get("max_hardness", 1)) >= h:
+				best = maxf(best, tool_dps(i))
+		for og in state.gear:
+			var d: Dictionary = cfg.get("gear", {}).get(str(og), {})
+			if str(d.get("kind", "tool")) == "tool" and int(d.get("max_hardness", 1)) >= h:
+				var o_dps := (float(d["dps"]) if d.has("dps") else float(d.get("power", 0.0)) / maxf(0.01, float(d.get("interval", 1.0)))) * float(d.get("affinity", {}).get(res, 1.0))
+				best = maxf(best, o_dps)
+		if g_dps > best + 0.001:
+			return false              # it is still the best at something
+	return true
 
 func gear_block_reason(id: String) -> String:
 	var g := gear_def(id)
@@ -210,9 +285,26 @@ func formation_ids() -> Array:
 func is_formation(id: String) -> bool:
 	return cfg.get("formations", {}).has(id)
 
+## The filled quarry (new games): the basin starts as solid, layered rock flush with the plateau, with centred nested levels under it.
+## Everything else (legacy layout, old test layouts, old-world saves loaded as legacy) keeps the earlier pre-dug pit.
+func filled_world() -> bool:
+	return natural_start_enabled and natural_start() and cfg.has("quarry_levels_filled")
+
+## True when the formation belongs to the world being played (the blueprint quarry's layers, or the older layout's piles and benches), whatever its level.
+func formation_in_world(id: String) -> bool:
+	if natural_start_enabled and natural_start() and id in cfg.get("starting_formations", []):
+		return false
+	var w := str(fdef(id).get("world", ""))
+	if filled_world():
+		return w == "filled"              # the blueprint quarry has only its own layers
+	return w != "filled"
+
 func formation_active(id: String) -> bool:
 	if natural_start_enabled and natural_start() and id in cfg.get("starting_formations", []):
 		return false                      # Phase 10: the three starting piles are replaced by natural ground (outcrops, boulders, soil)
+	var w := str(fdef(id).get("world", ""))
+	if (w == "filled" and not filled_world()) or (w == "legacy" and filled_world()):
+		return false
 	return is_formation(id) and int(fdef(id).get("level", 1)) <= level_unlocked
 
 func dims(id: String) -> Vector2i:
@@ -243,7 +335,7 @@ const PitZoneScript = preload("res://scripts/pit_zone.gd")
 ## angular slices (x index) of `rows` concentric rings (y index; row 0 is the inner ring) around `center`.
 func formation_frame(id: String) -> Transform3D:
 	if str(fdef(id).get("frame", "")) == "pit":
-		return PitZoneScript.gate_transform(cfg.get("pit_zone", {}))
+		return PitZoneScript.gate_transform(pit_cfg())
 	return Transform3D.IDENTITY
 
 func is_arc(id: String) -> bool:
@@ -450,6 +542,13 @@ func column_covered(id: String, i: int) -> bool:
 func column_minable(id: String, i: int) -> bool:
 	return column_units(id, i) > 0 and not column_covered(id, i) and (not bool(fdef(id).get("strict", false)) or column_exposed(id, i))
 
+## A column whose top can be walked on and baked into navigation: not buried under another layer, and either exposed or part of an open
+## (non-strict) surface such as the filled quarry's top layer, which is the ground itself.
+func column_walkable(id: String, i: int) -> bool:
+	if column_units(id, i) <= 0 or column_covered(id, i):
+		return false
+	return not bool(fdef(id).get("strict", false)) or column_exposed(id, i)
+
 ## Outward direction from column i toward open floor (for worker standing spots).
 func column_open_dir(id: String, i: int, from: Vector3) -> Vector3:
 	var d := dims(id)
@@ -471,7 +570,7 @@ func column_open_dir(id: String, i: int, from: Vector3) -> Vector3:
 				best = dir
 	return best if best != Vector3.ZERO else Vector3.BACK
 
-func nearest_column(id: String, from: Vector3, exposed_only := true, max_dist := INF, benched := false) -> int:
+func nearest_column(id: String, from: Vector3, exposed_only := true, max_dist := INF, source := "") -> int:
 	if not state.deposits.has(id):
 		return -1
 	var best := -1
@@ -479,7 +578,7 @@ func nearest_column(id: String, from: Vector3, exposed_only := true, max_dist :=
 	for i in range(column_count(id)):
 		if column_units(id, i) <= 0 or column_covered(id, i) or (exposed_only and not column_exposed(id, i)):
 			continue
-		if benched and not column_in_bench(id, i):
+		if source != "" and bench_applies(id, source) and not column_in_bench(id, i):
 			continue
 		var p := column_pos(id, i)
 		var dd := Vector2(p.x, p.z).distance_to(Vector2(from.x, from.z))
@@ -518,8 +617,49 @@ func bench_number(id: String) -> int:
 		return n
 	return clampi(n - lvl + 1, 1, n)
 
+## Which sources must work a benched formation bench by bench (data: "bench_sources"). Hand tools may cut any exposed column; machines
+## and staff follow the benches. One list, used by every extraction path.
+func bench_applies(id: String, source: String) -> bool:
+	return benched(id) and source in fdef(id).get("bench_sources", [])
+
+## THE rule for whether a source may take rock from a column right now: "" when it may, else the reason. Every extraction path
+## (hand tools, staff, the companion, rigs, excavators) asks this before it calls extract(), so they can no longer disagree.
+## `max_hardness` is the hardest rock the source can break; -1 = derive it from the source (tools / best owned tool for staff).
+func extraction_block(id: String, col: int, source := "hand", max_hardness := -1) -> String:
+	if not state.deposits.has(id) or col < 0 or col >= column_count(id):
+		return "Nothing to cut here."
+	var lock := formation_locked(id)
+	if lock != "":
+		return lock
+	if column_units(id, col) <= 0:
+		return "That section is already cut away."
+	if not column_minable(id, col):
+		return "Only exposed rock can be cut: mine the face in front."
+	var res := str(state.deposits[id]["resource"])
+	var hard := int(material(res).get("hardness", 1))
+	var limit := max_hardness
+	if limit < 0:
+		match source:
+			"hand": limit = 99 if can_mine(res) else -2
+			"crew": limit = best_hardness()
+			_: limit = 99
+	if limit == -2 or hard > limit:
+		return "%s is too hard for that." % display(res)
+	if bench_applies(id, source) and not column_in_bench(id, col):
+		return "Work the current bench first: the next one opens when this one is cut."
+	return ""
+
+## The height of the tallest column that can actually be worked now (exposed, not covered): the bench the machines are on. A face
+## that is buried behind rock is not a bench yet, so machines can never be locked out of a formation whose tall columns are buried.
+func working_level(id: String) -> int:
+	var m := 0
+	for i in range(column_count(id)):
+		if state.deposits.has(id) and column_minable(id, i):
+			m = maxi(m, chunks_left(id, i))
+	return m
+
 func column_in_bench(id: String, i: int) -> bool:
-	return not benched(id) or chunks_left(id, i) >= bench_level(id)
+	return not benched(id) or chunks_left(id, i) >= working_level(id)
 
 ## Share of the CURRENT bench already cut (0..1): the columns of this level that have dropped one step.
 func bench_progress(id: String) -> float:
@@ -580,6 +720,145 @@ func collect_veins(id: String, col: int) -> Array:
 			got.append(vn)
 	return got
 
+# ------------------------------------------------------------------ excavation areas (one connected quarry, six contracts)
+
+signal area_completed(id: String)
+
+func area_defs() -> Array:
+	if filled_world() and cfg.has("areas_filled"):
+		return cfg["areas_filled"]
+	return cfg.get("areas", [])
+
+func area_def(id: String) -> Dictionary:
+	for a in area_defs():
+		if str(a["id"]) == id:
+			return a
+	return {}
+
+## The area whose footprint holds this world point ("" outside every area). Areas share one landscape: this is only bookkeeping.
+func area_for_point(p: Vector3) -> String:
+	for a in area_defs():
+		if a.has("rect"):
+			var r: Array = a["rect"]
+			if p.x >= float(r[0]) and p.x <= float(r[2]) and p.z >= float(r[1]) and p.z <= float(r[3]):
+				return str(a["id"])
+	return ""
+
+func area_of_formation(fid: String) -> String:
+	for a in area_defs():
+		if fid in a.get("formations", []):
+			return str(a["id"])
+	return ""
+
+func area_state(id: String) -> Dictionary:
+	if not story.has("areas"):
+		story["areas"] = {}
+	if not story["areas"].has(id):
+		story["areas"][id] = {"rock": 0, "soil_removed": 0, "soil_hauled": 0, "recovered": 0, "shipped": 0, "visited": 0, "complete": false, "rewarded": false}
+	return story["areas"][id]
+
+## A contract is available once it is active and the contracts it requires are complete (Areas 2 and 3 both follow Area 1, in either order).
+func area_available(id: String) -> bool:
+	var def := area_def(id)
+	if def.is_empty() or str(def.get("status", "")) != "active":
+		return false
+	for r in def.get("requires", []):
+		if not area_complete(str(r)):
+			return false
+	return true
+
+func area_visit(id: String) -> void:
+	if id != "" and area_available(id) and int(area_state(id)["visited"]) == 0:
+		area_state(id)["visited"] = 1
+		area_check(id)
+
+func area_add(id: String, key: String, n: int) -> void:
+	if id == "" or n <= 0 or area_def(id).is_empty():
+		return
+	var st := area_state(id)
+	if not area_available(id):
+		# Phase 1: work done in an area before its contract opens is banked, not lost, so mining ahead of time can never leave the
+		# contract short of rock; it is measured the moment the contract opens (see area_check)
+		st[key] = int(st.get(key, 0)) + n
+		return
+	if bool(st["complete"]):
+		st[key] = int(st.get(key, 0)) + n           # work after completion still counts for the stats; nothing is rewarded again
+		return
+	st[key] = int(st.get(key, 0)) + n
+	area_check(id)
+
+## Progress of a contract from the work actually done in that area: [{key, label, have, need}] plus the overall percentage.
+func area_progress(id: String) -> Dictionary:
+	var def := area_def(id)
+	if def.is_empty() or not def.has("contract"):
+		return {}
+	var st := area_state(id)
+	var c: Dictionary = def["contract"]
+	var parts := []
+	var debris_need := 0
+	var debris_have := 0
+	for cid in cleanup_ids():
+		var p2 := cleanup_pos(str(cid))
+		if area_for_point(Vector3(p2.x, 0, p2.y)) == id:
+			debris_need += 1
+			if cleanup["cleared"].get(cid, false) or bool(cleanup["done"]):
+				debris_have += 1
+	if str(c.get("debris", "")) == "all" and debris_need > 0:
+		parts.append({"key": "debris", "label": "Weeds and rubble cleared", "have": debris_have, "need": debris_need})
+	if int(c.get("soil_removed", 0)) > 0:
+		parts.append({"key": "soil_removed", "label": "Soil dug", "have": mini(int(st["soil_removed"]), int(c["soil_removed"])), "need": int(c["soil_removed"])})
+	if int(c.get("soil_hauled", 0)) > 0:
+		parts.append({"key": "soil_hauled", "label": "Soil hauled to the spoil heap", "have": mini(int(st["soil_hauled"]), int(c["soil_hauled"])), "need": int(c["soil_hauled"])})
+	if int(c.get("rock", 0)) > 0:
+		parts.append({"key": "rock", "label": "Rock recovered" if not c.has("recovered") else "Rock cut", "have": mini(int(st["rock"]), int(c["rock"])), "need": int(c["rock"])})
+	if int(c.get("recovered", 0)) > 0:
+		parts.append({"key": "recovered", "label": "Rock recovered (in the bag, bucket or bin)", "have": mini(int(st["recovered"]), int(c["recovered"])), "need": int(c["recovered"])})
+	if int(c.get("shipped", 0)) > 0:
+		parts.append({"key": "shipped", "label": "Delivered by truck to storage or the crusher", "have": mini(int(st["shipped"]), int(c["shipped"])), "need": int(c["shipped"])})
+	if int(c.get("visit", 0)) > 0:
+		parts.append({"key": "visited", "label": "Reached the work area", "have": mini(int(st["visited"]), 1), "need": 1})
+	var frac := 0.0
+	var done_all := not parts.is_empty()
+	for pt in parts:
+		frac += clampf(float(pt["have"]) / float(maxi(1, int(pt["need"]))), 0.0, 1.0)
+		if int(pt["have"]) < int(pt["need"]):
+			done_all = false
+	var raw := 100.0 * frac / float(maxi(1, parts.size()))
+	# rounded UP (1% as soon as anything is done, never 100% until the contract really completes), so the number moves with the work
+	var shown := clampi(int(ceil(raw - 0.0001)), 0, 99)
+	return {"parts": parts, "pct": shown if not bool(st["complete"]) else 100, "complete": bool(st["complete"]) or done_all, "reward": int(def.get("reward", 0)), "title": str(def["title"])}
+
+func area_complete(id: String) -> bool:
+	return bool(area_state(id)["complete"])
+
+## Completes the contract once its measured work is done: the reward is paid exactly once; unfinished rock stays minable.
+func area_check(id: String) -> void:
+	var st := area_state(id)
+	if bool(st["complete"]):
+		return
+	var pr := area_progress(id)
+	if pr.is_empty() or not bool(pr["complete"]):
+		return
+	st["complete"] = true
+	if not bool(st["rewarded"]):
+		st["rewarded"] = true
+		state.money += int(pr["reward"])
+	check_stages()
+	area_completed.emit(id)
+	# contracts this one unlocks may already be satisfied by work banked earlier
+	for a in area_defs():
+		var aid := str(a["id"])
+		if aid != id and not area_complete(aid) and area_available(aid):
+			area_check(aid)
+
+## Old saves (and the legacy start) are already past the starter job: the contract counts as done, with no second reward.
+func area_adopt_legacy() -> void:
+	for a in area_defs():
+		if str(a.get("status", "")) == "active":
+			var st := area_state(str(a["id"]))
+			st["complete"] = true
+			st["rewarded"] = true
+
 func cleared_fraction(ids: Array = []) -> float:
 	if ids.is_empty():
 		ids = cfg.get("starting_formations", [])
@@ -624,6 +903,9 @@ func extract(id: String, col: int, damage: float, limit := 1 << 30, source := "h
 		out["veins"] = collect_veins(id, col)
 	stats["chunks"] = int(stats["chunks"]) + int(out["chunks"])
 	stats[source] = int(stats.get(source, 0)) + n
+	var area_id := area_of_formation(id)
+	if area_id != "":
+		area_add(area_id, "rock", n)
 	if int(d["stock"]) <= 0 and not bool(d.get("cleared", false)):
 		d["cleared"] = true
 		formation_cleared.emit(id)
@@ -663,7 +945,8 @@ func requirement_progress(i: int) -> Array:
 			"quarry_level": out.append(["Open quarry level %d" % int(target), float(quarry_level), float(target)])
 			"milestones":
 				for m in target:
-					out.append([milestone_title(str(m)), 1.0 if milestone_done(str(m)) else 0.0, 1.0])
+					var mm := milestone_measure(str(m))
+					out.append([milestone_title(str(m)), mm[0], mm[1], mm[2]])
 			"owns":
 				for o in target:
 					out.append(["Own the %s" % item_title(str(o)), 1.0 if owns(str(o)) else 0.0, 1.0])
@@ -691,13 +974,23 @@ func check_stages() -> void:
 	check_levels()
 	apply_stage_effects()
 
-## The stage sets what buyers pay (a small quarry sells small lots): data "price_mult" of the stage, 1.0 from Moving Mountains on.
+## Prices are constant (the stage "price_mult" values are all 1.0). The stage only enlarges the storage bin.
 func apply_stage_effects() -> void:
-	state.price_mult = float(stage_info().get("price_mult", 1.0))
+	state.price_mult = 1.0              # prices never change with the stage: the same material always pays the same
+	# room in the storage bin for the trucks of the stage (a truck bed can always be tipped): Moving Mountains brings the 20-44 unit
+	# trucks, Deeper Ground the 90 unit industrial truck
+	var bonus := 0
+	if stage >= stage_index("moving_mountains"):
+		bonus += 40
+	if stage >= stage_index("deeper_ground"):
+		bonus += 60
+	state.storage_stage_bonus = bonus
 
 # ------------------------------------------------------------------ quarry levels (Phase 7.1)
 
 func levels() -> Array:
+	if filled_world():
+		return cfg.get("quarry_levels_filled", [])
 	return cfg.get("quarry_levels", [])
 
 ## 1-based level definition ({} when it does not exist).
@@ -719,6 +1012,9 @@ func level_built(n: int) -> bool:
 ## Share (0..1) of a level's rock that has been excavated; 0 for a level that has no formations yet.
 func level_cleared_fraction(n: int) -> float:
 	var ids := level_formations(n)
+	var gate: Array = level_def(n).get("gate", [])
+	if not gate.is_empty():
+		ids = gate.filter(func(g): return is_formation(str(g)))          # "cut" means the gating layer is gone (the bed, i.e. dug right down)
 	if ids.is_empty():
 		return 0.0
 	return cleared_fraction(ids)
@@ -733,7 +1029,8 @@ func level_unlock_met(n: int) -> bool:
 func check_levels() -> void:
 	while quarry_level < levels().size() and level_unlock_met(quarry_level + 1):
 		quarry_level += 1
-		open_roads(quarry_level)
+		if not filled_world():
+			open_roads(quarry_level)         # the blueprint quarry's access roads are built (and paid for) from the office instead: buy_road()
 		quarry_level_reached.emit(quarry_level)
 
 ## Phase 8.7: the haul road of an opened level. Its "roads" rects (pit frame) are cut out of that level's own rock the
@@ -741,10 +1038,19 @@ func check_levels() -> void:
 ## this way is simply gone (no resources are paid for it); calling it again does nothing. Returns the columns removed.
 func open_roads(n: int) -> int:
 	var removed := 0
-	var inv: Transform3D = PitZoneScript.gate_transform(cfg.get("pit_zone", {})).affine_inverse()
+	var inv: Transform3D = PitZoneScript.gate_transform(pit_cfg()).affine_inverse()
+	var ids := []
+	if filled_world():
+		# the filled quarry: the road is cut through the level's own rock AND the layers above it, so the way down is open from the surface
+		for lv in range(1, n + 1):
+			for fid in level_formations(lv):
+				if str(fdef(fid).get("frame", "")) == "pit":
+					ids.append(fid)
+	else:
+		ids = level_formations(n)
 	for r in level_def(n).get("roads", []):
 		var rc: Array = r
-		for id in level_formations(n):
+		for id in ids:
 			ensure_formation(id)
 			for i in range(column_count(id)):
 				if column_units(id, i) <= 0:
@@ -760,8 +1066,115 @@ func open_roads(n: int) -> int:
 func open_all_roads() -> int:
 	var n := 0
 	for lv in range(2, quarry_level + 1):
+		if filled_world() and not road_built(lv):
+			continue
 		n += open_roads(lv)
 	return n
+
+## The blueprint quarry's access roads are a construction job: when a level opens, its ramp strip and floor roads can be built from the office
+## for a fee (the survey crew cuts the rock; it pays nothing). Nothing is cut for free.
+func road_built(n: int) -> bool:
+	return bool(story.get("roads", {}).get(str(n), false))
+
+func road_cost(n: int) -> int:
+	return int(level_def(n).get("road_cost", 0))
+
+func road_block_reason(n: int) -> String:
+	if not filled_world() or level_def(n).is_empty() or not level_def(n).has("roads"):
+		return "There is no road to build here."
+	if n > quarry_level:
+		return "Level %d is not open yet." % n
+	if road_built(n):
+		return "The access road is already built."
+	if state.money < road_cost(n):
+		return "Need $%d for the access road." % road_cost(n)
+	return ""
+
+func buy_road(n: int) -> bool:
+	if road_block_reason(n) != "":
+		return false
+	state.money -= road_cost(n)
+	if not story.has("roads"):
+		story["roads"] = {}
+	story["roads"][str(n)] = true
+	open_roads(n)
+	road_built_signal.emit(n)
+	return true
+
+## pit-zone configuration: the blueprint's quarry for the new world, the earlier pit for everything else
+func pit_cfg() -> Dictionary:
+	if filled_world() and cfg.has("pit_zone_filled"):
+		return cfg["pit_zone_filled"]
+	return cfg.get("pit_zone", {})
+
+var migrated_filled := false      ## set by the migration below; Main moves machines that stood inside the old pit to the yard, then clears it
+
+## A save from the pre-dug pit, loaded into the filled quarry. Nothing is lost and nothing is paid twice: the share of each old level's rock that
+## was already cut is cut from the new level (from its road end outward), every opened level has the layers above it cleared over its rectangle
+## and its haul road open, and the surface layers keep the old surface level's share. No units reach the inventory and no contract counter moves.
+func migrate_filled_world() -> void:
+	if not filled_world() or str(story.get("quarry_world", "")) == "filled":
+		return
+	story["quarry_world"] = "filled"
+	migrated_filled = true
+	var old: Array = cfg.get("quarry_levels", [])
+	var inv: Transform3D = PitZoneScript.gate_transform(pit_cfg()).affine_inverse()
+	var share := {}
+	for n in range(1, old.size() + 1):
+		var tot := 0
+		var left := 0
+		for id in old[n - 1].get("formations", []):
+			if is_formation(str(id)) and str(fdef(str(id)).get("world", "")) == "legacy":
+				tot += max_units(str(id))
+				left += int(state.deposits.get(str(id), {}).get("stock", max_units(str(id))))
+		share[n] = clampf(1.0 - float(left) / float(maxi(1, tot)), 0.0, 1.0) if tot > 0 else 0.0
+	var lvls := levels()
+	for n in range(2, quarry_level + 1):
+		var r: Array = lvls[n - 1].get("pit", {}).get("rect", [])
+		if r.is_empty():
+			continue
+		for lv in range(1, n):                                  # everything above level n's floor over its rectangle is gone
+			for id in level_formations(lv):
+				if str(fdef(id).get("frame", "")) != "pit":
+					continue
+				ensure_formation(id)
+				for i in range(column_count(id)):
+					var p: Vector3 = inv * column_pos(id, i)
+					if p.x > float(r[0]) and p.x < float(r[2]) and p.z > float(r[1]) and p.z < float(r[3]):
+						state.deposits[id]["columns"][i] = 0
+				_sync_stock(state.deposits[id])
+	for n in range(2, quarry_level + 1):
+		story["roads"][str(n)] = true
+		open_roads(n)
+	for n in range(1, lvls.size() + 1):
+		if float(share.get(n, 0.0)) <= 0.0:
+			continue
+		var origin := Vector2(0.0, -68.0)
+		var pr: Array = lvls[n - 1].get("pit", {}).get("rect", [])
+		if not pr.is_empty():
+			origin = Vector2((float(pr[0]) + float(pr[2])) * 0.5, float(pr[3]))
+		var cand := []
+		var total := 0
+		for id in level_formations(n):
+			if str(fdef(id).get("frame", "")) != "pit":
+				continue
+			ensure_formation(id)
+			for i in range(column_count(id)):
+				var p2: Vector3 = inv * column_pos(id, i)
+				cand.append([id, i, Vector2(p2.x, p2.z).distance_to(origin)])
+				total += column_max(id, i)
+		cand.sort_custom(func(a, b): return float(a[2]) < float(b[2]))
+		var to_cut := int(floor(float(share[n]) * float(total)))
+		for c in cand:
+			if to_cut <= 0:
+				break
+			var cur := int(state.deposits[c[0]]["columns"][c[1]])
+			var take := mini(cur, to_cut)
+			state.deposits[c[0]]["columns"][c[1]] = cur - take
+			to_cut -= take
+		for id in level_formations(n):
+			if state.deposits.has(id):
+				_sync_stock(state.deposits[id])
 
 ## Brings a progression save block up to the current schema. Each step only adds what the older format lacked; nothing
 ## in the old data is changed or dropped, so mined rock, stages, machines and rigs carry over untouched.
@@ -769,7 +1182,7 @@ static func migrate(data: Dictionary) -> Dictionary:
 	var d := data.duplicate(true)
 	var v := int(d.get("schema", 1))
 	if v < 2:
-		d["quarry_level"] = clampi(int(d.get("quarry_level", 1)), 1, 4)
+		d["quarry_level"] = clampi(int(d.get("quarry_level", 1)), 1, 8)
 		v = 2
 	d["schema"] = maxi(v, 2)      # restore() converts the stage ladder (schema 3) because it needs the game data
 	return d
@@ -866,9 +1279,32 @@ func milestone_done(id: String) -> bool:
 		"crusher_built": return state.crushers.size() > 0
 		"excavator_running": return excavator_ready()
 		"soil_hauled": return bool(story["excavator"].get("legacy", false)) or state.soil_dumped >= int(opening_cfg().get("soil_hauled_units", 24))
+		"area_1_complete", "area_2_complete", "area_3_complete", "area_4_complete", "area_5_complete", "area_6_complete": return bool(story["excavator"].get("legacy", false)) or area_complete(id.replace("_complete", ""))
 	if bool(story.get("milestones", {}).get(id, false)):
 		return true
 	return business != null and bool(business.milestones.get(id, false))
+
+## What a milestone has really measured so far: [have, need, unit]. A milestone that is only ever done or not shows 0 or 1 of 1; the ones with real work
+## behind them (clearing the site, hauling soil, repairing the excavator, an area's contract) report the actual amount, so every weed pulled and every
+## load hauled moves the objective bar and its percentage instead of the number jumping from 0 to done.
+func milestone_measure(id: String) -> Array:
+	if milestone_done(id):
+		return [1.0, 1.0, "flag"] if id not in ["cleanup_done", "soil_hauled", "excavator_running"] and not id.ends_with("_complete") else [100.0, 100.0, "pct"]
+	match id:
+		"cleanup_done":
+			var tot := cleanup_total()
+			if tot > 0:
+				return [float(tot - cleanup_left()), float(tot), "count"]
+		"soil_hauled":
+			var need := int(opening_cfg().get("soil_hauled_units", 24))
+			return [float(mini(state.soil_dumped, need)), float(need), "count"]
+		"excavator_running":
+			return [float(mini(repairs_done(), 3)), 4.0, "count"]            # three repairs, then the first start
+		"area_1_complete", "area_2_complete", "area_3_complete", "area_4_complete", "area_5_complete", "area_6_complete":
+			var ap := area_progress(id.replace("_complete", ""))
+			if not ap.is_empty():
+				return [minf(float(ap["pct"]), 99.0), 100.0, "pct"]
+	return [0.0, 1.0, "flag"]
 
 func milestone_title(id: String) -> String:
 	return str(cfg.get("milestone_titles", {}).get(id, id.replace("_", " ")))
@@ -935,6 +1371,8 @@ func permit_cost() -> int:
 	return int(cfg.get("excavation", {}).get("permit_cost", 5000))
 
 func permit_block_reason() -> String:
+	if filled_world():
+		return "Not needed: the quarry's levels open as you excavate"
 	if level_unlocked >= 2:
 		return "The lower level is already open"
 	if not unlocked("permit"):
@@ -1052,7 +1490,7 @@ func rig_target(r: Dictionary) -> int:
 	var p := pad(str(r["formation"]), int(r["pad"]))
 	if p.is_empty():
 		return -1
-	return nearest_column(str(r["formation"]), p["pos"], false, float(machine(str(r["type"])).get("reach", 4.5)))
+	return nearest_column(str(r["formation"]), p["pos"], false, float(machine(str(r["type"])).get("reach", 4.5)), "rig")
 
 ## Runs every rig for `seconds` of real (unpaused) time. Returns extraction events for the visuals.
 func tick_rigs(seconds: float) -> Array:
@@ -1084,13 +1522,18 @@ func tick_rigs(seconds: float) -> Array:
 			r["cost_acc"] = float(r["cost_acc"]) - due
 			if business:
 				business.record("rig_costs", due)
+		var why := extraction_block(id, col, "rig", int(m.get("max_hardness", 99)))
+		if why != "":
+			r["status"] = why
+			continue
 		r["working"] = true
 		r["status"] = "Drilling"
 		var ex := extract(id, col, rig_dps(r) * seconds, space, "rigs")
 		if int(ex["units"]) > 0:
 			var res := str(state.deposits[id]["resource"])
 			r["bin"][res] = int(r["bin"].get(res, 0)) + int(ex["units"])
-			events.append({"rig": r, "formation": id, "column": col, "units": int(ex["units"]), "chunks": int(ex["chunks"]), "emptied": bool(ex["column_emptied"])})
+			area_add(area_of_formation(id), "recovered", int(ex["units"]))        # the rock reached the rig's output bin
+			events.append({"rig": r, "formation": id, "column": col, "units": int(ex["units"]), "chunks": int(ex["chunks"]), "emptied": bool(ex["column_emptied"]), "veins": ex.get("veins", [])})
 	return events
 
 ## World position of a rig's output bin (rigs creep forward from their pad as the face recedes).
@@ -1117,21 +1560,38 @@ func rig_resource(r: Dictionary) -> String:
 
 # ------------------------------------------------------------------ site cleanup (Phase 6.2)
 
+## A data section with its blueprint-world overrides (key + "_filled") merged in, when this is the blueprint world.
+func cfg_for(key: String) -> Dictionary:
+	var base: Dictionary = cfg.get(key, {})
+	if filled_world() and cfg.has(key + "_filled"):
+		var o: Dictionary = base.duplicate()
+		o.merge(cfg[key + "_filled"], true)
+		return o
+	return base
+
 func cleanup_cfg() -> Dictionary:
-	return cfg.get("cleanup", {})
+	return cfg_for("cleanup")
 
 ## Item ids: "w0".. for weed clumps, "h0".. for rubble heaps.
+## The new layout puts the debris in Area 1, beyond the yard. The old starting layout (legacy saves, old tests) keeps its old positions,
+## because its three starting piles stand where the new ones would be.
+func _cleanup_list(key: String) -> Array:
+	var c := cleanup_cfg()
+	if natural_start_enabled and natural_start() or not c.has(key + "_legacy"):
+		return c.get(key, [])
+	return c.get(key + "_legacy", [])
+
 func cleanup_ids() -> Array:
 	var out := []
-	for i in range(cleanup_cfg().get("weeds", []).size()):
+	for i in range(_cleanup_list("weeds").size()):
 		out.append("w%d" % i)
-	for i in range(cleanup_cfg().get("heaps", []).size()):
+	for i in range(_cleanup_list("heaps").size()):
 		out.append("h%d" % i)
 	return out
 
 func cleanup_pos(id: String) -> Vector2:
 	var key := "weeds" if id.begins_with("w") else "heaps"
-	var a: Array = cleanup_cfg().get(key, [])[int(id.substr(1))]
+	var a: Array = _cleanup_list(key)[int(id.substr(1))]
 	return Vector2(float(a[0]), float(a[1]))
 
 func cleanup_total() -> int:
@@ -1192,7 +1652,7 @@ func read_discovery(id: String) -> int:
 const REPAIR_PARTS := ["battery", "hose", "fuel"]
 
 func opening_cfg() -> Dictionary:
-	return cfg.get("opening", {})
+	return cfg_for("opening")
 
 func excavator_state() -> Dictionary:
 	return story["excavator"]
@@ -1246,9 +1706,11 @@ func install_part() -> String:
 
 ## True for a game that began with the opening (not a save from before Phase 10).
 func natural_start() -> bool:
-	return bool(opening_cfg().get("natural_start", false)) and not bool(story["excavator"].get("legacy", false))
+	return bool(cfg.get("opening", {}).get("natural_start", false)) and not bool(story["excavator"].get("legacy", false))
 
 func fossil_cfg() -> Dictionary:
+	if filled_world() and cfg.has("fossil_filled"):
+		return cfg["fossil_filled"]
 	return cfg.get("fossil", {})
 
 ## "" (still buried), "found" (uncovered, undecided), "collector" or "scientist" (decided for good).
@@ -1313,8 +1775,13 @@ func milestone_met(m: Dictionary) -> bool:
 		if level_cleared_fraction(int(c["level"])) < float(c["fraction"]):
 			return false
 	if w.has("mined"):
-		var id := str(w["mined"]["formation"])
-		if not state.deposits.has(id) or int(state.deposits[id].get("mined", 0)) <= 0:
+		var f = w["mined"]["formation"]
+		var ids: Array = f if f is Array else [f]                 # any of the listed formations (the old and the new quarry have different gold benches)
+		var hit := false
+		for id in ids:
+			if state.deposits.has(str(id)) and int(state.deposits[str(id)].get("mined", 0)) > 0:
+				hit = true
+		if not hit:
 			return false
 	return true
 
@@ -1416,7 +1883,7 @@ func companion_can_break(res: String, day: int) -> bool:
 # ------------------------------------------------------------------ Walter (Phase 7.5)
 
 func walter_cfg() -> Dictionary:
-	return cfg.get("walter", {})
+	return cfg_for("walter")
 
 func journal_entry(id: String) -> Dictionary:
 	return walter_cfg().get("journal", {}).get(id, {})
@@ -1531,6 +1998,26 @@ func restore(raw_data: Dictionary, vehicle_types: Array = []) -> void:
 		story["excavator"]["carry"] = str(ex.get("carry", "")) if str(ex.get("carry", "")) in REPAIR_PARTS and not bool(ex.get(str(ex.get("carry", "")), false)) else ""
 	else:
 		story["excavator"] = {"battery": true, "hose": true, "fuel": true, "started": true, "granted": true, "legacy": true, "carry": ""}
+	story["quarry_world"] = str(st.get("quarry_world", "")) if st is Dictionary else ""        # "" = a save from the pre-dug pit: migrated at the end of restore()
+	story["roads"] = {}
+	if st is Dictionary and st.get("roads", null) is Dictionary:
+		for rk in st["roads"]:
+			story["roads"][str(rk)] = bool(st["roads"][rk])
+	story["areas"] = {}
+	if st is Dictionary and st.get("areas", null) is Dictionary:
+		for aid in st["areas"]:
+			var src: Dictionary = st["areas"][aid]
+			story["areas"][str(aid)] = {"rock": int(src.get("rock", 0)), "soil_removed": int(src.get("soil_removed", 0)), "soil_hauled": int(src.get("soil_hauled", 0)),
+				"recovered": int(src.get("recovered", 0)), "shipped": int(src.get("shipped", 0)), "visited": int(src.get("visited", 0)), "complete": bool(src.get("complete", false)), "rewarded": bool(src.get("rewarded", false))}
+	elif bool(story["excavator"].get("legacy", false)):
+		area_adopt_legacy()                               # a save from before the area contracts: Area 1 is behind the player already
+	else:
+		# a Phase 10 save in progress: start the counters from the work already done (nothing is paid twice)
+		var a1 := area_state("area_1")
+		a1["soil_hauled"] = state.soil_dumped
+		a1["soil_removed"] = state.soil_dumped
+		var hd: Dictionary = state.deposits.get("hillside_face_01", {})
+		a1["rock"] = int(hd.get("mined", 0))
 	if st is Dictionary and st.get("veins", null) is Dictionary:
 		story["veins"] = {}
 		for fid in st["veins"]:
@@ -1579,6 +2066,7 @@ func restore(raw_data: Dictionary, vehicle_types: Array = []) -> void:
 	else:
 		stage = clampi(int(data.get("stage", 0)), 0, stages().size() - 1)
 	check_stages()
+	migrate_filled_world()
 	open_all_roads()
 	if not (st is Dictionary and st.has("milestones")):
 		# a save from before Phase 8.2: what it has already dug counts as reached, with no windfall

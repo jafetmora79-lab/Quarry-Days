@@ -48,10 +48,13 @@ func run() -> void:
 	var no_piles := true
 	for id in piles:
 		no_piles = no_piles and not game.formation_nodes.has(id)
-	check(no_piles and game.formation_nodes.has("hillside_face_01") and game.formation_nodes.has("pit_band_01") and game.formation_nodes.has("bench_l2_coal"), "A the three artificial starting piles are gone; the hillside and the pit formations remain")
+	check(no_piles and (game.formation_nodes.has("q_top") and game.formation_nodes.has("q_a2_gravel") if game.prog.filled_world() else (game.formation_nodes.has("hillside_face_01") and game.formation_nodes.has("q_l1_top") and game.formation_nodes.has("q_l2_coal"))), "A the three artificial starting piles are gone; the hillside and the quarry's layered formations remain")
 	check(game.deposit_nodes.has("coal_outcrop") and game.deposit_nodes.has("iron_boulder"), "A coal and iron appear as small natural outcrops")
 	var counts: Dictionary = game.natural_root.get_meta("counts") if game.natural_root else {}
-	check(not counts.is_empty() and counts["boulders"] >= 5 and counts["outcrops"] >= 3 and counts["patches"] >= 6 and counts["scrub"] >= 20 and counts["pebbles"] >= 40, "A the site has dirt patches, scrub, scattered rocks, boulders and buried outcrops %s" % str(counts))
+	if game.blueprint:
+		check(not counts.is_empty() and counts["boulders"] == 0 and counts["scrub"] == 0, "A the blueprint quarry has no permanent boulders or scrub: the loose rocks and weeds are cleanable debris %s" % str(counts))
+	else:
+		check(not counts.is_empty() and counts["boulders"] >= 5 and counts["outcrops"] >= 3 and counts["patches"] >= 6 and counts["scrub"] == 0 and counts["pebbles"] >= 40, "A the site is dirt patches, scattered rocks, boulders and buried outcrops - no scrub %s" % str(counts))
 	var hub: Rect2 = game.hub_rect()
 	var inside_hub := false
 	for c in game.natural_root.get_children():
@@ -71,23 +74,27 @@ func run() -> void:
 	game.enter_vehicle(ex)
 	check(game.driving == null, "B it cannot be driven before the repairs")
 	var spec: Dictionary = game.fleet.spec("starter_excavator")
-	check(int(spec["dig_hardness"]) == 0 and float(spec["capacity"]) <= 3 and float(spec["max_speed"]) < 2.0, "B it digs nothing harder than soil (hardness 0), carries 3 and creeps along")
-	var walter_ok: bool = game.walter_node != null and is_instance_valid(game.walter_node) and game.walter_node.global_position.distance_to(Vector3(-14.9, 0, 5.6)) < 1.5
+	check(int(spec["dig_hardness"]) == 0 and float(spec["capacity"]) <= 3 and float(spec["max_speed"]) < 3.0 and float(spec["max_speed"]) < float(game.fleet.spec("compact_excavator")["max_speed"]), "B it digs nothing harder than soil (hardness 0), carries 3 and is the slowest excavator")
+	var walter_ok: bool = game.walter_node != null and is_instance_valid(game.walter_node) and game.walter_node.global_position.distance_to(Vector3(-7.2, 0, 15.6) if game.blueprint else Vector3(-14.9, 0, 5.6)) < 1.5
 	check(walter_ok, "B Grandpa stands by the workshop")
 	# parts
 	var near_ok := true
 	for id in game.opening_parts:
-		near_ok = near_ok and game.opening_parts[id].global_position.distance_to(ex.global_position) < 6.5
+		near_ok = near_ok and game.opening_parts[id].global_position.distance_to(ex.global_position) < 7.5
 	check(near_ok, "B every part lies within a few steps of the machine")
-	var deco0: int = ex.model_root.get_node("OpeningParts").find_children("*", "MeshInstance3D", true, false).size()
+	var deco0: int = ex.turret.get_node("OpeningParts").find_children("*", "MeshInstance3D", true, false).size()
 	game._pick_up_part("battery")
 	check(prog.carried_part() == "battery" and not game.opening_parts.has("battery"), "B the battery is picked up and leaves the ground")
 	game._pick_up_part("hose")
 	check(prog.carried_part() == "battery" and game.opening_parts.has("hose"), "B only one part can be carried")
 	game._use_starter(ex)
-	await frames(120)
+	var waited := 0
+	while game.repair_seq != null and waited < 60 * 12:      # the repair is a 4-5 s sequence now
+		await physics_frame
+		waited += 1
+	await frames(20)
 	check(prog.repair_done("battery") and prog.carried_part() == "" and not game.repair_busy and not game.player.locked, "B the battery is fitted after the short repair, and play resumes")
-	var deco1: Node = ex.model_root.get_node("OpeningParts")
+	var deco1: Node = ex.turret.get_node("OpeningParts")
 	check(deco1 != null and deco1.find_children("*", "MeshInstance3D", true, false).size() >= 1, "B the machine shows the fitted battery")
 	game._use_starter(ex)
 	check(prog.repairs_done() == 1, "B pressing E with nothing in hand only reports what is missing")
@@ -99,17 +106,27 @@ func run() -> void:
 	check(prog.repair_done("battery") and not prog.repair_done("hose") and game.fleet.vehicles.size() == 2 and game.opening_parts.size() == 2 and not game.opening_parts.has("battery"), "C the repair record survives saving: battery done, two parts still lie there, one excavator")
 	ex = game._starter_vehicle()
 	# ---- D: finish the repairs and the start
+	var wait_repair := func():
+		var w := 0
+		while game.repair_seq != null and w < 60 * 12:
+			await physics_frame
+			w += 1
+		await frames(20)
 	game._pick_up_part("hose")
 	game._use_starter(ex)
-	await frames(120)
+	await wait_repair.call()
 	game._pick_up_part("fuel")
 	game._use_starter(ex)
-	await frames(120)
+	await wait_repair.call()
+	await frames(30)
 	check(prog.repairs_complete() and game.walter_dialog != null and not prog.excavator_ready(), "D with the last repair Grandpa speaks, and the machine is not yet running")
 	game.enter_vehicle(ex)
 	check(game.driving == null, "D it still cannot be driven while it has not started")
 	await skip_dialogs(game, 1)
-	await frames(100)
+	var started_wait := 0
+	while game.walter_dialog == null and started_wait < 60 * 14:       # the first start is a crank, one stall, a second crank (about 7 s)
+		await physics_frame
+		started_wait += 1
 	var said_it := game.walter_dialog != null
 	await skip_dialogs(game, 3)
 	await frames(30)

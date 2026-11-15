@@ -10,7 +10,7 @@ const ART := {"coin": "money", "sun": "sun", "flag": "milestones", "hammer": "ha
 
 func _init(k := "coin", size_px := 14.0) -> void:
 	kind = k
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	custom_minimum_size = Vector2(size_px, size_px)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -24,7 +24,7 @@ func _draw() -> void:
 	if s < 4.0:
 		return
 	if ART.has(kind) and UiArt.has_icon(str(ART[kind])):
-		draw_texture_rect(UiArt.icon(str(ART[kind])), Rect2(Vector2((size.x - s) * 0.5, (size.y - s) * 0.5), Vector2(s, s)), false, tint)
+		draw_texture_rect(UiArt.icon(str(ART[kind]), s < 40.0), Rect2(Vector2((size.x - s) * 0.5, (size.y - s) * 0.5), Vector2(s, s)), false, tint)
 		return
 	var c := Vector2(size.x * 0.5, size.y * 0.5)
 	var u := s / 16.0
@@ -52,6 +52,9 @@ func _draw() -> void:
 		"flag":
 			draw_line(Vector2(4, 2) * u, Vector2(4, 14) * u, Color(0.8, 0.7, 0.5), 1.4 * u)
 			draw_colored_polygon(PackedVector2Array([Vector2(4, 2) * u, Vector2(13, 4.5) * u, Vector2(4, 7.5) * u]), Color(0.98, 0.76, 0.34))
+		"shovel":
+			draw_line(Vector2(3, 14) * u, Vector2(10, 6) * u, Color(0.62, 0.45, 0.26), 1.8 * u)
+			draw_colored_polygon(PackedVector2Array([Vector2(9, 7) * u, Vector2(11.5, 3.5) * u, Vector2(14.5, 5.5) * u, Vector2(13, 9.5) * u]), Color(0.78, 0.8, 0.84))
 		"hammer":
 			draw_line(Vector2(3, 14) * u, Vector2(11, 5) * u, Color(0.62, 0.45, 0.26), 1.8 * u)
 			draw_rect(Rect2(8 * u, 2 * u, 6 * u, 4 * u), Color(0.75, 0.77, 0.8))

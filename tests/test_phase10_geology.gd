@@ -22,6 +22,7 @@ func frames(n: int) -> void:
 
 func run() -> void:
 	var game = load("res://Main.tscn").instantiate()
+	game.natural_start_enabled = false      # the bench mechanic belongs to the legacy hillside, which the blueprint world no longer has
 	game.autosave_enabled = false
 	game.curfew_enabled = false
 	game.introductions_enabled = false
@@ -42,15 +43,13 @@ func run() -> void:
 	# ---- benches
 	check(prog.benched(id) and prog.bench_levels(id) == 4, "the hillside face is a four-bench formation")
 	check(prog.bench_number(id) == 1 and prog.bench_level(id) == 4, "work starts on the top bench")
-	var tall := 0
 	var low := -1
+	var wl := prog.working_level(id)
 	for i in range(prog.column_count(id)):
-		if prog.chunks_left(id, i) == 4:
-			tall += 1
-		elif low < 0 and prog.chunks_left(id, i) > 0:
+		if low < 0 and prog.column_minable(id, i) and prog.chunks_left(id, i) > 0 and prog.chunks_left(id, i) < wl:
 			low = i
-	check(prog.column_in_bench(id, 0) == (prog.chunks_left(id, 0) >= 4), "only columns standing at the bench height are in the bench")
-	check(low >= 0 and not prog.column_in_bench(id, low), "a lower column waits until its bench opens")
+	check(wl > 0 and wl <= 4, "the working bench is the tallest EXPOSED column (%d chunks), so a buried tall interior never locks machines out" % wl)
+	check(low >= 0 and not prog.column_in_bench(id, low), "a lower exposed column waits until its bench opens")
 	# cut every top-bench column down one chunk: the bench is finished and the next one opens
 	var n := prog.column_count(id)
 	var one: float = float(prog.material("limestone")["hp"]) * float(prog.fdef(id)["chunk_units"])
@@ -85,10 +84,11 @@ func run() -> void:
 	check(game.survey_root == null, "and switches off again")
 	# ---- manual excavator joints
 	var rec = game.fleet.give("starter_excavator", Vector3(-12, 0, 6.6), 0.0)
+	game._sync_vehicles()
 	await frames(10)
 	var v = null
 	for nd in game.vehicle_nodes.values():
-		if nd.vkind == "excavator":
+		if nd.vkind == "excavator" or ("turret" in nd and nd.turret != null):
 			v = nd
 	check(v != null and v.turret != null and v.stick != null, "the excavator has a turret, boom, stick and bucket")
 	if v != null:
@@ -96,6 +96,7 @@ func run() -> void:
 		v.joint_in["swing"] = 1.0
 		await frames(60)
 		v.joint_in["swing"] = 0.0
+		await frames(30)          # the cab eases to a stop
 		check(v.swing > 0.8 and absf(v.turret.rotation.y - v.swing) < 0.01, "the upper body swings")
 		check(v.work_point().distance_to(w0) > 1.0, "the bucket's reach follows the swing")
 		var sw0: float = v.swing

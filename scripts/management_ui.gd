@@ -3,21 +3,47 @@ extends Control
 ## Sized for the 960x540 base canvas, which scales cleanly to 1280x720 and 1920x1080.
 
 const TABS := [["staff", "WORKERS"], ["hire", "HIRE"], ["payroll", "PAYROLL"], ["production", "PRODUCTION"], ["equipment", "EQUIPMENT"], ["upgrades", "UPGRADES"], ["milestones", "MILESTONES"], ["stats", "STATS"]]
+## The office computer opens on a grid of cards; each card is one well-separated area. [page id, title, one line, icon, first tab]
+const CARDS := [
+	["employees", "EMPLOYEES", "Your crew: who works for you, hiring and wages.", "workers", "staff"],
+	["machinery", "MACHINERY", "Your fleet and rigs, and ordering new machines.", "equipment", "equipment"],
+	["sales", "SALES", "Sell your stone and choose what the clerk may sell.", "payroll", "sales"],
+	["plan", "QUARRY PLAN", "The levels: depth, materials, how each one opens, and their access roads.", "plan", "plan"],
+	["production", "PRODUCTION", "What the quarry made and where it went.", "production", "production"],
+	["upgrades", "UPGRADES", "Rigs, the excavation permit and personal upgrades.", "upgrades", "upgrades"],
+	["milestones", "MILESTONES", "Goals on the way to the next stage.", "milestones", "milestones"],
+	["stats", "STATS", "Lifetime figures.", "stats", "stats"]]
+const EMPLOYEE_TABS := [["staff", "CREW"], ["hire", "HIRE"], ["payroll", "PAYROLL"]]
 const INK := QuarryTheme.INK
 const DIM := QuarryTheme.DIM
 const ACCENT := QuarryTheme.ACCENT
 const WARN := QuarryTheme.WARN
 const GOOD := QuarryTheme.GOOD
+const MONEY := QuarryTheme.MONEY
 
 var game
 const TAB_ICONS := {"staff": "workers", "hire": "hire", "payroll": "payroll", "production": "production", "equipment": "equipment", "upgrades": "upgrades", "milestones": "milestones", "stats": "stats"}
-var tab := "staff"
+var tab := "home"
+var back_button: Button
+var subtabs: HBoxContainer
 var content: VBoxContainer
 var scroll: ScrollContainer
 var header: Label
 var status: Label
+var taskbar: PanelContainer
+var task_app: Label
+var task_info: Label
 var tab_buttons := {}
 var confirm_fire := -1
+
+## Two modes. The shell (game.management) is the computer's desktop: it owns a QuarryOS and keeps this class's old API (tab, content, header, status, _set_tab,
+## refresh) pointing at the focused window. A page (embedded = true, made by make_page) is the content of one QuarryOS window: it builds exactly the same
+## pages as before into its own `content`, from the same game state and the same game methods.
+var embedded := false
+var os: QuarryOS
+var pages: Array = []
+var _synced_tab := "home"      ## the shell's `tab` as last set by the shell itself: a different value means an old-style `tab = x; refresh()` from outside
+var owner_shell                  ## (pages) the shell that made them
 
 func setup(main_node) -> void:
 	game = main_node
@@ -25,45 +51,45 @@ func setup(main_node) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	theme = _make_theme()
-	var frame := PanelContainer.new()
-	frame.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	frame.offset_left = -440
-	frame.offset_right = 440
-	frame.offset_top = -245
-	frame.offset_bottom = 245
-	add_child(frame)
+	header = _label("", ACCENT, QuarryTheme.BODY)          # the old API stays readable for the HUD and tests: the one-line company summary
+	status = _label("", GOOD, QuarryTheme.BODY)
+	subtabs = HBoxContainer.new()
+	content = VBoxContainer.new()
+	back_button = Button.new()
+	os = QuarryOS.new()
+	os.setup(game, self)
+	os.visible = false
+	add_child(os)
+
+## One window's page: the tab buttons (Employees only), a scrolling content column and a status line.
+func setup_page(main_node, first_tab: String) -> void:
+	game = main_node
+	embedded = true
+	tab = first_tab
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	theme = _make_theme()
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 6)
-	frame.add_child(root)
-	var top := HBoxContainer.new()
-	root.add_child(top)
-	header = _label("", ACCENT, QuarryTheme.BODY)
-	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(header)
-	var close := Button.new()
-	close.text = "CLOSE [Esc]"
-	close.custom_minimum_size = Vector2(110, 28)
-	close.pressed.connect(func(): game._close_menu())
-	top.add_child(close)
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 4)
-	root.add_child(tabs)
-	for t in TABS:
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 4)
+	add_child(root)
+	subtabs = HBoxContainer.new()
+	subtabs.add_theme_constant_override("separation", 4)
+	root.add_child(subtabs)
+	for t in EMPLOYEE_TABS:
 		var b := Button.new()
 		b.text = t[1]
 		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(88, 0)
-		if UiArt.has_icon(str(TAB_ICONS.get(t[0], ""))):
-			b.icon = UiArt.icon(str(TAB_ICONS[t[0]]))
-			b.expand_icon = true
-			b.add_theme_constant_override("icon_max_width", 20)
-			b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		b.custom_minimum_size = Vector2(96, 22)
+		b.focus_mode = Control.FOCUS_ALL
 		b.pressed.connect(_set_tab.bind(t[0]))
-		tabs.add_child(b)
+		subtabs.add_child(b)
 		tab_buttons[t[0]] = b
 	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true                         # keyboard focus scrolls the page to the focused control
 	root.add_child(scroll)
 	content = VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -71,26 +97,66 @@ func setup(main_node) -> void:
 	scroll.add_child(content)
 	status = _label("", GOOD, QuarryTheme.BODY)
 	root.add_child(status)
+	back_button = Button.new()                              # never shown: the desktop replaces the old "< DESKTOP" button
+	back_button.visible = false
+
+## The shell makes one page per window.
+func make_page(first_tab: String) -> Control:
+	var p = get_script().new()
+	p.owner_shell = self
+	p.setup_page(game, first_tab)
+	pages.append(p)
+	p.tree_exiting.connect(func(): pages.erase(p))
+	return p
+
+## The window that was just raised becomes the page the old API points at.
+func on_focus(p) -> void:
+	if p == null:
+		return
+	content = p.content
+	status = p.status
+	subtabs = p.subtabs
+	tab_buttons = p.tab_buttons
+	scroll = p.scroll
+	tab = p.tab
+	_synced_tab = tab
+
+## Opens the application that holds a tab (the old way of going to a page); `home` shows the bare desktop.
+func open_tab(id: String) -> void:
+	if id == "home":
+		tab = "home"
+		_synced_tab = tab
+		return
+	var app := os.app_for_tab(id)
+	if app == "":
+		return
+	var w := os.open_app(app, id)
+	if w != null:
+		w.page.refresh()
+	tab = id
+	_synced_tab = id
 
 func _make_theme() -> Theme:
+	if embedded:
+		return _os_page_theme()
 	var t := Theme.new()
 	t.default_font = QuarryTheme.body()
-	t.default_font_size = QuarryTheme.BODY
 	t.set_font("font", "Button", QuarryTheme.bold())
-	t.set_font_size("font_size", "Button", QuarryTheme.BODY)
+	QuarryTheme.fit_theme(t, QuarryTheme.BODY, QuarryTheme.BODY)
 	var frame := QuarryTheme.panel_box(Color(0.13, 0.1, 0.075, 0.97), QuarryTheme.BORDER_HI, 12, 4)
 	t.set_stylebox("panel", "PanelContainer", frame)
 	t.set_stylebox("normal", "Button", _box(Color(0.24, 0.18, 0.12), Color(0.5, 0.37, 0.23), 2, 4))
 	t.set_stylebox("hover", "Button", _box(Color(0.33, 0.25, 0.15), Color(0.72, 0.56, 0.34), 2, 4))
 	t.set_stylebox("pressed", "Button", _box(Color(0.47, 0.34, 0.16), Color(0.98, 0.76, 0.34), 2, 4))
 	t.set_stylebox("hover_pressed", "Button", _box(Color(0.47, 0.34, 0.16), Color(0.98, 0.76, 0.34), 2, 4))
+	var fb := _box(Color(0, 0, 0, 0), Color(1.0, 0.92, 0.55), 3, 4)       # keyboard / gamepad focus: a bright outline, distinct from hover
+	t.set_stylebox("focus", "Button", fb)
 	t.set_stylebox("disabled", "Button", _box(Color(0.15, 0.12, 0.1), Color(0.3, 0.26, 0.21), 2, 4))
-	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	for type in ["OptionButton", "CheckBox"]:
 		t.set_stylebox("normal", type, _box(Color(0.12, 0.11, 0.09), Color(0.45, 0.38, 0.24), 1, 4))
 		t.set_stylebox("hover", type, _box(Color(0.22, 0.19, 0.13), Color(0.75, 0.6, 0.3), 1, 4))
 		t.set_stylebox("pressed", type, _box(Color(0.30, 0.24, 0.12), Color(0.95, 0.74, 0.3), 1, 4))
-		t.set_stylebox("focus", type, StyleBoxEmpty.new())
+		t.set_stylebox("focus", type, fb)
 	t.set_stylebox("panel", "PopupMenu", _box(Color(0.09, 0.08, 0.07), Color(0.62, 0.5, 0.28), 1, 4))
 	t.set_stylebox("hover", "PopupMenu", _box(Color(0.32, 0.25, 0.12), Color(0.32, 0.25, 0.12), 0, 2))
 	for type in ["Button", "OptionButton", "CheckBox", "Label", "PopupMenu"]:
@@ -98,6 +164,38 @@ func _make_theme() -> Theme:
 	t.set_color("font_hover_color", "Button", Color(1, 0.95, 0.8))
 	t.set_color("font_pressed_color", "Button", Color(1, 0.95, 0.8))
 	t.set_color("font_disabled_color", "Button", Color(0.42, 0.40, 0.35))
+	return t
+
+## Inside a QUARRY OS window: grey bevelled buttons with dark text (from the desktop's theme), the rest of the controls as before.
+func _os_page_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font = QuarryTheme.body()
+	var base := QuarryOS.new()
+	var bt := base.os_theme()
+	base.free()
+	t.set_font("font", "Button", QuarryTheme.hud())
+	QuarryTheme.fit_theme(t, QuarryTheme.BODY, QuarryTheme.HUD, 8)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		t.set_stylebox(st, "Button", bt.get_stylebox(st, "Button"))
+	for kind in ["VScrollBar", "HScrollBar"]:
+		for st in ["scroll", "scroll_focus", "grabber", "grabber_highlight", "grabber_pressed"]:
+			t.set_stylebox(st, kind, bt.get_stylebox(st, kind))
+	t.set_stylebox("background", "ProgressBar", bt.get_stylebox("background", "ProgressBar"))
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color", "font_disabled_color"]:
+		t.set_color(c, "Button", bt.get_color(c, "Button"))
+	var fb := _box(Color(0, 0, 0, 0), Color(1.0, 0.92, 0.55), 2, 4)
+	for type in ["OptionButton", "CheckBox"]:
+		t.set_stylebox("normal", type, _box(Color(0.12, 0.15, 0.17), Color(0.6, 0.6, 0.6), 1, 4))
+		t.set_stylebox("hover", type, _box(Color(0.2, 0.25, 0.28), Color(0.85, 0.85, 0.85), 1, 4))
+		t.set_stylebox("pressed", type, _box(Color(0.2, 0.25, 0.28), Color(0.85, 0.85, 0.85), 1, 4))
+		t.set_stylebox("focus", type, fb)
+		t.set_color("font_color", type, INK)
+		t.set_color("font_hover_color", type, INK)
+	t.set_stylebox("panel", "PopupMenu", _box(Color(0.09, 0.1, 0.12), Color(0.7, 0.7, 0.7), 1, 4))
+	t.set_stylebox("hover", "PopupMenu", _box(Color(0.0, 0.0, 0.5), Color(0.0, 0.0, 0.5), 0, 2))
+	t.set_color("font_color", "PopupMenu", INK)
+	t.set_color("font_color", "Label", INK)
+	t.set_stylebox("panel", "PanelContainer", _box(Color(0.1, 0.15, 0.18), Color(0.4, 0.45, 0.5), 1, 6))
 	return t
 
 func _box(bg: Color, border: Color, width: int, margin: int) -> StyleBoxFlat:
@@ -115,7 +213,9 @@ func _label(text: String, color := INK, size := 12, wrap := true) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_font_size_override("font_size", size)
+	QuarryTheme.fit(l, size)
+	if embedded and color == ACCENT and text == text.to_upper() and text.length() <= 48 and text.length() > 2 and not text.contains("$"):
+		l.add_theme_font_override("font", QuarryTheme.head())            # section headings: Pixelify Sans
 	if wrap:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -125,7 +225,8 @@ func _button(text: String, action: Callable, enabled := true) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.disabled = not enabled
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL          # reachable with the arrow keys / a gamepad as well as the mouse
+	b.custom_minimum_size = Vector2(96, 40 if game.touch_mode else 28)           # one width for every action button, so a column of Buy buttons lines up (taller for a finger)
 	b.pressed.connect(func(): game.ui_click("mgmt_" + text, action, b)) # debounced; shows the money pop-up
 	return b
 
@@ -136,7 +237,7 @@ func _row() -> HBoxContainer:
 
 func _card() -> VBoxContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _box(Color(0.19, 0.145, 0.1), Color(0.36, 0.28, 0.19), 1, 7))
+	p.add_theme_stylebox_override("panel", _box(Color(0.14, 0.2, 0.24), Color(0.36, 0.46, 0.52), 1, 7) if embedded else _box(Color(0.19, 0.145, 0.1), Color(0.36, 0.28, 0.19), 1, 7))
 	content.add_child(p)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
@@ -144,10 +245,14 @@ func _card() -> VBoxContainer:
 	return v
 
 func _set_tab(id: String) -> void:
-	tab = id
-	confirm_fire = -1
-	status.text = ""
-	refresh()
+	if not embedded:                              # the shell: go to the application that holds this tab
+		open_tab(id)
+		return
+	if id in ["staff", "hire", "payroll", "production", "equipment", "upgrades", "milestones", "stats", "plan", "sales"]:
+		tab = id
+		confirm_fire = -1
+		status.text = ""
+		refresh()
 
 func _say(text: String) -> void:
 	refresh()
@@ -155,14 +260,22 @@ func _say(text: String) -> void:
 
 func refresh() -> void:
 	var b: QuarryBusiness = game.business
-	var clock := int(game.state.clock_minutes)
-	header.text = "GRANDPA WALT'S QUARRY  -  DAY %d  %s   %s   STAFF %d/%d   STAGE: %s" % [clock / 1440 + 1, game.fmt_time(clock), QuarryTheme.money_text(game.state.money), b.employees.size(), b.max_employees(), str(game.prog.stage_info()["title"]).to_upper()]
+	if not embedded:                              # the shell: the one-line summary, the desktop clock and every open window
+		var clock := int(game.state.clock_minutes)
+		header.text = "QUARRY DAYS  -  DAY %d  %s   %s   STAFF %d/%d   STAGE: %s" % [clock / 1440 + 1, game.fmt_time(clock), QuarryTheme.money_text(game.state.money), b.employees.size(), b.max_employees(), str(game.prog.stage_info()["title"]).to_upper()]
+		if tab != _synced_tab:                        # old style: `management.tab = "equipment"; management.refresh()` opens that application
+			open_tab(tab)
+		if os != null:
+			os.refresh_all()
+		return
 	for id in tab_buttons:
 		tab_buttons[id].button_pressed = id == tab
+	subtabs.visible = tab in ["staff", "hire", "payroll"]
 	for child in content.get_children():
 		content.remove_child(child)
 		child.queue_free()
 	match tab:
+		"plan": _plan()
 		"staff": _staff(b)
 		"hire": _hire(b)
 		"payroll": _payroll(b)
@@ -171,6 +284,190 @@ func refresh() -> void:
 		"milestones": _milestones(b)
 		"upgrades": _upgrades()
 		"stats": _stats(b)
+		"sales": _sales(b)
+	call_deferred("_ensure_focus")
+
+## Every page leaves one control focused (a keyboard or gamepad user is never stranded on an empty screen); a mouse click that rebuilds the page
+## hands the focus to the first usable button of the new page.
+func _ensure_focus() -> void:
+	if not is_inside_tree() or not visible:
+		return
+	if embedded and (owner_shell == null or owner_shell.os == null or owner_shell.os.active == null or owner_shell.os.active.page != self):
+		return                                          # only the focused window pulls keyboard focus
+	var fo := get_viewport().gui_get_focus_owner()
+	if fo != null and is_instance_valid(fo) and is_ancestor_of(fo) and fo.is_visible_in_tree() and not fo.is_queued_for_deletion():
+		if not (fo is BaseButton and (fo as BaseButton).disabled):
+			return
+	var pick: Control = null
+	for c in content.find_children("*", "BaseButton", true, false):
+		var bt := c as BaseButton
+		if not bt.disabled and bt.focus_mode != Control.FOCUS_NONE and bt.is_visible_in_tree():
+			pick = bt
+			break
+	if pick == null and back_button != null and back_button.visible:
+		pick = back_button
+	if pick == null:
+		for id in tab_buttons:
+			if tab_buttons[id].is_visible_in_tree():
+				pick = tab_buttons[id]
+				break
+	if pick != null:
+		pick.grab_focus()
+
+# ------------------------------------------------------------------ quarry plan
+
+## The whole quarry on one page: each of the four levels with its depth, materials and what opens it, then the starter contract.
+func _plan() -> void:
+	var prog: QuarryProgression = game.prog
+	var n_levels: int = prog.levels().size()
+	# the headline: which level is being cut and what opens next, with the real progress toward it
+	var top := _card()
+	var cur: int = prog.quarry_level
+	top.add_child(_label("NOW CUTTING  -  LEVEL %d  %s" % [cur, str(prog.level_def(cur).get("title", "")).to_upper()], ACCENT, QuarryTheme.HEAD))
+	if cur < n_levels:
+		var need := float(prog.level_def(cur + 1).get("unlock", 0.6))
+		var have: float = prog.level_cleared_fraction(cur)
+		top.add_child(_label("Level %d opens when %d%% of level %d is cut." % [cur + 1, int(need * 100.0), cur], INK, QuarryTheme.BODY))
+		top.add_child(_bar(clampf(have / maxf(0.01, need), 0.0, 1.0), "%d%% cut of %d%% needed" % [int(have * 100.0), int(need * 100.0)], GOOD if have >= need else ACCENT))
+	else:
+		top.add_child(_label("Every level is open.", GOOD, QuarryTheme.BODY))
+	top.add_child(_label("On the ground, bright survey stakes mark the level you are cutting and faint ones the level that opens next.", DIM, QuarryTheme.SMALL))
+	for n in range(1, n_levels + 1):
+		var d := prog.level_def(n)
+		var card := _card()
+		var open := n <= prog.quarry_level
+		var tag := "ACTIVE" if n == prog.quarry_level else ("OPEN" if open else ("NEXT" if n == prog.quarry_level + 1 else "LOCKED"))
+		var tag_color := ACCENT if tag == "ACTIVE" else (GOOD if tag == "OPEN" else (WARN if tag == "NEXT" else DIM))
+		var hrow := _row()
+		card.add_child(hrow)
+		var hl := _label("LEVEL %d  -  %s" % [n, str(d.get("title", "")).to_upper()], INK if open else DIM, QuarryTheme.HEAD)
+		hl.add_theme_font_override("font", QuarryTheme.head())
+		hrow.add_child(hl)
+		var tl := _label("[ %s ]" % tag, tag_color, QuarryTheme.BODY, false)
+		tl.add_theme_font_override("font", QuarryTheme.hud())
+		hrow.add_child(tl)
+		var depth := float(d.get("floor_y", -3.6)) if n > 1 else 0.0
+		var mats := []
+		for m in d.get("materials", []):
+			mats.append(prog.display(str(m)))
+		card.add_child(_label("Depth: floor at %.1f m      Materials: %s" % [absf(depth), ", ".join(mats) if not mats.is_empty() else "topsoil, gravel, loose stone, limestone"], DIM, QuarryTheme.BODY))
+		if open and prog.level_built(n):
+			var frac: float = prog.level_cleared_fraction(n)
+			card.add_child(_bar(frac, "%d%% cut" % int(frac * 100.0), GOOD))
+		elif n == prog.quarry_level + 1:
+			var need2 := float(d.get("unlock", 0.6))
+			var have2: float = prog.level_cleared_fraction(n - 1)
+			card.add_child(_label("Unlocks when %d%% of level %d is cut (now %d%%)." % [int(need2 * 100.0), n - 1, int(have2 * 100.0)], WARN, QuarryTheme.BODY))
+		elif not open:
+			card.add_child(_label("Unlocks after level %d is open." % (n - 1), DIM, QuarryTheme.BODY))
+		if prog.filled_world() and n >= 2 and d.has("roads"):
+			# the way down is a construction job: the crew cuts the ramp and floor roads once the level is open, for a fee
+			if prog.road_built(n):
+				card.add_child(_label("Access road: built. Trucks and excavators can drive down.", GOOD, QuarryTheme.BODY))
+			else:
+				var rrow := _row()
+				card.add_child(rrow)
+				rrow.add_child(_label("Access road: not built. Until it is cut you cannot drive down." if open else "Access road: available once the level is open.", WARN if open else DIM, QuarryTheme.BODY))
+				var ncap := n
+				var cost: int = prog.road_cost(n)
+				rrow.add_child(_button("Build road  %s" % QuarryTheme.money_text(cost), func(): _say(game.ui_buy_road(ncap)), open and game.state.money >= cost))
+				if open and game.state.money < cost:
+					card.add_child(_label("You need %s more." % QuarryTheme.money_text(cost - game.state.money), DIM, QuarryTheme.SMALL))
+	var a1 := prog.area_progress("area_1")
+	if not a1.is_empty():
+		var ac := _card()
+		ac.add_child(_label("STARTER EXCAVATION (AREA 1)%s" % ("  -  DONE" if bool(a1["complete"]) else ""), ACCENT, QuarryTheme.HEAD))
+		ac.add_child(_bar(clampf(float(a1["pct"]) / 100.0, 0.0, 1.0), "%d%%" % int(a1["pct"]), GOOD if bool(a1["complete"]) else ACCENT))
+		for pt in a1["parts"]:
+			ac.add_child(_label("%s %s: %d / %d" % ["[x]" if int(pt["have"]) >= int(pt["need"]) else "[ ]", str(pt["label"]), int(pt["have"]), int(pt["need"])], INK, QuarryTheme.BODY))
+
+## A progress bar with its figure beside it (real numbers only).
+func _bar(frac: float, text: String, color: Color) -> HBoxContainer:
+	var h := _row()
+	var pb := ProgressBar.new()
+	pb.show_percentage = false
+	pb.max_value = 1.0
+	pb.value = frac
+	pb.custom_minimum_size = Vector2(160, 14)
+	pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pb.add_theme_stylebox_override("fill", QuarryTheme.bar_box(color))
+	h.add_child(pb)
+	var l := _label(text, INK, QuarryTheme.BODY, false)
+	l.custom_minimum_size = Vector2(150, 0)
+	h.add_child(l)
+	return h
+
+# ------------------------------------------------------------------ sales
+
+## The Sales application: what you own, what each unit pays, sell it (bag, then the bin, then the output storages: the same business.sell_material the sales
+## window uses), choose what the clerk may sell, and the lifetime figures the game keeps. Prices come from the game's own table.
+func _sales(b: QuarryBusiness) -> void:
+	var st: QuarryState = game.state
+	var card := _card()
+	card.add_child(_label("SELLABLE MATERIALS", ACCENT))
+	var total := 0
+	var any := false
+	var head := _row()
+	for col in [["MATERIAL", 110], ["IN BAG", 50], ["IN BIN", 50], ["OUTPUT", 56], ["EACH", 52], ["TOTAL", 76]]:
+		var hl := _label(str(col[0]), DIM, QuarryTheme.SMALL, false)
+		hl.custom_minimum_size = Vector2(float(col[1]), 0)
+		if col[0] != "MATERIAL":
+			hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		head.add_child(hl)
+	card.add_child(head)
+	for i in range(game.RESOURCE_ORDER.size()):
+		var key: String = game.RESOURCE_ORDER[i]
+		var nb := int(st.inventory[key])
+		var nbin := int(st.storage.get(key, 0))
+		var nout := b.output_units(key)
+		if nb + nbin + nout <= 0:
+			continue                                   # only what you actually own: no empty rows for materials you have not found
+		any = true
+		var value := st.payout(key, nb + nbin + nout)
+		total += value
+		var row := _row()
+		var cells := [[game.prog.display(key), 110, false], [str(nb), 50, true], [str(nbin), 50, true], [str(nout), 56, true], ["$" + game._price_text(st.unit_price(key)), 52, true], [QuarryTheme.money_text(value), 76, true]]
+		for c in cells:
+			var l := _label(str(c[0]), QuarryTheme.RES_COLORS.get(key, INK) if c[0] == cells[0][0] else INK, QuarryTheme.BODY, false)
+			l.custom_minimum_size = Vector2(float(c[1]), 0)
+			if bool(c[2]):
+				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			row.add_child(l)
+		var sp := Control.new()
+		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(sp)
+		var idx := i
+		row.add_child(_button("SELL", func(): game.menu_act("sell", idx, false)))
+		card.add_child(row)
+	if not any:
+		card.add_child(_label("Nothing to sell yet. Mine some rock, or collect it from storage: whatever you own shows up here.", DIM))
+	var bar := _row()
+	card.add_child(bar)
+	bar.add_child(_button("SELL ALL  %s" % QuarryTheme.money_text(total), func(): game.menu_act("sell", game.RESOURCE_ORDER.size(), false), total > 0))
+	card.add_child(_label("A sale takes from your bag first, then the storage bin, then the output storages. Prices are the game's own table.", DIM, QuarryTheme.SMALL))
+	var clerk := _card()
+	clerk.add_child(_label("SALES CLERK MAY SELL", ACCENT))
+	var crow := HFlowContainer.new()
+	clerk.add_child(crow)
+	for res in QuarryState.RESOURCE_NAMES:
+		var cb := CheckBox.new()
+		cb.text = "%s" % game.prog.display(res)
+		cb.button_pressed = b.authorized[res]
+		var key2: String = res
+		cb.toggled.connect(func(on): b.authorized[key2] = on)
+		crow.add_child(cb)
+	var hist := _card()
+	hist.add_child(_label("SALES HISTORY", ACCENT))
+	hist.add_child(_label("Lifetime sales revenue: %s" % QuarryTheme.money_text(int(st.earned)), MONEY))
+	var sold: Dictionary = st.lifetime.get("sold", {})
+	var parts := []
+	for res in QuarryState.RESOURCE_NAMES:
+		if int(sold.get(res, 0)) > 0:
+			parts.append("%s %d" % [game.prog.display(res), int(sold[res])])
+	hist.add_child(_label("Units sold: " + (", ".join(parts) if not parts.is_empty() else "none yet"), INK, QuarryTheme.BODY))
+	var today := b.day_stats(b.current_day())
+	hist.add_child(_label("Sold by the clerk today: %d units, %s" % [int(today["sold"]), QuarryTheme.money_text(int(today["revenue"]))], DIM, QuarryTheme.BODY))
 
 # ------------------------------------------------------------------ staff
 
@@ -194,15 +491,6 @@ func _staff(b: QuarryBusiness) -> void:
 		_assignment_controls(b, e, assign)
 		var line := _row()
 		card.add_child(line)
-		line.add_child(_label("Shift", DIM, QuarryTheme.BODY, false))
-		line.add_child(_button("-", func(): _say(game.ui_shift(id, int(e["shift_start"]) - 30, int(e["shift_end"])))))
-		line.add_child(_label(game.fmt_time(int(e["shift_start"])), INK, QuarryTheme.BODY, false))
-		line.add_child(_button("+", func(): _say(game.ui_shift(id, int(e["shift_start"]) + 30, int(e["shift_end"])))))
-		line.add_child(_label("to", DIM, QuarryTheme.BODY, false))
-		line.add_child(_button("-", func(): _say(game.ui_shift(id, int(e["shift_start"]), int(e["shift_end"]) - 30))))
-		line.add_child(_label(game.fmt_time(int(e["shift_end"])), INK, QuarryTheme.BODY, false))
-		line.add_child(_button("+", func(): _say(game.ui_shift(id, int(e["shift_start"]), int(e["shift_end"]) + 30))))
-		line.add_child(_label("(%.1f h)" % b.shift_hours(e), DIM, QuarryTheme.BODY, false))
 		var spacer := Control.new()
 		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(spacer)
@@ -217,7 +505,7 @@ func _staff(b: QuarryBusiness) -> void:
 		var today: bool = int(s["day"]) == b.current_day()
 		card.add_child(_label("Today: %d units  -  %.1f h worked  -  paid $%d  -  owed $%.2f   |   Total: %d units, $%d paid" % [
 			int(s["units_today"]) if today else 0, (int(s["minutes_today"]) if today else 0) / 60.0, int(s["paid_today"]) if today else 0,
-			float(e["owed"]), int(s["units_total"]), int(s["paid_total"])], DIM, 11))
+			float(e["owed"]), int(s["units_total"]), int(s["paid_total"])], DIM, QuarryTheme.BODY))
 		if str(e["warning"]) != "":
 			card.add_child(_label("! " + str(e["warning"]), WARN, QuarryTheme.BODY))
 
@@ -246,7 +534,7 @@ func _assignment_controls(b: QuarryBusiness, e: Dictionary, row: HBoxContainer) 
 			for i in range(game.state.crushers.size()):
 				opts.append(["Crusher #%d" % (i + 1), {"crusher": i}])
 			if opts.is_empty():
-				row.add_child(_label("No crusher placed yet - order one at the blue kiosk.", WARN, QuarryTheme.BODY))
+				row.add_child(_label("No crusher placed yet - order one on the office computer (MACHINERY).", WARN, QuarryTheme.BODY))
 			else:
 				row.add_child(_option(opts, a, func(v): _say(game.ui_assign(id, v))))
 				var out: int = b.crusher_outputs[int(a.get("crusher", 0))] if int(a.get("crusher", 0)) < b.crusher_outputs.size() else -1
@@ -273,7 +561,14 @@ func _assignment_controls(b: QuarryBusiness, e: Dictionary, row: HBoxContainer) 
 			var res := b.route_resource(a.get("src", {}), a.get("dst", {}))
 			row.add_child(_label(("carries " + res.replace("_", " ")) if res != "" else "invalid route", DIM if res != "" else WARN, QuarryTheme.BODY))
 		"clerk":
-			row.add_child(_label("Works at the selling station. Choose what may be sold in PRODUCTION.", DIM, QuarryTheme.BODY))
+			var copts := [["Office counter (sells)", {"station": "sell"}]]
+			for i in range(b.outputs.size()):
+				if b.variant_of(i) == "sorter":
+					copts.append(["Sorting table #%d" % (i + 1), {"station": "sorter", "index": i}])
+			if copts.size() > 1:
+				row.add_child(_label("Works at:", DIM, QuarryTheme.BODY, false))
+				row.add_child(_option(copts, a, func(v): _say(game.ui_assign(id, v))))
+			row.add_child(_label("Office: choose what may be sold in PRODUCTION. Sorting table: starts sort batches.", DIM, QuarryTheme.BODY))
 
 func _set_route(b: QuarryBusiness, id: int, src: Dictionary, dst: Dictionary, dsts: Array) -> void:
 	if b.route_resource(src, dst) == "":
@@ -298,7 +593,7 @@ func _option(options: Array, current, on_pick: Callable) -> OptionButton:
 # ------------------------------------------------------------------ hire
 
 func _hire(b: QuarryBusiness) -> void:
-	content.add_child(_label("Hiring fee is paid once. Wages are paid every in-game hour worked, only during each worker's shift. If the balance cannot cover wages, work stops and the wages stay owed.", DIM))
+	content.add_child(_label("Hiring fee is paid once. Wages are paid every in-game hour worked, for the hours worked (everyone works the same day, 9:00 to 17:00). If the balance cannot cover wages, work stops and the wages stay owed.", DIM))
 	if b.outstanding_debt > 0.0:
 		content.add_child(_label("Outstanding wages to former staff: $%.2f - paid automatically when funds allow." % b.outstanding_debt, WARN))
 	var list := b.available_candidates()
@@ -309,19 +604,43 @@ func _hire(b: QuarryBusiness) -> void:
 		var row := _row()
 		card.add_child(row)
 		var prof: Dictionary = b.profession(c["profession"])
-		row.add_child(UiArt.portrait_rect(UiArt.portrait_index(str(c["name"]), str(c.get("gender", "m")), str(c["profession"]), str(c["id"])), 48))
-		row.add_child(_label("%s  -  %s   Skill %d   $%.2f/h   Hiring fee $%d" % [c["name"], prof["title"], c["skill"], float(c["wage"]) * float(b.cfg.get("wage_scale", 1.0)), b.hire_fee(c)], INK))
+		row.add_theme_constant_override("separation", 12)
+		row.add_child(UiArt.portrait_rect(UiArt.portrait_index(str(c["name"]), str(c.get("gender", "m")), str(c["profession"]), str(c["id"])), 64))
+		var who := VBoxContainer.new()
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		who.alignment = BoxContainer.ALIGNMENT_CENTER
+		who.add_theme_constant_override("separation", 2)
+		row.add_child(who)
+		var nm := _label(str(c["name"]), ACCENT, 13, false)
+		nm.add_theme_font_override("font", QuarryTheme.bold())
+		who.add_child(nm)
+		who.add_child(_label("%s   -   Skill %d" % [prof["title"], int(c["skill"])], INK, 11, false))
+		who.add_child(_label(_describe_profession(str(c["profession"])), DIM, QuarryTheme.BODY))
+		var pay := VBoxContainer.new()
+		pay.custom_minimum_size = Vector2(120, 0)
+		pay.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_child(pay)
+		var wage := _label("$%.2f / hour" % (float(c["wage"]) * float(b.cfg.get("wage_scale", 1.0))), INK, 11, false)
+		wage.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		pay.add_child(wage)
+		var fee := _label("Hiring fee $%d" % b.hire_fee(c), MONEY if game.state.money >= b.hire_fee(c) else WARN, 11, false)
+		fee.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		pay.add_child(fee)
 		var reason := b.hire_block_reason(str(c["id"]))
 		var cid := str(c["id"])
-		row.add_child(_button("Hire" if reason == "" else reason, func(): _say(game.ui_hire(cid)), reason == ""))
-		card.add_child(_label(_describe_profession(str(c["profession"])), DIM, QuarryTheme.BODY))
+		var hb := _button("Hire" if reason == "" else "Can't hire", func(): _say(game.ui_hire(cid)), reason == "")
+		hb.custom_minimum_size = Vector2(92, 34)
+		hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(hb)
+		if reason != "":
+			card.add_child(_label(reason, WARN, QuarryTheme.BODY))
 
 func _describe_profession(p: String) -> String:
 	match p:
 		"miner": return "Mines an assigned mineral at its deposits, picks up the pieces and carries them to the storage crate."
 		"operator": return "Runs one crusher: loads the hopper into the machine, starts and monitors it, hands output to an attached output storage."
 		"hauler": return "Carries materials along a chosen route (deposit pieces, storage, crusher, output storage) with limited capacity."
-		"clerk": return "Sells the materials you authorize from the storage crate and output storages at the selling station."
+		"clerk": return "Sells the materials you authorize from the storage crate and output storages at the office."
 	return ""
 
 # ------------------------------------------------------------------ payroll
@@ -339,9 +658,9 @@ func _payroll(b: QuarryBusiness) -> void:
 	for e in b.employees:
 		var s: Dictionary = e["stats"]
 		var is_today: bool = int(s["day"]) == b.current_day()
-		staff.add_child(_label("%s (%s): $%.2f/h x %.1f h shift = $%.2f per day  -  paid today $%d  -  owed $%.2f%s" % [
+		staff.add_child(_label("%s (%s): $%.2f/h x %.1f h day = $%.2f per day  -  paid today $%d  -  owed $%.2f%s" % [
 			e["name"], b.profession(e["profession"])["title"], b.wage(e), b.shift_hours(e), b.wage(e) * b.shift_hours(e),
-			int(s["paid_today"]) if is_today else 0, float(e["owed"]), "  [UNPAID - STOPPED]" if bool(e["suspended"]) else ""], WARN if bool(e["suspended"]) else INK, 11))
+			int(s["paid_today"]) if is_today else 0, float(e["owed"]), "  [UNPAID - STOPPED]" if bool(e["suspended"]) else ""], WARN if bool(e["suspended"]) else INK, QuarryTheme.BODY))
 	var hist := _card()
 	hist.add_child(_label("LAST 7 DAYS", ACCENT))
 	var keys: Array = b.daily.keys()
@@ -428,7 +747,7 @@ func _milestones(b: QuarryBusiness) -> void:
 		jc.add_child(_label(str(je["text"]), INK, QuarryTheme.BODY))
 	var info := [
 		["first_employee", "1. FIRST EMPLOYEE", "Hire your first worker.", "Remote management with M anywhere and +5% staff productivity."],
-		["mechanized", "2. MECHANIZED QUARRY", "Own a crusher and employ a machine operator.", "Conveyor belts at the machinery kiosk and the Front Loader in EQUIPMENT."],
+		["mechanized", "2. MECHANIZED QUARRY", "Own a crusher and employ a machine operator.", "Conveyor belts under MACHINERY."],
 		["automated", "3. AUTOMATED BUSINESS", "Run an automated production chain: Miner -> Storage -> Hauler/Conveyor -> Crusher -> Output storage -> Sales clerk, until the clerk has sold %d crushed stone." % b.sales_goal(), "Opens the east quarry expansion (new deposits, rubble piles and building space) and the Dump Truck."],
 	]
 	for m in info:
@@ -447,10 +766,14 @@ func _milestones(b: QuarryBusiness) -> void:
 # ------------------------------------------------------------------ equipment (Phase 3)
 
 const WARN_COLOR := Color(1.0, 0.5, 0.38)
-var equip_sel := ""
+static var equip_sel := ""
 
 func _equipment() -> void:
 	var f: QuarryFleet = game.fleet
+	var order := _row()
+	content.add_child(order)
+	order.add_child(_button("ORDER CRUSHERS, BELTS AND RIGS", func(): game._open_menu("shop")))
+	order.add_child(_label("Crushers, output storage, conveyor belts, sorters and drilling rigs are ordered here, then placed in the yard.", DIM))
 	content.add_child(_label("Heavy machinery is delivered to the equipment parking bays south of the yard. Click a machine to see it, then BUY.", DIM))
 	if equip_sel == "" or not f.cfg["vehicles"].has(equip_sel):
 		equip_sel = str(f.types()[0])
@@ -458,6 +781,7 @@ func _equipment() -> void:
 	hb.add_theme_constant_override("separation", 12)
 	content.add_child(hb)
 	var pane := QuarryOfferPane.new()
+	pane.fit_text = true
 	pane.setup(game)
 	pane.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	hb.add_child(pane)
@@ -545,7 +869,7 @@ func _upgrades() -> void:
 		if not st.upgrades[key]:
 			row.add_child(_button("Buy $%d" % int(st.config["upgrades"][key]), func(): game.buy_player_upgrade(k); _say(""), st.money >= int(st.config["upgrades"][key])))
 	var rc := _card()
-	rc.add_child(_label("MINING MACHINES (order at the blue kiosk)", ACCENT))
+	rc.add_child(_label("MINING MACHINES (order under MACHINERY)", ACCENT))
 	if prog.rigs.is_empty():
 		rc.add_child(_label("No rigs yet. Drilling rigs unlock at the %s stage." % prog.feature_stage_title("drill_rig"), DIM, QuarryTheme.BODY))
 	for i in range(prog.rigs.size()):
@@ -560,7 +884,9 @@ func _upgrades() -> void:
 		row.add_child(_button("Turn off" if bool(r["on"]) else "Turn on", func(): rr["on"] = not bool(rr["on"]); _say("")))
 	var ec := _card()
 	ec.add_child(_label("DEEP EXCAVATION", ACCENT))
-	if prog.level_unlocked >= 2:
+	if prog.filled_world():
+		ec.add_child(_label("Each level opens by itself once enough of the level above is excavated. Access roads are ordered under Quarry Plan.", INK, QuarryTheme.BODY))
+	elif prog.level_unlocked >= 2:
 		ec.add_child(_label("The lower level is open: copper vein and gold seam, reached by the ramp.", GOOD, QuarryTheme.BODY))
 	else:
 		var why := prog.permit_block_reason()
@@ -583,13 +909,29 @@ func _stats(b: QuarryBusiness) -> void:
 	var f := _card()
 	f.add_child(_label("FORMATIONS", ACCENT))
 	for id in prog.formation_ids():
+		if not prog.formation_in_world(id):
+			continue                         # only the layers of THIS quarry (the older layout's piles and benches are not part of it)
 		if not st.deposits.has(id):
 			f.add_child(_label("%s  -  lower level (locked)" % prog.fdef(id)["title"], DIM, QuarryTheme.BODY))
 			continue
 		var left := prog.units_left(id)
 		var total := prog.max_units(id)
 		var frac := 1.0 - float(left) / float(maxi(1, total))
-		var bar := ""
-		for k in range(20):
-			bar += "|" if float(k) / 20.0 < frac else "."
-		f.add_child(_label("%-16s [%s] %3d%% excavated   %d / %d %s left" % [prog.fdef(id)["title"], bar, int(frac * 100.0), left, total, prog.display(str(prog.fdef(id)["resource"]))], GOOD if left <= 0 else INK, QuarryTheme.BODY))
+		var line := _row()
+		f.add_child(line)
+		var nm := _label(str(prog.fdef(id)["title"]), GOOD if left <= 0 else INK, QuarryTheme.BODY, false)
+		nm.custom_minimum_size = Vector2(190, 0)
+		line.add_child(nm)
+		var pb := ProgressBar.new()
+		pb.show_percentage = false
+		pb.max_value = 1.0
+		pb.value = frac
+		pb.custom_minimum_size = Vector2(0, 10)
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pb.add_theme_stylebox_override("fill", QuarryTheme.bar_box(GOOD if left <= 0 else ACCENT))
+		line.add_child(pb)
+		var pc := _label("%d%%   %d / %d %s left" % [int(frac * 100.0), left, total, prog.display(str(prog.fdef(id)["resource"]))], DIM, QuarryTheme.BODY, false)
+		pc.custom_minimum_size = Vector2(230, 0)
+		pc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		line.add_child(pc)

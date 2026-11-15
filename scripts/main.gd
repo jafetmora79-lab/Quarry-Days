@@ -4,6 +4,7 @@ const State = preload("res://scripts/state.gd")
 const PlayerScript = preload("res://scripts/player.gd")
 const Business = preload("res://scripts/business.gd")
 const WorkerScript = preload("res://scripts/worker.gd")
+const PadScript = preload("res://scripts/gamepad.gd")
 const ManagementScript = preload("res://scripts/management_ui.gd")
 const FleetScript = preload("res://scripts/fleet.gd")
 const VehicleScript = preload("res://scripts/vehicle.gd")
@@ -20,13 +21,21 @@ const ExcavationScript = preload("res://scripts/excavation.gd")
 const RigScript = preload("res://scripts/rig.gd")
 const MINE_REACH := 2.6 # tools reach a little past the visual lunge (QuarryToolView.REACH_MAX)
 const HILLSIDE_ID := "hillside_face_01"
-const HOME_POS := Vector3(-8.6, 0, 18.9)
-const OFFICE_POS := Vector3(-15.5, 0, 12)
-const SHED_POS := Vector3(15.5, 0, 12)
+## Where the yard's buildings stand. The blueprint world (new games) lays the yard out as drawn: tool shed top-left, office top-right,
+## storage beside the tool shed, house bottom-right, garage along the bottom with the tunnel coming in from the west (see _init_layout).
+var HOME_POS := Vector3(-8.6, 0, 18.9)
+var OFFICE_POS := Vector3(-15.5, 0, 12)
+var SHED_POS := Vector3(15.5, 0, 12)
+var TOOLSHED_POS := Vector3(-7.6, 0, 10.0)         ## the tool upgrade shed (it used to be a corner of the office)
+var SELL_ANCHOR := Vector3(-12.3, 0.85, 9.0)       ## where carts and the sales clerk deal: just outside the office door (there is no sales stand any more)
+var STORAGE_POS := Vector3(10, 0.65, 10)           ## the storage crate
+var GARAGE_DX := 0.0                               ## the garage row's shift along x (blueprint: it sits further west)
+var EXP_DZ := 0.0                                  ## the east extension's shift along z (blueprint: south of the quarry fence)
+var blueprint := false                             ## true in the blueprint world (the new game)
 const SAVE_PATH := "user://quarry_save.json"
 const SAVE_BACKUP := "user://quarry_save.bak"
 const AUTOSAVE_SECONDS := 60.0
-const RESOURCE_ORDER := ["limestone", "coal", "iron_ore", "crushed_stone", "copper_ore", "gold_ore"]
+const RESOURCE_ORDER := ["limestone", "coal", "iron_ore", "crushed_stone", "copper_ore", "gold_ore", "topsoil", "gravel"]
 # Phase 5: the three small starting rocks are replaced by enormous finite formations (data/progression.json).
 # The quarry face stays as the never-empty hand-mining fallback.
 const DEPOSIT_INFO := {"limestone_face": {"pos": Vector3(-12.6, 0, -17.6), "color": Color(0.70, 0.68, 0.58), "pieces": 2, "resource": "limestone", "infinite": true, "yaw": -0.65}}
@@ -87,6 +96,7 @@ var placement_hint := ""
 var fleet: QuarryFleet
 var vehicles_root: Node3D
 var vehicle_nodes := {}
+var crew             ## automatic excavator + truck loop (J on a machine)
 var driving: QuarryVehicle
 var storage_body: StaticBody3D
 var sell_body: StaticBody3D
@@ -103,6 +113,12 @@ var introductions_enabled := DisplayServer.get_name() != "headless"   ## headles
 var autosave_enabled := DisplayServer.get_name() != "headless"   ## tests run headless and never touch the player's save
 var autosave_t := 0.0
 var _confirm_new := false
+var title_enabled := DisplayServer.get_name() != "headless"      ## the main menu opens on launch (tests run headless and skip it)
+var title: QuarryTitleMenu
+var music: QuarryMusic
+var survey: QuarrySurvey
+var ramps: QuarryRamps               ## temporary haul ramps (the ramp tool)
+var plan_view: QuarryPlanView         ## the handheld quarry plan (Q)
 var dialog: QuarryIntroDialog         # the introduction with a new employee, while it is open
 var dialog_worker: Node3D
 var _forced_sleep := false
@@ -115,6 +131,7 @@ var cleanup_nodes := {}      # Phase 6.2: weed clumps and rubble heaps still on 
 var debris_dmg := {}         # id -> damage dealt so far
 var _weed_mesh: ArrayMesh
 var _heap_mesh: ArrayMesh
+var gamepad: QuarryGamepad                 # joypad support (see scripts/gamepad.gd)
 var touch_mode := false      # on-screen controls (Android / --touch)
 var touch_mine := false      # MINE button held
 var hillside_retired: Array = [] # rim / cliff bodies the hillside replaced (for tests)
@@ -145,6 +162,7 @@ var rig_nodes: Array = []
 var rig_pick_type := ""
 
 func _ready() -> void:
+	crew = AutoCrew.new(self)
 	touch_mode = OS.has_feature("mobile") or OS.get_cmdline_user_args().has("--touch")
 	var cfg = JSON.parse_string(FileAccess.get_file_as_string("res://data/economy.json"))
 	state = State.new(cfg)
@@ -156,14 +174,18 @@ func _ready() -> void:
 	var pcfg = JSON.parse_string(FileAccess.get_file_as_string("res://data/progression.json"))
 	prog = ProgressionScript.new(state, business, pcfg)
 	prog.natural_start_enabled = natural_start_enabled
-	prog.protect = Callable(self, "_column_has_player")
+	prog.ensure_starter_tools(title_enabled)         # every game owns the shovel; the real new game (opened from the menu) starts with it in hand
+	_peek_save_layout()
+	_init_layout()
 	business.prog = prog
 	state.money = int(pcfg.get("new_game_money", state.money))
 	state.money_earned.connect(_on_income)
 	prog.stage_reached.connect(_on_stage)
 	prog.formation_cleared.connect(_on_formation_cleared)
 	prog.site_cleared.connect(_on_site_cleared)
+	prog.area_completed.connect(_on_area_completed)
 	prog.quarry_level_reached.connect(_on_quarry_level)
+	prog.road_built_signal.connect(_on_road_built)
 	fx = FXScript.new()
 	add_child(fx)
 	fx.game_audio_break = func(at: Vector3): _sfx_at("rock_break", at, -6.0)
@@ -175,7 +197,7 @@ func _ready() -> void:
 	art.build_environment(self)
 	_carve_hillside_site()
 	_build_pit_zone()
-	for spec in [["Office door", OFFICE_POS + Vector3(0, 0, -2.35), -1.0], ["Home door", HOME_POS + Vector3(0, 0, -2.35), 1.0]]:
+	for spec in [["Office door", OFFICE_POS + Vector3(0, 0, -2.35), -1.0], ["Home door", HOME_POS + Vector3(0, 0, -2.35), 1.0], ["Tool shed door", TOOLSHED_POS + Vector3(0, 0, -2.35), -1.0]]:
 		var dr := QuarryDoor.new()
 		dr.build(self, spec[1], spec[2], spec[0])
 		doors.append(dr)
@@ -231,13 +253,57 @@ func _ready() -> void:
 	crusher_audio = _audio("res://audio/crusher_loop.wav", -23)
 	var loop_stream: AudioStreamWAV = crusher_audio.stream
 	loop_stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	music = QuarryMusic.new()
+	add_child(music)
+	music.setup(self)
+	survey = QuarrySurvey.new()
+	survey.setup(self)
+	ramps = QuarryRamps.new()
+	ramps.setup(self)
+	ramps.restore(state.ramps)
 	_update_light()
 	_refresh_stage_hud()
 	if autosave_enabled and FileAccess.file_exists(SAVE_PATH):
 		_load(true)                                  # continue where you left off: a launch never starts from scratch over a save
 	_ensure_opening()
-	if not prog.story["intro_seen"]:
+	if title_enabled and not Engine.has_meta("qd_skip_title"):
+		call_deferred("_show_title")
+	elif not prog.story["intro_seen"]:
 		call_deferred("_show_intro")
+	Engine.remove_meta("qd_skip_title") if Engine.has_meta("qd_skip_title") else null
+
+## A save from before Phase 10 (or the legacy start) lives in the old world: say so before the world is built, so its geometry matches.
+func _peek_save_layout() -> void:
+	if not autosave_enabled or not FileAccess.file_exists(SAVE_PATH):
+		return
+	var data = _read_save()
+	if data == null or not data is Dictionary:
+		return
+	var p5 = data.get("phase5", {})
+	var st = p5.get("story", {}) if p5 is Dictionary else {}
+	var legacy := true
+	if st is Dictionary and st.get("excavator", null) is Dictionary:
+		legacy = bool((st["excavator"] as Dictionary).get("legacy", false))
+	if legacy:
+		prog.story["excavator"]["legacy"] = true
+
+func _init_layout() -> void:
+	blueprint = prog.filled_world()
+	if not blueprint:
+		return
+	TOOLSHED_POS = Vector3(-17.125, 0, 3.5)     # x on a nav cell centre: the 1.4 m doorway keeps a walkable lane after the agent-radius erosion
+	SHED_POS = Vector3(-8.875, 0, 3.5)
+	OFFICE_POS = Vector3(13.125, 0, 3.5)
+	HOME_POS = Vector3(17.625, 0, 17.5)
+	SELL_ANCHOR = Vector3(13.125, 0.85, 0.2)         # carts and the sales clerk deal just outside the office door
+	STORAGE_POS = Vector3(9.0, 0.65, -13.5)          # the storage bin stands INSIDE the quarry, just past the central gate
+	business.storage_pos = Vector3(STORAGE_POS.x, 0.0, STORAGE_POS.z)
+	GARAGE_DX = -8.0
+	PARK_X_MIN = -4.4 + GARAGE_DX
+	PARK_X_MAX = 14.0 + GARAGE_DX
+	EXP_DZ = 12.0
+	for slot in fleet.cfg.get("parking", []):
+		slot[0] = float(slot[0]) + GARAGE_DX
 
 func _audio(path: String, volume: float) -> AudioStreamPlayer:
 	var audio := AudioStreamPlayer.new()
@@ -293,55 +359,57 @@ func _visual_box(parent: Node3D, pos: Vector3, size: Vector3, color: Color, yaw 
 	return mesh
 
 func _build_quarry() -> void:
-	# Phase 5: the floor is split around the future excavation pit; thick pieces form solid pit walls.
-	var pit: Array = prog.cfg["excavation"]["pit"]
-	var x0 := float(pit[0])
-	var z0 := float(pit[1])
-	var x1 := float(pit[2])
-	var z1 := float(pit[3])
-	_solid(world, "Quarry floor", Vector3(0, -0.25, (z1 + 29.0) * 0.5), Vector3(58, 0.5, 29.0 - z1), Color(0.38,0.34,0.28))
-	_floor_piece("Quarry floor north", Vector3(0, -2.75, (z0 - 29.0) * 0.5), Vector3(58, 5.5, z0 + 29.0))
-	_floor_piece("Quarry floor west", Vector3((x0 - 29.0) * 0.5, -2.75, (z0 + z1) * 0.5), Vector3(x0 + 29.0, 5.5, z1 - z0))
-	_floor_piece("Quarry floor east", Vector3((x1 + 29.0) * 0.5, -2.75, (z0 + z1) * 0.5), Vector3(29.0 - x1, 5.5, z1 - z0))
-	_floor_piece("Quarry floor south wall", Vector3((x0 + x1) * 0.5, -3.0, z1 + 0.25), Vector3(x1 - x0, 5.0, 0.5))
-	# The lower pit is open toward the office; the stepped rim provides a walkable entrance.
-	for i in range(8):
-		var angle := (float(i) + 0.5) * TAU / 8.0
-		var pos := Vector3(cos(angle)*19, 1.1, -8 + sin(angle)*19)
-		if pos.z > 5 and absf(pos.x) < 8:
-			continue
-		_solid(world, "Excavated rim", pos, Vector3(12,2.2,3.4), Color(0.40,0.36,0.30), -angle-PI/2)
-	for i in range(10):
-		var angle := float(i)*TAU/10.0
-		var cpos := Vector3(cos(angle)*27, 3.0, sin(angle)*27)
-		var cliff := _solid(world, "Cliff", cpos, Vector3(10,6,5), Color(0.32+0.025*(i%3),0.32,0.29), -angle-PI/2)
-		if i == 0:
-			expansion_gate.append(cliff)
-	for x in [-20.0,-15.0,15.0,21.0]:
-		for z in [-22.0,16.0,22.0]:
-			if absf(x) < 19 and z < 0:
+	if blueprint:
+		_build_blueprint_ground()
+	else:
+		# Phase 5: the floor is split around the future excavation pit; thick pieces form solid pit walls.
+		var pit: Array = prog.cfg["excavation"]["pit"]
+		var x0 := float(pit[0])
+		var z0 := float(pit[1])
+		var x1 := float(pit[2])
+		var z1 := float(pit[3])
+		_solid(world, "Quarry floor", Vector3(0, -0.25, (z1 + 29.0) * 0.5), Vector3(58, 0.5, 29.0 - z1), Color(0.38,0.34,0.28))
+		_floor_piece("Quarry floor north", Vector3(0, -2.75, (z0 - 29.0) * 0.5), Vector3(58, 5.5, z0 + 29.0))
+		_floor_piece("Quarry floor west", Vector3((x0 - 29.0) * 0.5, -2.75, (z0 + z1) * 0.5), Vector3(x0 + 29.0, 5.5, z1 - z0))
+		_floor_piece("Quarry floor east", Vector3((x1 + 29.0) * 0.5, -2.75, (z0 + z1) * 0.5), Vector3(29.0 - x1, 5.5, z1 - z0))
+		_floor_piece("Quarry floor south wall", Vector3((x0 + x1) * 0.5, -3.0, z1 + 0.25), Vector3(x1 - x0, 5.0, 0.5))
+		# The lower pit is open toward the office; the stepped rim provides a walkable entrance.
+		for i in range(8 if not natural_start_enabled else 0):       # the old pit's rim slabs belong to the legacy layout; in the new one they stood inside the hangar
+			var angle := (float(i) + 0.5) * TAU / 8.0
+			var pos := Vector3(cos(angle)*19, 1.1, -8 + sin(angle)*19)
+			if pos.z > 5 and absf(pos.x) < 8:
 				continue
-			if in_hillside_zone(Vector3(x, 0, z), 1.5):
-				continue # the hillside replaces this corner of the rim
-			_solid(world,"Tree trunk",Vector3(x,1.1,z),Vector3(0.5,2.2,0.5),Color(0.24,0.18,0.12))
-			_visual_box(world,Vector3(x,2.85,z),Vector3(2.1,2.5,2.1),Color(0.13,0.24,0.16))
+			_solid(world, "Excavated rim", pos, Vector3(12,2.2,3.4), Color(0.40,0.36,0.30), -angle-PI/2)
+		for i in range(10):
+			var angle := float(i)*TAU/10.0
+			var cpos := Vector3(cos(angle)*27, 3.0, sin(angle)*27)
+			var cliff := _solid(world, "Cliff", cpos, Vector3(10,6,5), Color(0.32+0.025*(i%3),0.32,0.29), -angle-PI/2)
+			if i == 0:
+				expansion_gate.append(cliff)
+		for x in [-20.0,-15.0,15.0,21.0]:
+			for z in [-22.0,16.0,22.0]:
+				if absf(x) < 19 and z < 0:
+					continue
+				if in_hillside_zone(Vector3(x, 0, z), 1.5):
+					continue # the hillside replaces this corner of the rim
+				_solid(world,"Tree trunk",Vector3(x,1.1,z),Vector3(0.5,2.2,0.5),Color(0.24,0.18,0.12))
+				_visual_box(world,Vector3(x,2.85,z),Vector3(2.1,2.5,2.1),Color(0.13,0.24,0.16))
 	_building("Office", OFFICE_POS, Color(0.48,0.42,0.31))
 	_building("Storage shed", SHED_POS, Color(0.38,0.37,0.31))
 	_building("Home", HOME_POS, Color(0.46,0.38,0.28))
+	_building("Tool shed", TOOLSHED_POS, Color(0.40,0.36,0.30))
 	var bed := _solid(world, "Bed", HOME_POS + Vector3(-1.3, 0.35, 1.3), Vector3(1.0, 0.7, 2.0), Color(0.45,0.3,0.22))
 	bed.set_meta("kind", "bed")
-	var sell := _solid(world,"Selling station",Vector3(-7,0.85,10),Vector3(2.2,1.7,1.25),Color(0.37,0.26,0.14))
-	sell.set_meta("kind","sell")
+	var sell := _solid(world,"Selling anchor",SELL_ANCHOR,Vector3(0.2,0.2,0.2),Color(0.37,0.26,0.14))     # invisible, no collision: carts and the clerk measure from here
+	sell.collision_layer = 0
+	sell.visible = false
+	sell.set_meta("kind","sell_anchor")
 	sell_body = sell
-	var shop := _solid(world,"Upgrade board",OFFICE_POS + Vector3(-2.2, 1.45, -0.4),Vector3(0.14,1.2,2.0),Color(0.15,0.26,0.27))   # the whiteboard inside the office
-	shop.set_meta("kind","upgrades")
 	_build_workbench()
-	var storage := _solid(world,"Storage crate",Vector3(10,0.65,10),Vector3(2,1.3,1.6),Color(0.33,0.23,0.13))
+	var storage := _solid(world,"Storage crate",STORAGE_POS,Vector3(2,1.3,1.6),Color(0.33,0.23,0.13))
 	storage.set_meta("kind","storage")
 	storage.set_meta("index",0)
 	storage_body = storage
-	var machine_shop := _solid(world,"Crusher order kiosk",Vector3(-2,0.75,10),Vector3(1.4,1.5,1.0),Color(0.30,0.38,0.42))
-	machine_shop.set_meta("kind","shop")
 	for kind in DEPOSIT_INFO:
 		_build_deposit(kind)
 	if natural_start_enabled:
@@ -366,6 +434,22 @@ func _build_quarry() -> void:
 	daylight.rotation_degrees = Vector3(-46,-24,0)
 	daylight.light_energy = 1.4
 	add_child(daylight)
+
+## The blueprint world's ground: one solid ground plane for the yard and everything south and beside it (the quarry's own ground is built by the
+## pit zone), boundary walls round the property, and the mountain mass the west tunnel runs into. Everything is collision only; the art layer
+## (QuarryArt._blueprint_world) draws the surface, fences, mountains and forests.
+func _build_blueprint_ground() -> void:
+	var g := _floor_piece("World floor", Vector3(0, -2.75, 36.0), Vector3(400.0, 5.5, 88.0))        # z -8 .. 80: the yard, the service lane, the land beside them
+	g.name = "Quarry floor"
+	var h := 9.0
+	_solid(world, "Boundary south", Vector3(0, h * 0.5, 80.5), Vector3(400.0, h, 1.0), Color(0.3, 0.3, 0.3)).visible = false
+	_solid(world, "Boundary west", Vector3(-200.5, h * 0.5, 36.0), Vector3(1.0, h, 90.0), Color(0.3, 0.3, 0.3)).visible = false
+	_solid(world, "Boundary east", Vector3(200.5, h * 0.5, 36.0), Vector3(1.0, h, 90.0), Color(0.3, 0.3, 0.3)).visible = false
+	# the yard's west and east edges outside the tunnel: solid so nobody walks out of the property onto the mountain side
+	for part in [[-8.0, 21.3], [29.5, 80.0]]:          # the mountain north and south of the tunnel (the tunnel's own walls and roof stand between them)
+		var m := _solid(world, "Tunnel mountain", Vector3(-62.0, 4.0, (float(part[0]) + float(part[1])) * 0.5), Vector3(76.0, 8.0, float(part[1]) - float(part[0])), Color(0.34, 0.33, 0.3))
+		m.visible = false
+		m.set_meta("nav_skip", true)
 
 ## Invisible walkable ground block (the art layer draws the surface).
 func _floor_piece(label: String, pos: Vector3, size: Vector3) -> StaticBody3D:
@@ -460,7 +544,7 @@ func _start_intro(w: Node3D) -> void:
 		UiArt.portrait_index(str(w.e["name"]), str(w.e.get("gender", "m")), str(w.e["profession"]), str(w.e.get("candidate", ""))))
 	ui.add_child(dialog)
 	dialog.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE)
-	dialog.offset_bottom = -150.0
+	dialog.offset_bottom = -28.0
 	dialog.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	dialog.finished.connect(_end_intro)
 	player.locked = true
@@ -592,46 +676,76 @@ func _spawn_cleanup() -> void:
 		world.add_child(body)
 		cleanup_nodes[id] = body
 
-## A tall yellow beam, a ground ring and a label on every item still left, so the last one is never lost in the grass.
+## Cleanup markers: every weed and rubble heap still left pulses in a red outline (the mesh itself is outlined), with a thin ground ring and a faint tall
+## beam in the same pulsing red so the last one is never lost in the grass. One shared material per kind of marker, pulsed in _pulse_cleanup().
+var _cleanup_outline_mat: StandardMaterial3D
+var _cleanup_glow_mat: StandardMaterial3D
+var _cleanup_pulse_t := 0.0
+
+func _cleanup_materials() -> void:
+	if _cleanup_outline_mat != null:
+		return
+	_cleanup_outline_mat = StandardMaterial3D.new()
+	_cleanup_outline_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cleanup_outline_mat.albedo_color = Color(0.9, 0.16, 0.12)
+	_cleanup_outline_mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	_cleanup_outline_mat.grow = true
+	_cleanup_outline_mat.grow_amount = 0.035
+	_cleanup_glow_mat = StandardMaterial3D.new()
+	_cleanup_glow_mat.albedo_color = Color(1.0, 0.2, 0.15, 0.3)
+	_cleanup_glow_mat.emission_enabled = true
+	_cleanup_glow_mat.emission = Color(1.0, 0.15, 0.1)
+	_cleanup_glow_mat.emission_energy_multiplier = 1.0
+	_cleanup_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_cleanup_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+## A slow pulse (about 1.4 s a cycle) between a dark and a bright red, shared by every marker.
+func _pulse_cleanup(delta: float) -> void:
+	if _cleanup_outline_mat == null:
+		return
+	_cleanup_pulse_t += delta
+	var k := 0.5 + 0.5 * sin(_cleanup_pulse_t * TAU / 1.4)
+	_cleanup_outline_mat.albedo_color = Color(0.5 + 0.5 * k, 0.07 + 0.1 * k, 0.06 + 0.06 * k)
+	_cleanup_glow_mat.albedo_color = Color(1.0, 0.2, 0.15, 0.14 + 0.3 * k)
+	_cleanup_glow_mat.emission_energy_multiplier = 0.5 + 1.1 * k
+
 func _cleanup_beacon(body: Node3D, weed: bool) -> void:
-	var glow := StandardMaterial3D.new()
-	glow.albedo_color = Color(1.0, 0.82, 0.2, 0.55)
-	glow.emission_enabled = true
-	glow.emission = Color(1.0, 0.75, 0.15)
-	glow.emission_energy_multiplier = 1.4
-	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cleanup_materials()
+	var vis := body.get_node_or_null("Visual") as MeshInstance3D
+	if vis != null:
+		vis.material_overlay = _cleanup_outline_mat                  # outlines the weed / heap itself, pulsing
 	var beam := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
-	cm.top_radius = 0.05
-	cm.bottom_radius = 0.09
+	cm.top_radius = 0.03
+	cm.bottom_radius = 0.05
 	cm.height = 7.0
 	cm.radial_segments = 6
 	beam.mesh = cm
-	beam.material_override = glow
+	beam.material_override = _cleanup_glow_mat
 	beam.position = Vector3(0, 3.5, 0)
 	beam.name = "Beacon"
 	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(beam)
-	var ring := MeshInstance3D.new()
-	var rm := CylinderMesh.new()
-	rm.top_radius = 1.0 if weed else 1.3
-	rm.bottom_radius = rm.top_radius
-	rm.height = 0.03
-	rm.radial_segments = 14
+	var ring := MeshInstance3D.new()                                  # a thin ring on the ground, not a filled disc
+	var rm := TorusMesh.new()
+	rm.inner_radius = (1.0 if weed else 1.3) - 0.05
+	rm.outer_radius = (1.0 if weed else 1.3)
+	rm.rings = 20
+	rm.ring_segments = 4
 	ring.mesh = rm
-	ring.material_override = glow
-	ring.position = Vector3(0, 0.03, 0)
+	ring.material_override = _cleanup_glow_mat
+	ring.scale = Vector3(1, 0.15, 1)
+	ring.position = Vector3(0, 0.04, 0)
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(ring)
-	var lb := Label3D.new()
+	var lb := PixelLabel.new()
 	lb.text = "WEEDS" if weed else "RUBBLE"
 	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lb.no_depth_test = true
 	lb.font_size = 28
 	lb.pixel_size = 0.008
 	lb.outline_size = 8
-	lb.modulate = Color(1.0, 0.9, 0.4)
+	lb.modulate = Color(1.0, 0.62, 0.55)
 	lb.position = Vector3(0, 2.2, 0)
 	lb.visibility_range_end = 45.0
 	body.add_child(lb)
@@ -653,7 +767,7 @@ func nearest_cleanup() -> Dictionary:
 		var d := Vector3(p2.x, 0.0, p2.y) - Vector3(here.x, 0.0, here.z)
 		if d.length() < bd:
 			bd = d.length()
-			best = {"id": str(id), "dist": d.length(), "dir": _compass(d), "weed": str(id).begins_with("w")}
+			best = {"id": str(id), "dist": d.length(), "dir": _compass(d), "weed": str(id).begins_with("w"), "pos": Vector3(p2.x, 0.0, p2.y)}
 	return best
 
 ## One strike on a weed clump or rubble heap. Weeds fall after `weed_hp` damage; a heap gives one stone (into the
@@ -718,18 +832,37 @@ func _finish_debris(id: String, node: Node3D, what: String) -> void:
 	tw.tween_callback(node.queue_free)
 	if what == "weeds" and hud:
 		hud.popup_resource("copper_ore", 1, "Weeds cut")
+	if blueprint and formation_nodes.has("q_top"):
+		(formation_nodes["q_top"] as QuarryFormation).clean_decor(node.global_position, 7.0)      # the scrub, grass and stones around it go with it
 	var last := prog.clear_cleanup_item(id)
 	if not last:
 		var nx := nearest_cleanup()
 		var more := ""
 		if not nx.is_empty():
-			more = " Nearest: %s, %d m %s - follow the yellow beam." % ["weeds" if nx["weed"] else "rubble", int(nx["dist"]), nx["dir"]]
+			more = " Nearest: %s, %d m %s - follow the red pulse." % ["weeds" if nx["weed"] else "rubble", int(nx["dist"]), nx["dir"]]
 		_notify("Site cleanup: %d left.%s" % [prog.cleanup_left(), more])
 		if prog.cleanup_left() <= 3 and hud:
-			hud.toast("Almost clean", "%d left. Look for the yellow beams." % prog.cleanup_left(), "info")
+			hud.toast("Almost clean", "%d left. Look for the red pulses." % prog.cleanup_left(), "info")
+
+## A contract is complete: a clear notice, the reward (paid once by the progression), and the next job when there is one.
+func _on_area_completed(id: String) -> void:
+	var def := prog.area_def(id)
+	if id == "area_1" and prog.filled_world() and not prog.story["found"].get("first_clear", false):
+		# the new quarry has no starting rock pile to clear: Grandpa's lockbox turns up when the first contract is done
+		prog.mark_found("first_clear")
+		prog.story["found_at"] = "q_top"
+		_spawn_discovery("first_clear", "q_top")
+		if hud:
+			hud.toast("Something in the cut...", "An old lockbox is lying on the ground inside the gate.", "unlock")
+	if hud:
+		hud.toast(str(def.get("title", id)) + " COMPLETE", "Contract reward $%d. The rest of the rock here stays yours to cut." % int(def.get("reward", 0)), "milestone")
+	_sfx_unlock()
+	hud.refresh_panels() if hud else null
 
 ## The whole site is clean: Walt's letter arrives with money, and the hillside opens.
 func _on_site_cleared() -> void:
+	if blueprint and formation_nodes.has("q_top"):
+		(formation_nodes["q_top"] as QuarryFormation).clean_decor(Vector3.ZERO, 0.0, true)       # every bush, tuft and loose stone: only dirt is left
 	var cu: Dictionary = prog.cleanup_cfg()
 	var gift := int(cu.get("gift", 0))
 	state.money += gift
@@ -737,7 +870,9 @@ func _on_site_cleared() -> void:
 		hud.popup_money(gift)
 		hud.toast("Site cleared!", "The hillside and the north gate are open. Walt sent $%d." % gift, "milestone")
 		player.locked = true
-		hud.show_card(str(cu.get("gift_title", "A LETTER")), str(cu.get("gift_text", "")), func(): player.locked = false)
+		hud.show_letter(str(cu.get("gift_title", "A LETTER")), str(cu.get("gift_text", "")), func():
+			player.locked = false
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED)
 	_sfx_unlock()
 	if formation_nodes.has(HILLSIDE_ID):
 		formation_nodes[HILLSIDE_ID].update_label()
@@ -747,11 +882,11 @@ func _on_site_cleared() -> void:
 # ------------------------------------------------------------------ Phase 6.3a: the pit area behind the north-east gate
 
 func pit_gate_xf() -> Transform3D:
-	return PitZoneScript.gate_transform(prog.cfg.get("pit_zone", {}))
+	return PitZoneScript.gate_transform(prog.pit_cfg())
 
 ## True near the access corridor (world builders use it to keep scenery out of the way).
 func in_pit_corridor(p: Vector3, margin := 0.0) -> bool:
-	var c: Dictionary = prog.cfg.get("pit_zone", {})
+	var c: Dictionary = prog.pit_cfg()
 	if c.is_empty():
 		return false
 	var l := pit_gate_xf().affine_inverse() * p
@@ -759,7 +894,7 @@ func in_pit_corridor(p: Vector3, margin := 0.0) -> bool:
 
 ## Retires the ring pieces in the gate's mouth (low rim walls, the cliff filler) and builds the zone behind it.
 func _build_pit_zone() -> void:
-	if prog.cfg.get("pit_zone", {}).is_empty():
+	if prog.pit_cfg().is_empty():
 		return
 	var inv := pit_gate_xf().affine_inverse()
 	for body in world.get_children():
@@ -800,6 +935,8 @@ func _sync_pit_gate() -> void:
 
 ## Footprint of the Phase 6.1 hillside (world xz), from its formation data. Empty rect when the data has none.
 func hillside_rect() -> Rect2:
+	if blueprint:
+		return Rect2()            # there is no hillside in the blueprint world: its rock is the quarry itself
 	var f: Dictionary = prog.fdef(HILLSIDE_ID)
 	if f.is_empty():
 		return Rect2()
@@ -870,9 +1007,15 @@ func _build_hillside_backdrop(r: Rect2) -> void:
 
 func _deposit_info(kind: String) -> Dictionary:
 	if DEPOSIT_INFO.has(kind):
-		return DEPOSIT_INFO[kind]
+		var di: Dictionary = DEPOSIT_INFO[kind].duplicate()
+		if blueprint:
+			di["pos"] = Vector3(-48.0, 0, -62.0)     # the infinite limestone face stands on the quarry surface, off the tutorial debris
+		return di
 	if OUTCROP_INFO.has(kind):
-		return OUTCROP_INFO[kind]
+		var oi: Dictionary = OUTCROP_INFO[kind].duplicate()
+		if blueprint:
+			oi["pos"] = Vector3(-64.0, 0, -60.0) if kind == "coal_outcrop" else Vector3(44.0, 0, -62.0)    # on the quarry surface, off the roads and the tutorial debris
+		return oi
 	if prog and prog.is_formation(kind):
 		return {"pos": prog.formation_origin_world(kind), "resource": str(prog.fdef(kind)["resource"]), "pieces": 0, "formation": true, "color": WorkerScript.RESOURCE_COLORS.get(str(prog.fdef(kind)["resource"]), Color.GRAY)}
 	return EXPANSION_DEPOSITS.get(kind, {})
@@ -901,7 +1044,8 @@ func _build_deposit(kind: String) -> void:
 	state.ensure_deposit(kind, str(info["resource"]), bool(info.get("infinite", false)))
 	var face := bool(info.get("infinite", false))
 	var body := _solid(world,kind+" deposit",info["pos"]+Vector3(0,1.2 if face else 0.9,0),Vector3(3.6,2.4,1.4) if face else Vector3(2.4,1.8,2.0),info["color"],float(info.get("yaw", 0.4)))
-	var status := Label3D.new()
+	var status := PixelLabel.new()
+	status.readout = true
 	status.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	status.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	status.font_size = 28
@@ -976,8 +1120,17 @@ func _spawn_piece(kind: String, generation: int, i: int) -> void:
 		art.dress_piece(body, str(info["resource"]), i + generation)
 	ground_pieces[str(body.get_meta("piece_id"))] = body
 
+## Loose pieces carry their column in the id. New ids are PIECE_V2 + generation * 10000 + column (any column of any formation,
+## including the 100+ columns of the big pit benches); ids below PIECE_V2 are from older saves (generation * 100 + column).
+const PIECE_V2 := 100000000
+static func piece_code(generation: int, col: int) -> int:
+	return PIECE_V2 + generation * 10000 + col
+
+static func piece_column(code: int) -> int:
+	return (code - PIECE_V2) % 10000 if code >= PIECE_V2 else posmod(code, 100)
+
 func _place_formation_piece(kind: String, generation: int, i: int) -> void:
-	var col := posmod(generation, 100)
+	var col := piece_column(generation)
 	if col >= prog.column_count(kind):
 		col = 0
 	var cell := float(prog.fdef(kind)["cell"])
@@ -1054,18 +1207,24 @@ func _strike(kind: String, hits_needed := -1, extra_pieces := 0, by_player := tr
 
 # ------------------------------------------------------------------ Phase 5: player mining
 
-## Material colour for the hit: coal is a dull thud, iron rings brighter, copper and gold higher still, soil is soft. (pitch factor, volume dB)
-const HIT_TONE := {"coal": [0.84, -3.0], "iron_ore": [1.12, 1.0], "copper_ore": [1.2, 0.0], "gold_ore": [1.3, 0.0], "soil": [0.7, -2.5], "limestone": [1.0, 0.0]}
-
 func _play_tool_hit(res := "") -> void:
 	var t := prog.tool()
 	var key := str(t.get("sound", "hit_pick"))
 	var a: AudioStreamPlayer = sfx.get(key, hit_audio)
-	var tone: Array = HIT_TONE.get(res, [1.0, 0.0])
-	if not a.has_meta("base_db"):
-		a.set_meta("base_db", a.volume_db)
-	a.volume_db = float(a.get_meta("base_db")) + float(tone[1])
-	a.pitch_scale = randf_range(0.93, 1.07) * float(tone[0])
+	# every tool has its own voice from its real strength: precision tools tap high and light, heavy and impact tools thud low and loud, and the more
+	# power a tool has the lower and fuller its blow sounds (the same sample, shaped by pitch and volume)
+	var power := float(t.get("power", float(t.get("dps", 10.0)) * 0.25))
+	var cls := str(t.get("class", "general"))
+	var pitch := clampf(1.18 - 0.014 * power, 0.78, 1.2)
+	var vol := clampf(-6.0 + 0.22 * power, -6.0, 1.0)
+	if cls == "precision":
+		pitch = clampf(pitch + 0.14, 0.9, 1.35)
+		vol -= 2.0
+	elif cls == "impact":
+		pitch -= 0.06
+		vol += 1.5
+	a.pitch_scale = randf_range(0.97, 1.03) * pitch
+	a.volume_db = vol
 	a.play()
 
 func _sfx_at(key: String, at: Vector3, db := 0.0) -> void:
@@ -1099,7 +1258,7 @@ func _too_hard(res: String) -> void:
 func _bag_full_notice() -> void:
 	if bag_full_t <= 0.0:
 		bag_full_t = 2.5
-		_notify("Bag full! Sell at the booth or store at the crate. Extra rock drops beside the formation.")
+		_notify("Bag full! Sell at the office computer or store at the crate. Extra rock drops beside the formation.")
 
 ## Ray from the camera: {"node", "column", "point"} for whatever the crosshair is on.
 func _mining_ray() -> Dictionary:
@@ -1126,6 +1285,14 @@ func loose_count(kind: String) -> int:
 			n += 1
 	return n
 
+## Surface areas with a marked rectangle (Area 1) can only be dug inside it; the hillside and soil field beyond the survey lines stay untouched.
+func _inside_dig_perimeter(kind: String, p: Vector3) -> bool:
+	for ad in prog.area_defs():
+		if ad.has("rect") and kind in ad.get("formations", []):
+			var r: Array = ad["rect"]
+			return p.x >= float(r[0]) - 0.3 and p.x <= float(r[2]) + 0.3 and p.z >= float(r[1]) - 0.3 and p.z <= float(r[3]) + 0.3
+	return true
+
 ## Applies player mining damage to a formation column. Units go to the bag, overflow drops as loose
 ## pieces (up to a cap); with no room at all nothing is extracted. Returns units mined.
 func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, continuous := false, in_aoe := false) -> int:
@@ -1135,7 +1302,14 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 		_notify(prog.formation_locked(kind))
 		return 0
 	var node: QuarryFormation = formation_nodes[kind]
+	if point != Vector3.INF and not _inside_dig_perimeter(kind, point):
+		_notify("Outside the marked excavation. Dig inside the survey lines.")
+		return 0
 	var res := str(state.deposits[kind]["resource"])
+	var mismatch := prog.tool_suits(res)
+	if mismatch != "":
+		_tool_mismatch(mismatch)                 # a shovel for loose ground, a pick or hammer for rock
+		return 0
 	if not prog.can_mine(res):
 		_too_hard(res)
 		return 0
@@ -1143,7 +1317,7 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 	if col < 0 or prog.column_units(kind, col) <= 0 or (strict and not prog.column_minable(kind, col)):
 		if strict:
 			# hillside: only exposed rock near the strike point can be cut, never a section behind solid rock
-			col = prog.nearest_column(kind, player.global_position if point == Vector3.INF else point, true, 2.6)
+			col = prog.nearest_column(kind, player.global_position if point == Vector3.INF else point, true, 2.6, "hand")
 			if col < 0:
 				if prog.units_left(kind) > 0:
 					_notify("Nothing to cut here. Mine the exposed face in front of you.")
@@ -1155,13 +1329,15 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 	if col < 0:
 		_notify("%s is cleared." % str(prog.fdef(kind)["title"]))
 		return 0
-	if _column_has_player(kind, col):
-		_notify("Step off that rock first - you are standing on it.")
-		return 0
 	var bag_room := state.capacity() - state.total(state.inventory)
 	var drop_room := maxi(0, int(prog.cfg.get("loose_piece_cap", 36)) - loose_count(kind))
 	if not in_aoe:
 		damage *= prog.tool_modifier(res)
+	var why := prog.extraction_block(kind, col, "hand")
+	if why != "":
+		if not continuous:
+			_notify(why)
+		return 0
 	var ex := prog.extract(kind, col, damage, bag_room + drop_room, "hand")
 	var n := int(ex["units"])
 	var at := node.column_top(col) if point == Vector3.INF else point
@@ -1178,6 +1354,7 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 	node.hit(col)
 	if n > 0:
 		var put := state.add_item(res, n)
+		prog.area_add(prog.area_of_formation(kind), "recovered", put)
 		if put > 0:
 			_reward_popup(res, put)
 		for i in range(n - put):
@@ -1205,7 +1382,7 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 					var ny: int = col / d.x + oy
 					if (ox != 0 or oy != 0) and nx >= 0 and ny >= 0 and nx < d.x and ny < d.y:
 						var nc := ny * d.x + nx
-						if prog.column_minable(kind, nc) and not _column_has_player(kind, nc):
+						if prog.column_minable(kind, nc):
 							cands.append([absf(float(ox)) + absf(float(oy)), nc])
 			cands.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 			for k in range(mini(int(aoe.x), cands.size())):
@@ -1216,16 +1393,22 @@ func player_mine(kind: String, col: int, damage: float, point := Vector3.INF, co
 func _spawn_formation_piece(kind: String, col: int, i: int) -> void:
 	var d: Dictionary = state.deposits[kind]
 	d["generation"] = int(d.get("generation", 0)) + 1
-	_spawn_piece(kind, int(d["generation"]) * 100 + col, i)
+	_spawn_piece(kind, piece_code(int(d["generation"]), col), i)
 
 func _player_mining(delta: float) -> void:
 	var tv: QuarryToolView = player.tool_view
 	tv.equip(prog.model_tier())
 	power_feedback_t = maxf(0.0, power_feedback_t - delta)
 	too_hard_t = maxf(0.0, too_hard_t - delta)
+	_mismatch_t = maxf(0.0, _mismatch_t - delta)
 	bag_full_t = maxf(0.0, bag_full_t - delta)
-	# a swing needs a captured mouse (a click on a menu, a card or the pause screen never swings) and no station menu open
-	var lmb := (touch_mine if touch_mode else (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)) and not driving and not construction and not placement and not hud.card_open() and menu == ""
+	var lmb := _mine_button_down()
+	if str(prog.tool().get("class", "")) == "survey":
+		_ramp_tool(lmb)                                # the ramp tool plans and builds; it never swings
+		return
+	if ramps != null and ramps.ghost != null and ramps.ghost.visible:
+		ramps.hide_ghost()
+	ramp_prompt = ""
 	if prog.is_continuous():
 		tv.operating = lmb
 		if lmb:
@@ -1256,6 +1439,37 @@ func _player_mining(delta: float) -> void:
 		mining_cooldown = prog.tool_interval()
 		_mining_ray() # sets how far the head must lunge to meet the rock under the crosshair
 		tv.swing(prog.tool_interval(), _on_swing_impact)
+
+## Gameplay input state: mining, interaction and tool swings only exist while the player is really in control. A dialogue, a cinematic, a story card, a locked
+## player (conversation, repair, sleep) or a menu takes the input instead.
+func gameplay_input_allowed() -> bool:
+	if _conversation_active() or (hud and hud.card_open()) or menu != "" or sleeping:
+		return false
+	if player == null or player.locked:
+		return false
+	return true
+
+var _mine_was_allowed := true
+var _mine_latch := false           ## a button press that started (or ran into) a blocked state stays ignored until the button is let go
+
+## Is the mine / use-tool button down FOR GAMEPLAY? Clicking NEXT or SKIP in a dialogue used to read as a mining click behind the dialogue (the button state is
+## polled, and the UI only consumed the event): now nothing counts while input is blocked, and a button that is still held when control returns stays ignored
+## until it is released.
+func _mine_button_down() -> bool:
+	var raw: bool = touch_mine if touch_mode else Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var ok := gameplay_input_allowed()
+	if ok and not _mine_was_allowed and raw:
+		_mine_latch = true                          # the click that ended a dialogue / card / cinematic must not become a swing
+	_mine_was_allowed = ok
+	if not ok:
+		_mine_latch = raw or _mine_latch
+		player.tool_view.operating = false
+		return false
+	if _mine_latch:
+		if raw:
+			return false
+		_mine_latch = false
+	return raw and not driving and not construction and not placement
 
 ## Swing tools apply damage at the visible moment of impact, against whatever is under the crosshair then.
 func _on_swing_impact() -> void:
@@ -1290,10 +1504,16 @@ func _setup_ui() -> void:
 		var touch := TouchScript.new()
 		ui.add_child(touch)
 		touch.setup(self)
+	gamepad = PadScript.new()
+	add_child(gamepad)
+	gamepad.setup(self)
 	# Station menus (selling booth, upgrade board, storage, machines): one cozy clickable panel.
 	panel = QuarryStationUI.new()
 	ui.add_child(panel)
 	(panel as QuarryStationUI).setup(self)
+	plan_view = QuarryPlanView.new()
+	ui.add_child(plan_view)
+	plan_view.setup(self)
 
 func _notify(s: String) -> void:
 	message = s
@@ -1304,7 +1524,7 @@ func _notify(s: String) -> void:
 ## Interaction highlight (Phase 8.5): a thin warm outline on the one thing you could press E on. Only real interactables get it
 ## (never terrain, rock, loose pieces or weeds), it is removed the moment you look away, open a menu, drive or build, and it is
 ## never used for construction ghosts, which have their own blueprint look.
-const HIGHLIGHT_KINDS := ["repair_part", "cart", "door", "bed", "sell", "upgrades", "storage", "crusher", "output", "shop", "office", "rig", "vehicle", "worker", "discovery", "walter", "fossil", "egg", "conveyor", "gate"]
+const HIGHLIGHT_KINDS := ["repair_part", "cart", "door", "bed", "sell", "upgrades", "storage", "crusher", "output", "shop", "office", "rig", "vehicle", "discovery", "fossil", "egg", "conveyor", "gate"]      # (people are never outlined: it ruins the character art)
 var highlight_node: Node3D
 var highlight_meshes: Array = []
 var _hl_mat: StandardMaterial3D
@@ -1327,10 +1547,14 @@ func _clear_highlight() -> void:
 	highlight_meshes.clear()
 	highlight_node = null
 
+## Someone is talking (Grandpa, a new hire, the fossil scene) or the opening shots play.
+func _conversation_active() -> bool:
+	return walter_dialog != null or dialog != null or est_running or fossil_dialog != null
+
 func _update_highlight() -> void:
 	var t: Node3D = last_target
 	var ok := t != null and is_instance_valid(t) and not driving and menu == "" and not placement and not construction \
-		and not (hud and hud.card_open()) and HIGHLIGHT_KINDS.has(str(t.get_meta("kind", "")))
+		and not (hud and hud.card_open()) and not _conversation_active() and HIGHLIGHT_KINDS.has(str(t.get_meta("kind", "")))     # no "interact" outline round someone mid-conversation
 	if ok and str(t.get_meta("kind", "")) == "walter" and walter_mode != "waiting":
 		ok = false
 	if not ok:
@@ -1341,14 +1565,44 @@ func _update_highlight() -> void:
 		return
 	_clear_highlight()
 	highlight_node = t
-	var meshes := t.find_children("*", "MeshInstance3D", true, false)
+	for m in _highlight_meshes_for(t):
+		m.material_overlay = _highlight_material()
+		highlight_meshes.append(m)
+
+## The solid meshes that get the outline for a target: its own visuals, or (doors, the computer) the visuals that belong to it but sit beside its collider.
+func _highlight_meshes_for(t: Node3D) -> Array:
+	var out := []
+	var pool := t.find_children("*", "MeshInstance3D", true, false)
 	if t is MeshInstance3D:
-		meshes.append(t)
-	for mi in meshes:
+		pool.append(t)
+	var kind := str(t.get_meta("kind", ""))
+	if kind == "door" and t.get_parent() != null:
+		pool.append_array(t.get_parent().find_children("*", "MeshInstance3D", true, false))     # the leaf, its glass, hinges and handle are siblings of the collider
+	if kind == "office" and computer_proxy != null and is_instance_valid(computer_proxy):
+		pool.append(computer_proxy)                                                               # the CRT and desk are part of the merged art: this proxy is their silhouette
+	for mi in pool:
 		var m := mi as MeshInstance3D
 		if m.visible and m.mesh != null and not (m.get_parent() is Label3D) and m.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
-			m.material_overlay = _highlight_material()
-			highlight_meshes.append(m)
+			# only solid outer surfaces are outlined: not glass (it would grow a yellow ghost around every pane), and not a cab's interior or its tiny parts, whose
+			# inverted-hull edges show through the windows as stray yellow slivers
+			var mat0 := m.get_active_material(0)
+			if mat0 is BaseMaterial3D and (mat0 as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				continue
+			if m.get_parent() != null and (m.get_parent().name == "Interior" or m.get_parent().name == "OpeningParts"):
+				continue
+			if m.material_override is BaseMaterial3D and (m.material_override as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				continue
+			out.append(m)
+	return out
+
+var computer_proxy: MeshInstance3D       ## (art) the desk and CRT silhouette used for the computer's outline
+
+## One look for every interaction prompt: the key, a dash, then the action with its first letter capitalised ("E — Use the computer").
+func _fmt_prompt(p: String) -> String:
+	if p.begins_with("E: "):
+		var rest := p.substr(3)
+		return "E — " + rest.substr(0, 1).to_upper() + rest.substr(1)
+	return p
 
 func _look_target() -> Node3D:
 	var start := player.camera.global_position
@@ -1356,11 +1610,60 @@ func _look_target() -> Node3D:
 	var query := PhysicsRayQueryParameters3D.create(start,end)
 	query.exclude = [player.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	_look_dist = start.distance_to(hit["position"]) if hit else 99.0
 	if hit and hit["collider"] is Node3D:
 		return hit["collider"]
 	return null
 
+var _look_dist := 99.0
+
+## Tuck the held tool down and back when a wall, desk or machine is closer than about 0.9 m (never for rock or rubble you are working: those are what it is for).
+func _update_tool_obstruction() -> void:
+	var o := 0.0
+	if last_target != null and is_instance_valid(last_target) and not driving:
+		var k := str(last_target.get_meta("kind", ""))
+		if k != "" and not (k in ["deposit", "debris", "piece", "pile", "ground", "ramp"]) and not last_target.has_meta("ramp_id") and not last_target.has_meta("ground"):
+			o = clampf((0.8 - _look_dist) / 0.3, 0.0, 1.0)
+	player.tool_view.obstruct = o
+
+## Which contract area the player (or the machine they drive) is standing in: the yard-side Area 1 by its rectangle, the pit areas by
+## the pit's own frame and floor height (basin floor = Area 2, the level-2 pit = Area 3). "" in the yard or elsewhere.
+func area_at(p: Vector3) -> String:
+	if pit_zone != null and is_instance_valid(pit_zone):
+		var l: Vector3 = pit_zone.to_loc(p)
+		for lp in pit_zone.level_pits:
+			var r: Rect2 = lp["rect"]
+			if r.has_point(Vector2(l.x, l.z)) and l.y < float(lp["y_bot"]) + 1.6 and l.y > float(lp["y_bot"]) - 1.0:
+				for ad in prog.area_defs():
+					if int(ad.get("level", 0)) == int(lp["n"]) + 0 and ad.get("frame", "") == "pit":
+						var zr: Array = ad.get("z_range_filled", ad.get("z_range", [])) if prog.filled_world() else ad.get("z_range", [])
+						var xr: Array = ad.get("x_range", []) if prog.filled_world() else []
+						if (zr.is_empty() or (l.z >= float(zr[0]) and l.z <= float(zr[1]))) and (xr.is_empty() or (l.x >= float(xr[0]) and l.x <= float(xr[1]))):
+							return str(ad["id"])
+				return ""
+	var a1 := prog.area_for_point(p)
+	if a1 != "":
+		return a1
+	if pit_zone == null or not is_instance_valid(pit_zone) or prog.filled_world():
+		return ""
+	var l2: Vector3 = pit_zone.to_loc(p)
+	if absf(l2.x) <= pit_zone.basin_w * 0.5 and l2.z <= pit_zone.basin_zs() and l2.z >= pit_zone.basin_zn() and l2.y > -5.0 and l2.y < -2.0:
+		return "area_2"
+	return ""
+
+var _area_check_t := 0.0
+
 func _physics_process(delta: float) -> void:
+	if pc_active:
+		player.global_position = pc_body                      # seated at the computer: whatever nudges the body (a ramp, a leftover push), the player stays put
+		if not pc_busy:
+			player.camera.global_transform = pc_pose()          # ...and the view stays on the monitor
+	_area_check_t -= delta
+	if _area_check_t <= 0.0 and player != null:
+		_area_check_t = 0.5
+		var here := area_at(driving.global_position if driving else player.global_position)
+		if here != "":
+			prog.area_visit(here)
 	_truck_step(delta)
 	if held_cart != null:
 		_cart_follow(delta)
@@ -1377,7 +1680,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if art and art.garage_roof:
 		# the chase camera would sit inside the roof: take the roof off while a vehicle is driven under it
-		var inside := driving != null and driving.global_position.x > -6.5 and driving.global_position.x < 16.0 and driving.global_position.z > 12.5 and driving.global_position.z < 24.0
+		var inside := driving != null and driving.global_position.x > -6.5 + GARAGE_DX and driving.global_position.x < 16.0 + GARAGE_DX and driving.global_position.z > 12.5 and driving.global_position.z < 24.0
 		art.garage_roof.visible = not inside
 	safety.tick(delta)
 	if fossil_reveal_active and Input.is_action_just_pressed("interact"):
@@ -1410,6 +1713,8 @@ func _physics_process(delta: float) -> void:
 	if driving and driving.vkind == "bulldozer" and not scripted_input:
 		_dozer_push(driving, delta)
 	for v in vehicle_nodes.values():
+		if v.vkind in ["excavator", "truck"]:
+			crew.step(v, delta)
 		v.control(delta)
 	_update_structures()
 	_update_piles()
@@ -1423,6 +1728,7 @@ func _physics_process(delta: float) -> void:
 			_update_deposit_label(kind)
 	last_target = null if driving else _look_target()
 	_update_highlight()
+	_update_tool_obstruction()
 	if placement:
 		_update_ghost()
 	_player_mining(delta)
@@ -1461,7 +1767,7 @@ func _physics_process(delta: float) -> void:
 				var ci := int(last_target.get_meta("index"))
 				var link: Dictionary = business.links[ci] if ci < business.links.size() else {}
 				prompt = "Conveyor #%d: %s -> %s | B to move" % [ci + 1, business.describe_ep(link.get("src", {})), business.describe_ep(link.get("dst", {}))]
-			"office": prompt = "E: management office"
+			"office": prompt = "E: use the computer"
 			"worker":
 				var who := business.employee(int(last_target.get_meta("employee")))
 				if not who.is_empty():
@@ -1472,23 +1778,27 @@ func _physics_process(delta: float) -> void:
 			"cart":
 				var cid := str(last_target.get_meta("cart"))
 				prompt = "E: %s  (%d / %d)" % [str(prog.gear_def(cid).get("title", cid)), state.cart_total(cid), state.cart_cap(cid)]
-			"upgrades": prompt = "E: use the workbench and tools"
-			"storage": prompt = "E: storage"
+			"upgrades": prompt = "E: use the workbench"
+			"storage": prompt = "E: open storage"
 			"vehicle":
 				var vrec := fleet.vehicle(int(last_target.get_meta("vehicle_id")))
 				if not vrec.is_empty() and str(vrec["type"]) == "starter_excavator" and not prog.excavator_ready():
 					prompt = ("E: fit the %s" % prog.carried_part()) if prog.carried_part() != "" else ("E: Grandpa's excavator - %d of 3 repairs done" % prog.repairs_done())
 				elif not vrec.is_empty():
-					prompt = "E: drive %s (%d/%d %s)" % [fleet.spec(vrec["type"])["title"], fleet.cargo_total(vrec), fleet.capacity(vrec), "in bucket" if fleet.kind(str(vrec["type"])) != "truck" else "in bed"]
+					prompt = ("[AUTO CREW ON - J: off]  " if crew.is_auto(vrec) else ("J: auto crew  |  " if crew.eligible(last_target_vehicle_node(vrec)) == "" else "")) + "E: drive %s (%d/%d %s)" % [fleet.spec(vrec["type"])["title"], fleet.cargo_total(vrec), fleet.capacity(vrec), "in bucket" if fleet.kind(str(vrec["type"])) != "truck" else "in bed"]
 			"pile":
 				prompt = "%s: %d units - scoop it with a front loader" % [fleet.cfg["piles"][str(last_target.get_meta("pile"))]["title"], int(fleet.piles[str(last_target.get_meta("pile"))]["amount"])]
 	if construction and not placement:
 		prompt = _construction_prompt()
+	if ramp_prompt != "" and not driving and menu == "":
+		prompt = ramp_prompt
 	if driving:
-		prompt = _driving_hud()
+		prompt = str(hud_drive_info().get("action", ""))
 	if placement:
 		prompt = "PLACE %s: %s | left click place | R rotate | G grid %s | Esc cancel%s" % [placement_kind.replace("output","output storage").to_upper(), "VALID" if ghost_valid else "BLOCKED", "on" if grid_snap else "off", placement_hint]
-	hud.set_prompt(prompt)
+	hud.set_prompt(_fmt_prompt(prompt))
+	hud.conversation = _conversation_active()
+	_pulse_cleanup(delta)
 	hud.hint_text = _hint_text()
 	hud.tutorial = tutorial_visible and not driving
 	hud_refresh_t -= delta
@@ -1501,26 +1811,56 @@ func _update_light() -> void:
 	var phase := fposmod(state.clock_minutes,1440.0)/1440.0
 	var elevation := sin(phase*TAU-PI/2.0)
 	var day := clampf((elevation+0.17)*1.5,0.0,1.0)
-	daylight.rotation_degrees.x = -25.0-65.0*maxf(0.0,elevation)
-	daylight.light_energy = 0.14+day*1.4
-	sky_light.environment.background_color = Color(0.025,0.04,0.09).lerp(Color(0.36,0.49,0.62),day)
+	# golden hour: a warm glow while the sun is within about 20 degrees of the horizon (sunrise a little pinker, sunset a deeper orange)
+	var glow := clampf(1.0 - absf(elevation - 0.04) / 0.30, 0.0, 1.0)
+	glow = glow * glow * (3.0 - 2.0 * glow)
+	var rising := phase < 0.5
+	var low := 1.0 - clampf(elevation / 0.5, 0.0, 1.0)                              # 1 on the horizon, 0 high in the sky
+	daylight.rotation_degrees.x = -(5.0 + 65.0 * pow(maxf(0.0, elevation), 0.85))
+	daylight.light_energy = (0.14 + day * 1.4) * lerpf(1.0, 0.78, glow)
+	daylight.light_color = Color(1, 1, 1).lerp(Color(1.0, 0.58, 0.30) if not rising else Color(1.0, 0.70, 0.48), glow * low)
+	var sky_c := Color(0.025,0.04,0.09).lerp(Color(0.36,0.49,0.62),day)
+	sky_light.environment.background_color = sky_c.lerp(Color(0.85, 0.45, 0.30) if not rising else Color(0.88, 0.58, 0.50), glow * 0.55)
+	sky_light.environment.ambient_light_color = Color(0.62,0.65,0.70).lerp(Color(0.80, 0.56, 0.46), glow * 0.7)
 	sky_light.environment.ambient_light_energy = 0.14+day*0.4
 	if art:
 		art.set_night(1.0 - day)
 	if landscape:
 		landscape.set_day(day)
+		landscape.set_glow(glow, rising)
 		landscape.set_time(state.clock_minutes)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if pc_busy:
+		get_viewport().set_input_as_handled()           # the camera is gliding to or from the monitor: nothing reacts
+		return
+	if repair_seq != null:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_E]:
+			repair_seq.cancel()                      # safe cancel until the part is actually fitted
+		get_viewport().set_input_as_handled()
+		return
+	if est_running:
+		var skip_key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_E]
+		if skip_key or (event is InputEventMouseButton and event.pressed):
+			_est_finish()
+		get_viewport().set_input_as_handled()
+		return
 	if dialog:
 		if event.is_action_pressed("ui_cancel"):
 			dialog.skip_btn.pressed.emit()          # Esc skips the conversation
 			get_viewport().set_input_as_handled()
 		return
+	if walter_dialog != null or fossil_dialog != null:
+		return                                      # the dialogue reads its own keys; nothing behind it may react (no interaction, no mining)
 	if hud and hud.card_open():
-		if event.is_action_pressed("interact") or event.is_action_pressed("ui_cancel") or (event is InputEventMouseButton and event.pressed):
-			hud.close_card()
-			if menu == "":
+		var turn: bool = event.is_action_pressed("interact") or (event is InputEventMouseButton and event.pressed)
+		if turn or event.is_action_pressed("ui_cancel"):
+			var is_letter: bool = hud.letter != null and hud.letter.visible
+			if turn:
+				hud.card_advance()                       # a letter turns its page (and closes after the last); a plain card closes
+			else:
+				hud.card_dismiss()                       # Esc folds a letter away
+			if not is_letter and menu == "":
 				player.locked = false
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			get_viewport().set_input_as_handled()
@@ -1528,6 +1868,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if touch_mode and menu == "" and event is InputEventMouseButton and not event.has_meta("touch_ok"):
 		return # screen taps / drags are emulated mouse clicks: only the on-screen buttons act in the world
 	if driving and menu == "" and _driving_input(event):
+		return
+	if menu == "title":
 		return
 	if event.is_action_pressed("ui_cancel"):
 		if placement:
@@ -1542,6 +1884,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if autosave_enabled:
 				_save(true)                          # opening the pause menu is a natural checkpoint
 		get_viewport().set_input_as_handled()
+		return
+	if menu == "plan":
+		if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q:
+			_close_menu()
+			get_viewport().set_input_as_handled()
 		return
 	if menu == "manage":
 		if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
@@ -1579,14 +1926,34 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F and held_cart != null and menu == "":
 		release_cart()
 		_notify("You let go of the cart.")
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q and not placement and not driving and menu == "" and name_dialog == null:
-		cycle_tool()
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q and not placement and not driving and name_dialog == null and not construction:
+		if menu == "plan":
+			_close_menu()
+		elif menu == "" and gameplay_input_allowed():
+			open_plan()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and not placement and not driving and menu == "" and name_dialog == null and not construction \
+			and event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_9:
+		select_tool_slot(int(event.physical_keycode) - int(KEY_1))              # the hotbar
+	if event is InputEventMouseButton and event.pressed and not placement and not driving and menu == "" and name_dialog == null and gameplay_input_allowed() \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var bar: Array = prog.hotbar()
+		var step := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+		select_tool_slot(posmod(prog.hotbar_slot() + step, bar.size()))
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_N and not placement and not driving and menu == "" and name_dialog == null:
 		set_survey(not survey_on)
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_U and not placement and not driving and menu == "":
 		safety.rescue("asked to be lifted out")
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_T and not placement and name_dialog == null:
 		_companion_command()
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_K and not placement and menu == "" and name_dialog == null and delivery and not delivery.jobs.is_empty():
+		var n_skipped: int = delivery.jobs.size()
+		delivery.finish_all()                      # the same end state as the drive: the machine parked on its bay, no driver, nothing duplicated
+		_notify("Delivery skipped: %d machine%s parked." % [n_skipped, "" if n_skipped == 1 else "s"])
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_J and not placement and menu == "" and name_dialog == null:
+		var cv: QuarryVehicle = crew_candidate()
+		if cv != null:
+			crew.toggle(cv)
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B:
 		construction = not construction
 		sell_confirm = ""
@@ -1603,7 +1970,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				request_sell(str(t["kind"]), int(t["index"]))
 		return
 	if event.is_action_pressed("place_machine"):
-		_notify("Order machinery at the blue kiosk first.")
+		_notify("Order machinery at the office computer first.")
 	if event.is_action_pressed("interact") and last_target:
 		_interact(last_target)
 
@@ -1612,6 +1979,7 @@ func _interact(target: Node3D) -> void:
 		"piece":
 			var kind := str(target.get_meta("resource"))
 			if state.add_item(kind,1) == 1:
+				prog.area_add(prog.area_of_formation(str(target.get_meta("deposit", ""))), "recovered", 1)
 				ground_pieces.erase(str(target.get_meta("piece_id")))
 				target.queue_free()
 				pickup_audio.play()
@@ -1623,7 +1991,7 @@ func _interact(target: Node3D) -> void:
 		"cart":
 			_open_menu("cart", state.carts.find(str(target.get_meta("cart"))))
 		"office":
-			_open_menu("manage")
+			enter_pc()
 		"bed":
 			try_sleep()
 		"door":
@@ -1649,12 +2017,77 @@ func _interact(target: Node3D) -> void:
 			elif v:
 				enter_vehicle(v)
 
+# ------------------------------------------------------------------ the office computer
+
+var pc_active := false           ## the player sits at the office computer (camera at the monitor)
+var pc_busy := false             ## the camera is moving to or from the monitor
+var pc_return := Transform3D.IDENTITY
+var pc_body := Vector3.ZERO
+const PC_APPROACH := 0.7
+const PC_LEAVE := 0.55
+
+## The camera pose in front of the CRT: close enough that the screen fills the view. The monitor's screen centre is in the meta "pc_screen".
+func pc_pose() -> Transform3D:
+	var at: Vector3 = pc_screen_pos
+	var from := at + Vector3(0.0, 0.02, -0.42)
+	return Transform3D(Basis.looking_at((at - from).normalized(), Vector3.UP), from)
+
+var pc_screen_pos := Vector3.ZERO
+
+## E at the desk: the camera glides to the monitor, then the QUARRY OS desktop opens with a visible cursor. Movement and tools stay suspended throughout.
+func enter_pc() -> void:
+	if pc_active or pc_busy or menu != "":
+		return
+	if pc_screen_pos == Vector3.ZERO:
+		_open_menu("manage")                                # no workstation in this layout: the desktop still opens
+		return
+	pc_active = true
+	pc_busy = true
+	player.locked = true
+	player.velocity = Vector3.ZERO                          # the body stands still: the camera is its child
+	player.set_physics_process(false)
+	player.scripted_camera = true
+	player.tool_view.equip_t = 0.0                           # the tool dips out of view as you reach for the keyboard (hidden once it is down)
+	get_tree().create_timer(0.2).timeout.connect(func():
+		if pc_active:
+			player.tool_view.suppressed = true
+			player.tool_view.visible = false)
+	pc_return = player.camera.global_transform
+	pc_body = player.global_position
+	var a := pc_return
+	var b := pc_pose()
+	var tw := create_tween()
+	tw.tween_method(func(w: float): player.camera.global_transform = a.interpolate_with(b, w), 0.0, 1.0, PC_APPROACH).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func():
+		pc_busy = false
+		_open_menu("manage"))
+
+func exit_pc() -> void:
+	pc_busy = true
+	player.locked = true                                    # still suspended until the camera is back
+	var a: Transform3D = player.camera.global_transform
+	var b := pc_return
+	var tw := create_tween()
+	tw.tween_method(func(w: float): player.camera.global_transform = a.interpolate_with(b, w), 0.0, 1.0, PC_LEAVE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func():
+		pc_busy = false
+		pc_active = false
+		player.set_physics_process(true)
+		player.scripted_camera = false
+		player.tool_view.suppressed = false
+		player.tool_view.visible = true
+		player.tool_view.equip_t = 0.5                       # raised back into the hand
+		player.locked = false)
+
 func _open_menu(kind: String, index := -1) -> void:
 	menu = kind
+	if hud:
+		hud.menu_open = true
 	panel.set_meta("crusher_index",index)
 	panel.visible = kind != "manage"
 	management.visible = kind == "manage"
 	if kind == "manage":
+		management.os.open_desktop()
 		management.refresh()
 	player.locked = true
 	if crusher_audio.playing:
@@ -1663,15 +2096,26 @@ func _open_menu(kind: String, index := -1) -> void:
 	_draw_menu()
 
 func _close_menu() -> void:
+	var from_pc := pc_active
+	if from_pc:
+		management.os.close_desktop()                       # the cursor goes back to the system arrow; the windows stay as they were
 	menu = ""
+	if hud:
+		hud.menu_open = false
 	_confirm_new = false
 	player.tool_view.equip(prog.model_tier(), true)   # always back in hand with the tool you own
 	panel.visible = false
 	panel.pane.pause()                              # the preview stops rendering while no shop is open
 	management.visible = false
+	if plan_view != null:
+		plan_view.visible = false
 	player.locked = false
 	crusher_audio.stream_paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if from_pc:
+		exit_pc()
+	else:
+		management.os.close_desktop()
 
 ## Every menu button goes through here: rapid repeat clicks on the same button inside 150 ms are ignored (no
 ## doubled transactions), the action runs once, and a money drop shows a red "-$n" at the button. Gains arrive
@@ -1681,6 +2125,8 @@ func ui_click(key: String, action: Callable, btn: Control = null) -> void:
 	if now - int(_click_ms.get(key, -100000)) < CLICK_GUARD_MS:
 		return
 	_click_ms[key] = now
+	if menu == "manage" and management != null and management.os != null:
+		management.os.click()
 	_tx_anchor = _button_anchor(btn)
 	var before := state.money
 	action.call()
@@ -1704,27 +2150,65 @@ func _draw_menu() -> void:
 	var p: QuarryStationUI = panel
 	var m := state.money
 	var idx := int(panel.get_meta("crusher_index", -1))
-	p.fit(520.0 if menu == "pause" else 700.0, 165.0 if menu == "pause" else 470.0)
+	p.fit(340.0 if menu == "pause" else 700.0, 332.0 if menu == "pause" else 470.0)
 	match menu:
 		"pause":
-			p.begin("PAUSED", -1, "Optional keys:  F5 save   F9 load   Esc resume")
-			p.text("The game saves itself every minute and when you close it. Save now with the button or F5." if not _confirm_new else "Erase your save and start a brand new game? Click NEW GAME again to confirm.", QuarryTheme.DIM if not _confirm_new else QuarryTheme.WARN, true)
-			p.button_bar([["resume", "RESUME", true, func(): _confirm_new = false; _close_menu()], ["save", "SAVE GAME", true, func(): _save()], ["load", "LOAD GAME", true, func(): _load()],
-				["new", "NEW GAME" if not _confirm_new else "ERASE & RESTART", true, func():
-					if _confirm_new:
-						new_game()
-					else:
-						_confirm_new = true
-						_draw_menu()]])
+			p.begin("PAUSED", -1, "Esc resume   F5 save   F9 load")
+			p.fit(340.0, 332.0)                       # after begin(), which resets the panel to the big size
+			p.text("The game saves itself every minute and when you close it." if not _confirm_new else "Erase your save and start a brand new game? Press ERASE & RESTART again to confirm.", QuarryTheme.DIM if not _confirm_new else QuarryTheme.WARN, true)
+			p.vbutton("resume", "RESUME", true, func(): _confirm_new = false; _close_menu(), "primary", 34.0)
+			p.vbutton_pair(["save", "SAVE GAME", true, func(): _save()], ["load", "LOAD GAME", true, func(): _load()])
+			p.vbutton("main_menu", "MAIN MENU", true, func(): to_main_menu())
+			p.list.add_child(HSeparator.new())
+			p.slider_row("music_vol", "Music", music.volume, music.muted, func(v: float): music.set_volume(v), func(): music.set_muted(not music.muted))
+			p.list.add_child(HSeparator.new())
+			p.vbutton("new", "NEW GAME" if not _confirm_new else "ERASE & RESTART", true, func():
+				if _confirm_new:
+					new_game()
+				else:
+					_confirm_new = true
+					_draw_menu(), "danger")
 		"sell": _draw_sell(p)
 		"upgrades": _draw_upgrades(p)
 		"cart": _draw_cart(p, idx)
 		"storage":
-			p.begin("STORAGE   %d / %d" % [state.total(state.storage), state.storage_capacity()], -1, "Optional keys: 1-6 store all, Shift+1-6 take all")
+			var used := state.total(state.storage)
+			var cap := state.storage_capacity()
+			p.begin("STORAGE", -1, "Optional keys: 1-8 store all, Shift+1-8 take all")
+			var meter := HBoxContainer.new()
+			meter.add_theme_constant_override("separation", 10)
+			p.list.add_child(meter)
+			meter.add_child(UiArt.icon_rect("storage", 32.0))
+			var mv := VBoxContainer.new()
+			mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mv.add_theme_constant_override("separation", 2)
+			meter.add_child(mv)
+			mv.add_child(QuarryTheme.label("%d of %d units used" % [used, cap], QuarryTheme.BODY, QuarryTheme.WARN if used >= cap else QuarryTheme.INK))
+			var bar := ProgressBar.new()
+			bar.min_value = 0
+			bar.max_value = float(maxi(1, cap))
+			bar.value = float(used)
+			bar.show_percentage = false
+			bar.custom_minimum_size = Vector2(0, 12)
+			bar.add_theme_stylebox_override("background", UiSkin.box("bar_groove", QuarryTheme.bar_box(Color(0.08, 0.06, 0.05, 0.95)), [7, 3, 7, 3]))
+			bar.add_theme_stylebox_override("fill", UiSkin.box("bar_fill_red" if used >= cap else "bar_fill_green", QuarryTheme.bar_box(QuarryTheme.GOOD), [4, 3, 4, 3]))
+			mv.add_child(bar)
+			var owned_any := false
 			for i in range(RESOURCE_ORDER.size()):
 				var key: String = RESOURCE_ORDER[i]
-				p.row([[prog.display(key), QuarryTheme.INK, 150], ["bag %d" % int(state.inventory[key]), QuarryTheme.DIM, 90], ["stored %d" % int(state.storage[key]), QuarryTheme.DIM, 110]],
-					[["store_" + key, "STORE ALL", int(state.inventory[key]) > 0, func(): menu_act("storage", i, false)], ["take_" + key, "TAKE ALL", int(state.storage[key]) > 0, func(): menu_act("storage", i, true)]], QuarryTheme.RES_COLORS.get(key, Color.WHITE))
+				var nb := int(state.inventory[key])
+				var ns := int(state.storage[key])
+				if nb <= 0 and ns <= 0:
+					continue                                    # only what you own: no rows of zeros
+				owned_any = true
+				p.row([[prog.display(key), QuarryTheme.INK, 110, HORIZONTAL_ALIGNMENT_LEFT, true], ["bag %d" % nb, QuarryTheme.INK if nb > 0 else QuarryTheme.DIM, 70], ["stored %d" % ns, QuarryTheme.INK if ns > 0 else QuarryTheme.DIM, 90]],
+					[["store_" + key, "STORE ALL", nb > 0 and used < cap, func(): menu_act("storage", i, false)], ["take_" + key, "TAKE ALL", ns > 0, func(): menu_act("storage", i, true)]], QuarryTheme.RES_COLORS.get(key, Color.WHITE), false, key)
+			var bag_total := state.total(state.inventory)
+			p.button_bar([["store_all", "STORE EVERYTHING", bag_total > 0 and used < cap, func(): _storage_all(true), 190, "primary"], ["take_all", "TAKE EVERYTHING", used > 0, func(): _storage_all(false), 190]])
+			if not owned_any:
+				p.text("Nothing in your bag or in the bin yet. Mine some rock, then bring it here to keep it safe.", QuarryTheme.DIM)
+			if used >= cap:
+				p.text("The bin is full. Sell something at the office computer, or upgrade the storage at the workbench.", QuarryTheme.WARN)
 		"crusher":
 			if idx >= 0 and idx < state.crushers.size():
 				var c: Dictionary = state.crushers[idx]
@@ -1826,7 +2310,7 @@ func _draw_cart(p: QuarryStationUI, idx: int) -> void:
 	var title := str(prog.gear_def(id).get("title", id)).to_upper()
 	var near_store := cart_near(id, storage_body)
 	var near_sell := cart_near(id, sell_body)
-	p.begin("%s   %d / %d" % [title, state.cart_total(id), state.cart_cap(id)], state.money, "Load it from your bag, push it (E to let go), unload at the storage crate or sell from it at the selling station.")
+	p.begin("%s   %d / %d" % [title, state.cart_total(id), state.cart_cap(id)], state.money, "Load it from your bag, push it (E to let go), unload at the storage crate or sell from it at the office (beside its door).")
 	for i in range(RESOURCE_ORDER.size()):
 		var key: String = RESOURCE_ORDER[i]
 		var buttons := [["cl_" + key, "LOAD", int(state.inventory[key]) > 0 and state.cart_space(id) > 0, func(): cart_move("load", id, key)],
@@ -1848,26 +2332,44 @@ func _draw_cart(p: QuarryStationUI, idx: int) -> void:
 	if near_store:
 		bar.append(["store_all", "STORE ALL", state.cart_total(id) > 0, func(): cart_move_all("store", id)])
 	p.button_bar(bar)
-	p.text("The crate and the selling station are %s." % ("in reach of this cart" if (near_store or near_sell) else "too far away: push the cart close to one"), QuarryTheme.DIM)
+	p.text("The crate and the office are %s." % ("in reach of this cart" if (near_store or near_sell) else "too far away: push the cart close to one"), QuarryTheme.DIM)
 
 func _draw_sell(p: QuarryStationUI) -> void:
-	var bag_value := 0
+	var total_value := 0
+	var any := false
 	for key in RESOURCE_ORDER:
-		bag_value += int(round(float(state.inventory[key]) * state.unit_price(key)))
-	p.begin("SALES BOOTH", state.money, "Optional keys: 1-6 sell, 7 sell all, Shift+1-6 clerk on/off")
+		var n := business.sellable_units(key)
+		if n > 0:
+			any = true
+			total_value += state.payout(key, n)
+	p.begin("SALES", state.money, "Sells from your bag, the storage bin and the output storages. Shift+1-8 clerk on/off")
 	var R := HORIZONTAL_ALIGNMENT_RIGHT
-	p.row([["MATERIAL", QuarryTheme.DIM, 120], ["IN BAG", QuarryTheme.DIM, 60, R], ["PRICE EACH", QuarryTheme.DIM, 90, R], ["SALE VALUE", QuarryTheme.DIM, 100, R]], [], Color(0, 0, 0, 0), true)
+	if not any:
+		p.text("Nothing to sell yet. Mine some rock, or collect it from storage: whatever you own shows up here.", QuarryTheme.DIM)
+	else:
+		p.row([["MATERIAL", QuarryTheme.DIM, 110], ["IN BAG", QuarryTheme.DIM, 54, R], ["IN STORAGE", QuarryTheme.DIM, 76, R], ["PRICE EACH", QuarryTheme.DIM, 80, R], ["VALUE", QuarryTheme.DIM, 90, R]], [], Color(0, 0, 0, 0), true, "_")
 	for i in range(RESOURCE_ORDER.size()):
 		var key: String = RESOURCE_ORDER[i]
-		var n := int(state.inventory[key])
-		var price_f := state.unit_price(key)
+		var nb := int(state.inventory[key])
+		var ns := int(state.storage.get(key, 0)) + business.output_units(key)
+		var n := nb + ns
+		if n <= 0:
+			continue                              # only what you actually own: no empty rows for materials you have not found
 		var ok: bool = business.authorized[key]
-		p.row([[prog.display(key), QuarryTheme.INK, 120, HORIZONTAL_ALIGNMENT_LEFT, true], [str(n), QuarryTheme.INK if n > 0 else QuarryTheme.DIM, 60, R], [("$%.2f" % price_f) if state.price_mult < 0.995 else ("$%d" % int(price_f)), QuarryTheme.DIM, 90, R], [QuarryTheme.money_text(int(round(float(n) * price_f))), QuarryTheme.MONEY if n > 0 else QuarryTheme.DIM, 100, R, true]],
-			[["clerk_" + key, "Clerk: " + ("on" if ok else "off"), true, func(): menu_act("sell", i, true), 84, "toggle"], ["sell_" + key, "SELL", n > 0, func(): menu_act("sell", i, false), 80, "primary"]], QuarryTheme.RES_COLORS.get(key, Color.WHITE))
-	p.button_bar([["sell_all", "SELL ALL   %s" % QuarryTheme.money_text(bag_value), bag_value > 0, func(): menu_act("sell", 6, false), 260, "primary"]])
-	p.text("'Clerk' chooses what the sales clerk may sell for you. It never stops you selling by hand.")
-	if state.price_mult < 0.995:
-		p.text("Small lots: buyers pay %d%% of the full price. The pay rises as your quarry grows." % int(round(state.price_mult * 100.0)), QuarryTheme.DIM)
+		p.row([[prog.display(key), QuarryTheme.INK, 110, HORIZONTAL_ALIGNMENT_LEFT, true], [str(nb), QuarryTheme.INK if nb > 0 else QuarryTheme.DIM, 54, R], [str(ns), QuarryTheme.INK if ns > 0 else QuarryTheme.DIM, 76, R], ["$%s" % _price_text(state.unit_price(key)), QuarryTheme.DIM, 80, R], [QuarryTheme.money_text(state.payout(key, n)), QuarryTheme.MONEY, 90, R, true]],
+			[["clerk_" + key, "Clerk: " + ("on" if ok else "off"), true, func(): menu_act("sell", i, true), 84, "toggle"], ["sell_" + key, "SELL", true, func(): menu_act("sell", i, false), 80, "primary"]], QuarryTheme.RES_COLORS.get(key, Color.WHITE), false, key)
+	p.button_bar([["sell_all", "SELL ALL   %s" % QuarryTheme.money_text(total_value), total_value > 0, func(): menu_act("sell", RESOURCE_ORDER.size(), false), 260, "primary"], ["office", "OFFICE COMPUTER", true, func(): _open_menu("manage"), 200]])
+	p.text("Prices are the same at every stage. A sale never pays less than $1. 'Clerk' chooses what the sales clerk may sell for you.", QuarryTheme.DIM)
+
+func _storage_all(store: bool) -> void:
+	for key in RESOURCE_ORDER:
+		if store:
+			state.deposit_item(key, 999)
+		else:
+			state.withdraw_item(key, 999)
+
+func _price_text(v: float) -> String:
+	return ("%d" % int(v)) if absf(v - round(v)) < 0.005 else ("%.2f" % v)
 
 ## The workbench panel (Phase 8.3): what is in your hand, what the next tool on the pegboard would change, the price, and the
 ## other upgrades. Same data and purchases as before (menu_act "upgrades"); only the presentation is new.
@@ -1884,22 +2386,17 @@ func _tool_line(tier: int) -> String:
 
 func _draw_upgrades(p: QuarryStationUI) -> void:
 	p.begin("WORKBENCH", state.money, "Click BUY on the bench. Keys 1-6 also work.")
-	var top := 0.0
-	for i in range(prog.tools().size()):
-		top = maxf(top, prog.tool_dps(i))
-	p.text("IN YOUR HAND", QuarryTheme.ACCENT)
-	p.text(_tool_line(state.tool_tier), QuarryTheme.INK)
-	p.text(_bar(prog.tool_dps(state.tool_tier), top) + "  %.0f damage a second" % prog.tool_dps(state.tool_tier), QuarryTheme.GOOD)
 	var nt := prog.next_tool()
 	var tools_total := prog.tools().size()
+	p.text("You are holding the %s  (%.0f damage a second)" % [str(prog.tool()["title"]), prog.tool_dps(state.tool_tier)], QuarryTheme.INK)
 	if nt.is_empty():
 		p.text("Every tool on the pegboard is yours. The jackhammer breaks anything.", QuarryTheme.GOOD)
 		p.offer_item("tool", str(prog.tool()["title"]), str(prog.tool().get("desc", "")), 0, "In your hand", PurchaseOffers.tool_owned(self))
 	else:
 		var nxt := state.tool_tier + 1
-		p.text("NEXT ON THE PEGBOARD", QuarryTheme.ACCENT)
-		p.text(_tool_line(nxt), QuarryTheme.INK)
-		p.text(_bar(prog.tool_dps(nxt), top) + "  %.0f damage a second  (+%d%%)" % [prog.tool_dps(nxt), prog.tool_gain_percent(state.tool_tier, nxt)], QuarryTheme.MONEY)
+		p.text("NEXT UPGRADE", QuarryTheme.ACCENT)
+		var hard_n: String = ["", "stone and coal", "up to iron", "up to copper", "anything, gold too"][clampi(int(nt.get("max_hardness", 1)), 0, 4)]
+		p.text("%.0f damage a second, %d%% more than now. Rock hardness: %s" % [prog.tool_dps(nxt), prog.tool_gain_percent(state.tool_tier, nxt), hard_n], QuarryTheme.GOOD)
 		var newly := int(nt.get("max_hardness", 1)) > int(prog.tool().get("max_hardness", 1))
 		var short := maxi(0, int(nt["cost"]) - state.money)
 		var lock_txt := prog.unlock_missing_text(str(nt["id"]))
@@ -1908,8 +2405,14 @@ func _draw_upgrades(p: QuarryStationUI) -> void:
 	# Phase 9.2: the rest of the pegboard - specialist tools (Q swaps the tool in your hand) and hauling aids
 	var cats := [["TOOLS FOR THE JOB", ["pointed_chisel", "flat_chisel", "repaired_pickaxe", "sledgehammer", "steel_pickaxe", "hardened_pickaxe", "hand_splitter", "powered_hammer", "pneumatic_chisel", "air_compressor"]], ["HAULING", ["hand_cart", "wheelbarrow", "reinforced_wheelbarrow"]]]
 	for cat in cats:
-		p.text(str(cat[0]), QuarryTheme.ACCENT)
+		var shown := []
 		for gid in cat[1]:
+			if not prog.owns(str(gid)) and not prog.gear_obsolete(str(gid)):            # what you own, or have outgrown, is never offered again
+				shown.append(gid)
+		if shown.is_empty():
+			continue
+		p.text(str(cat[0]), QuarryTheme.ACCENT)
+		for gid in shown:
 			var gd := prog.gear_def(str(gid))
 			var have := prog.owns(str(gid))
 			var note := ""
@@ -1923,8 +2426,9 @@ func _draw_upgrades(p: QuarryStationUI) -> void:
 		var key: String = UPGRADE_MENU[i]
 		var info: Dictionary = prog.cfg.get("player_upgrades", {}).get(key, {})
 		var owned: bool = state.upgrades[key]
+		var open_ := owned or prog.unlocked(key)
 		p.item("up_" + key, str(info.get("title", key)), str(info.get("effect", "")), int(state.config["upgrades"][key]),
-			"INSTALLED" if owned else "", "OWNED" if owned else "BUY", not owned, func(): menu_act("upgrades", i + 1, false))
+			"INSTALLED" if owned else "", "OWNED" if owned else "BUY", (not owned) and open_, func(): menu_act("upgrades", i + 1, false), "" if open_ else prog.unlock_missing_text(key))
 
 ## Workbench in the office: the bench top, a vise, and the pegboard of tools above it (Phase 8.3). The tools you own hang
 ## in full colour; the next one is lit and has a price tag; the rest are dim.
@@ -1933,7 +2437,7 @@ var workbench_tag: Label3D
 
 func _build_workbench() -> void:
 	# On the office's front wall, left of the door: clear wall, nothing in the way, in view as you walk in.
-	var b := OFFICE_POS + Vector3(-1.5, 0.0, -1.85)
+	var b := TOOLSHED_POS + Vector3(0.0, 0.0, 1.75)       # against the back wall, clear of the door
 	var wood := MeshKit.mat(QuarryArt.M_WOOD)
 	var steel := MeshKit.mat("SteelPlate")
 	var bench := _solid(world, "Workbench", b + Vector3(0, 0.5, 0), Vector3(1.5, 1.0, 0.7), Color(0.40, 0.28, 0.16))
@@ -1953,20 +2457,38 @@ func _build_workbench() -> void:
 	MeshKit.inst(bench, MeshKit.box(Vector3(0.05, 0.12, 0.2)), steel, b + Vector3(0.64, 1.13, 0.05) - bench.position)           # vise jaw
 	MeshKit.inst(bench, MeshKit.box(Vector3(0.32, 0.04, 0.22)), MeshKit.flat(Color(0.66, 0.5, 0.2)), b + Vector3(-0.35, 1.02, 0.0) - bench.position)   # parts tray
 	# pegboard on the wall above, clear of the door, the lamp and the whiteboard
-	MeshKit.inst(world, MeshKit.box(Vector3(1.5, 1.05, 0.04)), MeshKit.flat(Color(0.62, 0.5, 0.34)), Vector3(b.x, 1.78, OFFICE_POS.z - 2.205))
+	var wall_kit := Node3D.new()                     # the pegboard and the sign board hang on this one node
+	wall_kit.name = "WorkbenchWall"
+	world.add_child(wall_kit)
+	_visual_box(wall_kit, Vector3(b.x, 1.7, TOOLSHED_POS.z + 2.195), Vector3(1.5, 1.28, 0.03), Color(0.62, 0.5, 0.34))
 	workbench_tools = Node3D.new()
 	workbench_tools.name = "WorkbenchTools"
 	world.add_child(workbench_tools)
-	workbench_tools.position = Vector3(b.x, 1.72, OFFICE_POS.z - 2.15)
-	workbench_tools.rotation.y = PI * 0.5            # tools are modelled along z: turn them to run along the wall
+	workbench_tools.position = Vector3(b.x, 1.72, TOOLSHED_POS.z + 2.15)
+	workbench_tools.rotation.y = -PI * 0.5            # tools are modelled along z: turn them to run along the wall
 	workbench_tools.scale = Vector3.ONE * 0.8
-	workbench_tag = Label3D.new()
-	workbench_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	workbench_tag.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	workbench_tag.font_size = 22
-	workbench_tag.pixel_size = 0.005
-	workbench_tag.outline_size = 8
-	workbench_tag.position = Vector3(b.x, 2.5, OFFICE_POS.z - 1.9)
+	# a wall sign above the pegboard: a wooden board in a dark steel frame with two bolts, the pixel-font text lettered on it
+	var sign_z := TOOLSHED_POS.z + 2.17
+	var sign_y := 2.52
+	_visual_box(wall_kit, Vector3(b.x, sign_y, sign_z + 0.012), Vector3(1.62, 0.44, 0.03), Color(0.22, 0.23, 0.25))
+	_visual_box(wall_kit, Vector3(b.x, sign_y, sign_z), Vector3(1.52, 0.34, 0.04), Color(0.36, 0.25, 0.15))
+	for sx in [-0.72, 0.72]:
+		_visual_box(wall_kit, Vector3(b.x + sx, sign_y + 0.14, sign_z - 0.03), Vector3(0.04, 0.04, 0.03), Color(0.5, 0.52, 0.55))
+	var title := PixelLabel.new()
+	title.text = "WORKBENCH"
+	title.font_size = 24
+	title.pixel_size = 0.0072
+	title.modulate = Color(1.0, 0.82, 0.42)
+	title.rotation.y = PI                                  # the board is on the back wall: the letters face out into the room
+	title.position = Vector3(b.x, sign_y + 0.07, sign_z - 0.03)
+	title.visibility_range_end = 9.0
+	world.add_child(title)
+	workbench_tag = PixelLabel.new()
+	workbench_tag.font_size = 16
+	workbench_tag.pixel_size = 0.0058
+	workbench_tag.modulate = Color(1.0, 0.95, 0.82)
+	workbench_tag.rotation.y = PI
+	workbench_tag.position = Vector3(b.x, sign_y - 0.065, sign_z - 0.03)
 	workbench_tag.visibility_range_end = 9.0
 	world.add_child(workbench_tag)
 	_refresh_workbench()
@@ -1994,6 +2516,8 @@ func _refresh_workbench() -> void:
 	# [id, ladder tier or -1] in the order they are bought; ladder tools and the new tools interleave by price
 	var order := [["hand", 0], ["pointed_chisel", -1], ["pickaxe", 1], ["flat_chisel", -1], ["repaired_pickaxe", -1], ["reinforced", 2], ["sledgehammer", -1],
 		["steel_pickaxe", -1], ["hardened_pickaxe", -1], ["hand_splitter", -1], ["powered_hammer", -1], ["drill", 3], ["pneumatic_chisel", -1], ["jackhammer", 4]]
+	# the tools you have moved on from (an older ladder tool, a tool that nothing you own is worse than) come off the board: nothing offers them again
+	order = order.filter(func(o): return int(o[1]) >= state.tool_tier if int(o[1]) >= 0 else not prog.gear_obsolete(str(o[0])))
 	var viewer := QuarryToolView.new()               # only used to build the ladder models without hands
 	for i in range(order.size()):
 		var id: String = order[i][0]
@@ -2036,23 +2560,24 @@ func _refresh_workbench() -> void:
 				(mi as MeshInstance3D).material_override = null
 				(mi as MeshInstance3D).material_overlay = _dim_mat
 		# a small name label under each tool
-		var lbl := Label3D.new()
+		var lbl := PixelLabel.new()
 		lbl.text = prog.item_title(id)
-		lbl.font_size = 14
-		lbl.pixel_size = 0.0035
-		lbl.outline_size = 5
-		lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		lbl.font_size = 16
+		lbl.pixel_size = 0.0027
+		lbl.width = 128.0                                # long names wrap onto two short lines instead of running into the next tool
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 		lbl.modulate = Color(1, 0.95, 0.82) if (owned or is_next) else Color(0.6, 0.58, 0.52)
 		lbl.visibility_range_end = 5.0
 		lbl.rotation.y = -PI * 0.5                      # the parent is turned along the wall: face out of it
-		lbl.position = Vector3(-0.07, y - 0.19, z)
+		lbl.position = Vector3(-0.07, y - 0.17, z)
 		workbench_tools.add_child(lbl)
 	viewer.free()
 	var nt := prog.next_tool()
 	if nt.is_empty():
-		workbench_tag.text = "WORKBENCH\nAll tools owned"
+		workbench_tag.text = "All tools owned"
 	else:
-		workbench_tag.text = "WORKBENCH\nNext: %s  %s" % [str(nt["title"]), QuarryTheme.money_text(int(nt["cost"]))]
+		workbench_tag.text = "Next: %s  %s" % [str(nt["title"]), QuarryTheme.money_text(int(nt["cost"]))]
 	_refresh_gear_props()
 
 # ------------------------------------------------------------------ hauling aids and compressor standing in the yard (Phase 9)
@@ -2151,7 +2676,7 @@ func _cart_follow(delta: float) -> void:
 		_cart_save_t = 0.0
 		state.cart_pos[id] = [held_cart.global_position.x, held_cart.global_position.y, held_cart.global_position.z, held_cart.rotation.y]
 
-## The cart stands close enough to a station (the storage crate, the selling station) to be unloaded there.
+## The cart stands close enough to a station (the storage crate, the office door) to be unloaded there.
 func cart_near(id: String, station: Node3D, radius := 6.5) -> bool:
 	if not cart_nodes.has(id) or station == null:
 		return false
@@ -2166,6 +2691,8 @@ func cart_move(op: String, id: String, key: String, n := 9999) -> int:
 		"store":
 			if cart_near(id, storage_body):
 				moved = state.cart_store(id, key, n)
+				if moved > 0 and cart_nodes.has(id):
+					cart_nodes[id].tip()                        # the barrow tips its load out over the wheel
 		"take":
 			if cart_near(id, storage_body):
 				moved = state.cart_take(id, key, n)
@@ -2173,6 +2700,8 @@ func cart_move(op: String, id: String, key: String, n := 9999) -> int:
 			if cart_near(id, sell_body):
 				var before := state.money
 				moved = state.cart_sell(id, key, n)
+				if moved > 0 and cart_nodes.has(id):
+					cart_nodes[id].tip()
 				if moved > 0:
 					sfx["coin"].play()
 					_notify("Sold %d %s for %s" % [moved, prog.display(key).to_lower(), QuarryTheme.money_text(state.money - before)])
@@ -2216,12 +2745,15 @@ func _draw_shop(p: QuarryStationUI) -> void:
 				owned += 1
 		var ok := prog.unlocked(t)
 		p.offer_item("shop_" + t, str(pair[1]), str(pair[2]), int(prog.machine(t)["price"]), "Owned: %d" % owned, _shop_offer(t, int(pair[3])), "" if ok else "Unlocks at the %s stage" % prog.feature_stage_title(t))
-	if prog.level_unlocked >= 2:
+	if prog.filled_world():
+		pass                                    # the new quarry's levels open as you excavate: there is no permit to buy
+	elif prog.level_unlocked >= 2:
 		p.item("shop_permit", "Excavation permit", "The lower level is open.", 0, "OWNED", "OWNED", false, func(): pass)
 	else:
 		var pok := prog.unlocked("permit")
 		p.item("shop_permit", "Excavation permit", "Opens a 3.5 m lower level with copper and gold.", prog.permit_cost(), "", "BUY", pok, func(): menu_act("shop", 6, false), "" if pok else "Unlocks at the %s stage" % prog.feature_stage_title("permit"))
 	p.text("Rigs work a formation from a drilling pad and fill their own output bin: collect it (E), send a hauler, a belt or the loader.")
+	p.button_bar([["office", "OFFICE COMPUTER", true, func(): _open_menu("manage"), 200]])
 
 ## The offer shown in the pane for a shop card. Something already delivered is simply placed instead of bought.
 func _shop_offer(key: String, digit: int) -> Dictionary:
@@ -2261,12 +2793,17 @@ func _ensure_opening() -> void:
 	if natural and not bool(ex["granted"]):
 		var oc: Dictionary = prog.opening_cfg().get("excavator", {})
 		var pp: Array = oc.get("pos", [-12.0, 0.0, 6.6])
+		var park: Array = fleet.cfg.get("parking", [])
+		if blueprint and park.size() >= 2:
+			pp = park[0]                       # the excavator and the old truck stand in the machinery garage, in their own parking slots
 		var rec := fleet.give("starter_excavator", Vector3(float(pp[0]), float(pp[1]), float(pp[2])), float(oc.get("yaw", 0.0)))
 		if not rec.is_empty():
 			ex["granted"] = true
-			var tc: Dictionary = prog.cfg.get("soil", {}).get("truck", {})
+			var tc: Dictionary = prog.cfg_for("soil").get("truck", {})
 			if not tc.is_empty() and not fleet.owns_type("starter_truck"):
 				var tp: Array = tc["pos"]
+				if blueprint and park.size() >= 2:
+					tp = park[1]
 				fleet.give("starter_truck", Vector3(float(tp[0]), float(tp[1]), float(tp[2])), float(tc.get("yaw", 0.0)))
 			_sync_vehicles()
 	_decorate_starter()
@@ -2274,6 +2811,7 @@ func _ensure_opening() -> void:
 	_build_natural_ground(natural)
 	if soil and is_instance_valid(soil):
 		soil.apply(state.soil_units)
+		soil_follow_topsoil()
 		_update_spoil()
 	if natural and not bool(ex["started"]) and bool(prog.story["intro_seen"]) and not walter_intro_running:
 		_grandpa_to_post()
@@ -2282,10 +2820,16 @@ func _decorate_starter() -> void:
 	var v := _starter_vehicle()
 	if v == null or v.model_root == null:
 		return
-	var old := v.model_root.get_node_or_null("OpeningParts")
-	if old:
-		old.free()
-	OpeningModels.fitted(v.model_root, prog.repair_done("battery"), prog.repair_done("hose"), prog.repair_done("fuel"))
+	var cab: Node3D = v.turret if v.turret != null else v.model_root
+	var old_hose: Node = v.arm.get_node_or_null("BoomHose") if v.arm != null else null
+	if old_hose:
+		old_hose.free()
+	for holder in [v.model_root, cab]:
+		for nm in ["OpeningParts", "OpeningGround"]:
+			var old: Node = holder.get_node_or_null(nm)
+			if old:
+				old.free()
+	OpeningModels.fitted(cab, prog.repair_done("battery"), prog.repair_done("hose"), prog.repair_done("fuel"), v.model_root, v.arm)
 
 func _spawn_repair_parts() -> void:
 	var natural := natural_start_enabled and prog.natural_start()
@@ -2329,8 +2873,24 @@ func _build_natural_ground(natural: bool) -> void:
 		return
 	var ok := func(p: Vector2) -> bool:
 		var v := Vector3(p.x, 0.0, p.y)
-		return not in_pit_corridor(v, 5.0) and not in_hillside_zone(v, 4.0) and not hub_rect().grow(3.0).has_point(p) and p.distance_to(Vector2(2.0, -14.0)) > 3.0 and p.distance_to(Vector2(11.5, -11.0)) > 3.0
-	var info := OpeningModels.natural_ground(world, ok, Rect2(-23.0, -29.0, 46.0, 21.5), 1010)
+		return not in_pit_corridor(v, 5.0) and not in_hillside_zone(v, 4.0) and not hub_rect().grow(3.0).has_point(p) and p.distance_to(Vector2(2.0, -14.0)) > 3.0 and p.distance_to(Vector2(11.5, -11.0)) > 3.0 and absf(p.x) > 4.4 
+	var ok_bp := func(p: Vector2) -> bool:
+		if not ok.call(p):
+			return false
+		if blueprint:                                   # nothing permanent stands where an access road will be built (rects are in the pit frame: local z = world z + 8)
+			for lv in prog.levels():
+				for r in lv.get("roads", []):
+					if Rect2(float(r[0]), float(r[1]), float(r[2]) - float(r[0]), float(r[3]) - float(r[1])).grow(2.0).has_point(Vector2(p.x, p.y + 8.0)):
+						return false
+		return true
+	var info: Dictionary
+	if blueprint:
+		var nr := Node3D.new()                       # no permanent boulders, mounds or scrub in the blueprint quarry: the loose rocks and weeds are the cleanable debris
+		nr.name = "NaturalStart"
+		world.add_child(nr)
+		info = {"root": nr, "boulders": 0, "outcrops": 0, "patches": 0, "scrub": 0, "pebbles": 0}
+	else:
+		info = OpeningModels.natural_ground(world, ok_bp, Rect2(-23.0, -29.0, 46.0, 21.5) if not blueprint else Rect2(-32.0, -56.0, 64.0, 42.0), 1010)
 	natural_root = info["root"]
 	_build_soil()
 	natural_root.set_meta("counts", {"boulders": info["boulders"], "outcrops": info["outcrops"], "patches": info["patches"], "scrub": info["scrub"], "pebbles": info["pebbles"]})
@@ -2338,7 +2898,7 @@ func _build_natural_ground(natural: bool) -> void:
 
 ## The soil field: cells clear of the boulders and outcrops, the paths, the ore outcrops and the spoil heap. State comes from the save.
 func _build_soil() -> void:
-	var sc: Dictionary = prog.cfg.get("soil", {})
+	var sc: Dictionary = prog.cfg_for("soil")
 	if sc.is_empty() or (soil and is_instance_valid(soil)):
 		return
 	var cols := int(sc["cols"])
@@ -2356,7 +2916,7 @@ func _build_soil() -> void:
 	var avoid: Array = [Vector2(2.0, -14.0), Vector2(11.5, -11.0), spoil_pos]
 	for i in range(cols * rows):
 		var p := Vector2(org.x + (float(i % cols) + 0.5) * cell, org.y + (float(i / cols) + 0.5) * cell)
-		var ok := not in_pit_corridor(Vector3(p.x, 0, p.y), 3.0) and not in_hillside_zone(Vector3(p.x, 0, p.y), 1.5) and not hub_rect().has_point(p)
+		var ok := not in_pit_corridor(Vector3(p.x, 0, p.y), 3.0) and not in_hillside_zone(Vector3(p.x, 0, p.y), 1.5) and not hub_rect().has_point(p) and absf(p.x) > 5.0     # the quarry road stays clear (a cell is 2 m wide)
 		for q in solids:
 			if (q as Vector2).distance_to(p) < 2.6:
 				ok = false
@@ -2364,7 +2924,7 @@ func _build_soil() -> void:
 			if (q as Vector2).distance_to(p) < 3.6:
 				ok = false
 		for cid in prog.cleanup_ids():
-			if prog.cleanup_pos(str(cid)).distance_to(p) < 2.8:
+			if prog.cleanup_pos(str(cid)).distance_to(p) < 1.8:
 				ok = false           # weeds and rubble are never buried under a soil pile: the ground around them stays bare
 		mask[i] = 1 if ok else 0
 	soil = QuarrySoil.new()
@@ -2375,27 +2935,103 @@ func _build_soil() -> void:
 	spoil_node.name = "SpoilHeap"
 	spoil_node.position = Vector3(spoil_pos.x, 0.0, spoil_pos.y)
 	world.add_child(spoil_node)
-	var ring := MeshKit.Soup.new()
-	MeshKit.frustum_into(ring, Vector3.ZERO, float(sc["spoil"]["radius"]), float(sc["spoil"]["radius"]), 0.04, 14)
-	MeshKit.inst(spoil_node, ring.mesh(), MeshKit.mat("ExcavatedDirt"))
-	var mound := MeshKit.inst(spoil_node, MeshKit.rock(Vector3(3.6, 1.8, 3.6), 77, 3, 8), MeshKit.mat("ExcavatedDirt"))
+	# the spoil heap: a square, highlighted pad on the ground with a pile on it that grows bigger and bigger with every load tipped there
+	var half: float = float(sc["spoil"]["radius"]) + 0.8                    # half the pad's side (the dump check reaches radius + 1.5 m from its centre)
+	var pad := MeshKit.Soup.new()
+	pad.quad(Vector3(-half, 0.045, -half), Vector3(-half, 0.045, half), Vector3(half, 0.045, half), Vector3(half, 0.045, -half))
+	MeshKit.inst(spoil_node, pad.mesh(), MeshKit.mat("ExcavatedDirt"))
+	var glow := StandardMaterial3D.new()                                    # the bright border: unshaded amber that pulses so the pad can be seen across the quarry
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color(1.0, 0.72, 0.18)
+	glow.emission_enabled = true
+	glow.emission = Color(1.0, 0.7, 0.15)
+	glow.emission_energy_multiplier = 1.2
+	var border := MeshKit.Soup.new()
+	var bw := 0.22
+	for e in [[-half, -half, half, -half + bw], [-half, half - bw, half, half], [-half, -half, -half + bw, half], [half - bw, -half, half, half]]:
+		border.quad(Vector3(e[0], 0.07, e[1]), Vector3(e[0], 0.07, e[3]), Vector3(e[2], 0.07, e[3]), Vector3(e[2], 0.07, e[1]))
+	var border_mi := MeshKit.inst(spoil_node, border.mesh(), glow)
+	border_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tint := StandardMaterial3D.new()                                    # a faint amber wash over the whole pad
+	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tint.albedo_color = Color(1.0, 0.7, 0.2, 0.16)
+	var wash := MeshKit.Soup.new()
+	wash.quad(Vector3(-half, 0.06, -half), Vector3(-half, 0.06, half), Vector3(half, 0.06, half), Vector3(half, 0.06, -half))
+	MeshKit.inst(spoil_node, wash.mesh(), tint).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spoil_node.set_meta("glow", glow)
+	# the pile itself (one low-poly mound that grows in height and footprint; its own size at full growth fills most of the pad)
+	var mound := MeshKit.inst(spoil_node, MeshKit.rock(Vector3(6.6, 3.2, 6.6), 77, 3, 8), MeshKit.mat("ExcavatedDirt"))
 	spoil_node.set_meta("mound", mound)
-	for k in range(4):
-		var a := TAU * float(k) / 4.0 + 0.4
-		var stake := MeshKit.Soup.new()
-		MeshKit.box_into(stake, Vector3.ZERO, Vector3(0.08, 1.2, 0.08))
-		MeshKit.box_into(stake, Vector3(0, 0.55, 0), Vector3(0.3, 0.12, 0.02))
-		MeshKit.inst(spoil_node, stake.mesh(), MeshKit.flat(Color(0.9, 0.55, 0.15)), Vector3(cos(a) * float(sc["spoil"]["radius"]), 0.6, sin(a) * float(sc["spoil"]["radius"])))
+	for sx in [-1.0, 1.0]:                                                  # a post at each corner with a flag, so the corners read from far away
+		for sz in [-1.0, 1.0]:
+			var stake := MeshKit.Soup.new()
+			MeshKit.box_into(stake, Vector3.ZERO, Vector3(0.1, 1.6, 0.1))
+			MeshKit.box_into(stake, Vector3(0.0, 0.7, 0.0), Vector3(0.42, 0.18, 0.03))
+			MeshKit.inst(spoil_node, stake.mesh(), MeshKit.flat(Color(0.95, 0.55, 0.12)), Vector3(sx * half, 0.8, sz * half))
+	var cap_label := PixelLabel.new()
+	cap_label.text = "SPOIL HEAP"
+	cap_label.font_size = 24
+	cap_label.pixel_size = 0.012
+	cap_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	cap_label.modulate = Color(1.0, 0.82, 0.4)
+	cap_label.position = Vector3(0, 2.3, -half)
+	cap_label.visibility_range_end = 60.0
+	spoil_node.add_child(cap_label)
+	spoil_node.set_meta("label", cap_label)
+	if formation_nodes.has("q_top") and blueprint:
+		(formation_nodes["q_top"] as QuarryFormation).clean_decor(spoil_node.global_position, half * 1.5)       # no scrub standing in the pad
 	_update_spoil()
+
+## The pile grows with everything tipped there: its height and footprint follow the cube root of the soil units (a heap's volume), so the first loads change it a lot and
+## it keeps getting visibly bigger. Full size at SPOIL_FULL units. The pad's border pulses so it can be found.
+const SPOIL_FULL := 500.0
+var _spoil_shown := -1.0
 
 func _update_spoil() -> void:
 	if spoil_node == null or not is_instance_valid(spoil_node):
 		return
 	var mound: MeshInstance3D = spoil_node.get_meta("mound")
-	var f := clampf(float(state.soil_dumped) / 120.0, 0.0, 1.0)
-	mound.visible = state.soil_dumped > 0
-	mound.scale = Vector3(0.3 + 0.7 * f, 0.15 + 0.85 * f, 0.3 + 0.7 * f)
+	var n := float(state.soil_dumped)
+	var f := clampf(pow(n / SPOIL_FULL, 1.0 / 3.0), 0.0, 1.0)
+	mound.visible = n > 0.0
+	var goal := Vector3(0.18 + 0.82 * f, 0.1 + 0.9 * f, 0.18 + 0.82 * f)
+	if _spoil_shown < 0.0 or not mound.visible:
+		mound.scale = goal
+	else:
+		var tw := create_tween()
+		tw.tween_property(mound, "scale", goal, 0.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_spoil_shown = n
 	mound.position.y = -0.1
+	var lb: Label3D = spoil_node.get_meta("label", null)
+	if lb != null:
+		lb.text = "SPOIL HEAP" if n <= 0.0 else "SPOIL HEAP  %d" % int(n)
+
+func _pulse_spoil(t: float) -> void:
+	if spoil_node != null and is_instance_valid(spoil_node) and spoil_node.has_meta("glow"):
+		(spoil_node.get_meta("glow") as StandardMaterial3D).emission_energy_multiplier = 1.0 + 0.7 * (0.5 + 0.5 * sin(t * 3.2))
+
+
+## The loose soil lies ON the topsoil layer (the formation "q_top"). Where that layer has been dug away, the soil that stood on it goes with it: a cell can
+## never float over a hole. Safe to call at any time (building, a dig, a load); a cell sits wholly inside one topsoil column (both grids are on even metres).
+func soil_follow_topsoil() -> int:
+	if soil == null or not is_instance_valid(soil) or not prog.is_formation("q_top") or not formation_nodes.has("q_top"):
+		return 0
+	var cleared := 0
+	for i in range(soil.units.size()):
+		if int(soil.units[i]) <= 0:
+			continue
+		var col := prog.cell_index_at("q_top", soil.cell_center(i))
+		if col >= 0 and prog.column_units("q_top", col) <= 0:
+			soil.units[i] = 0
+			soil._dirty_cells[i] = true
+			soil._dirty = true
+			cleared += 1
+	if cleared > 0:
+		soil.refresh()
+		soil_sync_state()
+		nav_dirty = true
+	return cleared
 
 func soil_sync_state() -> void:
 	if soil and is_instance_valid(soil):
@@ -2427,31 +3063,14 @@ func _use_starter(v: QuarryVehicle) -> void:
 				missing.append(str(prog.opening_cfg().get("parts", {}).get(p, {}).get("title", p)).to_lower())
 		_notify("The excavator is broken: it still needs the %s. Pick the parts up near the workshop." % ", ".join(missing))
 
-## A short first-person repair: the view drops to the engine, three wrench taps with sparks, the part is fitted and the machine changes.
+## The part in hand is fitted with its own short sequence at its real place on the machine (scripts/repair_sequence.gd).
+var repair_seq: RepairSequence
+
 func _install_part(v: QuarryVehicle) -> void:
 	var part := prog.carried_part()
-	repair_busy = true
-	player.locked = true
-	var at := v.global_position + Vector3(0, 1.3, 0)
-	_turn_view_to(at, 0.35)
-	var tw := create_tween()
-	tw.tween_property(player.camera, "rotation:x", -0.35, 0.3)
-	for k in range(3):
-		tw.tween_callback(func():
-			sfx["hit_reinforced"].play()
-			fx.impact(at + Vector3(0.0, 0.1 * float(k), 0.0), "iron_ore", 0.8, Vector3.UP))
-		tw.tween_interval(0.32)
-	tw.tween_callback(func():
-		prog.install_part()
-		_decorate_starter()
-		_spawn_repair_parts()
-		sfx["unlock"].play()
-		hud.toast(str(prog.opening_cfg().get("parts", {}).get(part, {}).get("title", part)) + " fitted", "%d of 3 repairs done" % prog.repairs_done(), "unlock")
-		create_tween().tween_property(player.camera, "rotation:x", 0.0, 0.4)
-		player.locked = false
-		repair_busy = false
-		if prog.repairs_complete():
-			_excavator_start_scene(v))
+	if part == "" or repair_busy or repair_seq != null:
+		return
+	RepairSequence.new().start(self, v, part)
 
 ## Everything is fitted: Grandpa helps start it. The engine struggles before it catches; then normal play resumes at once.
 func _excavator_start_scene(v: QuarryVehicle) -> void:
@@ -2460,18 +3079,73 @@ func _excavator_start_scene(v: QuarryVehicle) -> void:
 	_turn_view_to(v.global_position + Vector3(0, 1.4, 0), 0.4)
 	_open_walter_dialog(prog.opening_cfg().get("start_lines", []), func(_skipped: bool): _engine_struggle(v))
 
+## The first start: the view rises into the operator's seat, the key is turned, the starter cranks and the engine coughs and stalls once (the fuel needs a moment to
+## reach the pump), the second crank catches, the machine shudders into a steady idle and puffs exhaust. Then Grandpa's line and the controls unlock.
+var _cam_home := Vector3.ZERO
+var _engine_audio: AudioStreamPlayer3D
+
 func _engine_struggle(v: QuarryVehicle) -> void:
 	repair_busy = true
 	player.locked = true
+	_cam_home = player.camera.position
+	var cab: Node3D = v.turret if v.turret != null else v.model_root
+	var seat: Vector3 = cab.to_global(Vector3(0.0, 1.95, 0.1))
+	var exhaust: Vector3 = cab.to_global(Vector3(0.45, 1.95, 0.45))
 	var base: Vector3 = v.model_root.position
+	_engine_audio = AudioStreamPlayer3D.new()
+	_engine_audio.stream = load("res://audio/rig_loop.wav")
+	_engine_audio.unit_size = 6.0
+	_engine_audio.max_distance = 45.0
+	_engine_audio.volume_db = -40.0
+	v.add_child(_engine_audio)
+	_engine_audio.position = Vector3(0, 1.4, 0)
+	if boarding_enabled and QuarryBoarding.has_cab(v):
+		# the person climbs up through the cab door and sits down (door, step, doorway, seat), then turns the key
+		var frames := QuarryBoarding.poses_in(v, player.camera.global_transform)
+		QuarryBoarding.play(self, player.camera, frames, {
+			"look at the step": func(): QuarryBoarding.swing_door(self, v, true),
+			"sit": func(): QuarryBoarding.swing_door(self, v, false, 0.6)},
+			func(): _engine_ignition(v, base, exhaust))
+	else:
+		var tw0 := create_tween()
+		tw0.tween_property(player.camera, "global_position", seat, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)       # into the seat
+		tw0.tween_callback(func(): _engine_ignition(v, base, exhaust))
+
+func _engine_ignition(v: QuarryVehicle, base: Vector3, exhaust: Vector3) -> void:
 	var tw := create_tween()
-	for k in range(4):
-		tw.tween_callback(func():
-			sfx["hit_reinforced"].play()
-			fx.chunk_break(v.global_position + Vector3(0.4, 1.7, -0.9), "coal"))
-		tw.tween_property(v.model_root, "position", base + Vector3(0.0, 0.05, 0.0), 0.12)
-		tw.tween_property(v.model_root, "position", base, 0.12)
-		tw.tween_interval(0.28)
+	tw.tween_callback(func():
+		hud.toast("Ignition", "Turning the key...", "info")
+		QuarryBoarding.key_turn(self, v, true)                 # the key turns, the dashboard lamps light
+		_engine_audio.pitch_scale = 0.5
+		_engine_audio.volume_db = -6.0
+		_engine_audio.play())
+	for k in range(6):                                                                                                  # first crank: it turns over but does not catch
+		tw.tween_property(_engine_audio, "pitch_scale", 0.62, 0.11)
+		tw.tween_property(_engine_audio, "pitch_scale", 0.44, 0.11)
+	tw.tween_callback(func():
+		_engine_audio.volume_db = -40.0
+		sfx["hit_reinforced"].play()
+		QuarryBoarding.lamps(v, false)                         # the dash flickers out as the engine dies
+		fx.chunk_break(exhaust, "coal")
+		hud.toast("It coughs and stalls", "The fuel has not reached the pump yet - try again.", "info"))
+	tw.tween_interval(0.8)
+	tw.tween_callback(func():
+		QuarryBoarding.lamps(v, true)
+		_engine_audio.volume_db = -6.0
+		_engine_audio.pitch_scale = 0.5)
+	for k in range(5):                                                                                                  # second crank: it catches
+		tw.tween_property(_engine_audio, "pitch_scale", 0.66, 0.1)
+		tw.tween_property(_engine_audio, "pitch_scale", 0.5, 0.1)
+	tw.tween_callback(func():
+		sfx["unlock"].play()
+		for puff in range(7):
+			get_tree().create_timer(0.2 * float(puff)).timeout.connect(func(): fx.chunk_break(exhaust + Vector3(0, 0.1 * float(puff % 3), 0), "coal"))
+		var shake := create_tween()
+		for k2 in range(9):                                                                                             # a shudder that settles into a faint idle
+			var amp := 0.06 * (1.0 - float(k2) / 9.0) + 0.004
+			shake.tween_property(v.model_root, "position", base + Vector3(0.0, amp, 0.0), 0.07)
+			shake.tween_property(v.model_root, "position", base, 0.07))
+	tw.tween_property(_engine_audio, "pitch_scale", 1.0, 0.9).set_trans(Tween.TRANS_SINE)
 	tw.tween_callback(func(): _engine_runs(v, base))
 
 func _engine_runs(v: QuarryVehicle, base: Vector3) -> void:
@@ -2482,7 +3156,32 @@ func _engine_runs(v: QuarryVehicle, base: Vector3) -> void:
 	_open_walter_dialog(prog.opening_cfg().get("running_lines", []), func(_s2: bool): _after_start(), true)
 
 func _after_start() -> void:
-	create_tween().tween_property(player.camera, "rotation:x", 0.0, 0.4)
+	var sv := _starter_vehicle()
+	if boarding_enabled and sv != null and QuarryBoarding.has_cab(sv):
+		var cam := player.camera
+		var ground := player.global_transform * Transform3D(Basis(), _cam_home)
+		var frames := QuarryBoarding.poses_out(sv, ground)
+		frames[0][0] = cam.global_transform
+		QuarryBoarding.play(self, cam, frames, {
+			"turn to the door": func(): QuarryBoarding.swing_door(self, sv, true),
+			"ground": func(): QuarryBoarding.swing_door(self, sv, false, 0.55)},
+			func():
+				cam.position = _cam_home
+				cam.rotation = Vector3.ZERO
+				_finish_after_start())
+	else:
+		var back := create_tween()
+		back.set_parallel(true)
+		back.tween_property(player.camera, "rotation:x", 0.0, 0.4)
+		back.tween_property(player.camera, "position", _cam_home, 0.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)      # out of the cab and back to eye height
+		_finish_after_start()
+
+func _finish_after_start() -> void:
+	QuarryBoarding.lamps(_starter_vehicle(), false) if _starter_vehicle() != null else null
+	if _engine_audio and is_instance_valid(_engine_audio):
+		var fade := create_tween()
+		fade.tween_property(_engine_audio, "volume_db", -40.0, 1.2)
+		fade.tween_callback(func(): if is_instance_valid(_engine_audio): _engine_audio.queue_free())
 	player.locked = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	repair_busy = false
@@ -2551,6 +3250,8 @@ func order_machine(key: String) -> bool:
 	var titles := {"crusher": "Small jaw crusher", "hopper": "Small hopper", "sorter": "Manual sorting table", "output": "Output storage", "advanced_crusher": "Advanced crusher", "conveyor": "Straight conveyor",
 		"conveyor_left": "Left corner conveyor", "conveyor_right": "Right corner conveyor"}
 	hud.toast("Delivery confirmed", "%s is in your construction inventory - place it from the order screen or in construction mode." % titles.get(key, key), "unlock")
+	if delivery:
+		delivery.start_crate(key)                  # cosmetic flatbed with the crate; the inventory above is already final
 	_sfx_unlock()
 	return true
 
@@ -2580,7 +3281,7 @@ func menu_act(kind: String, digit: int, shift: bool) -> void:
 				business.authorized[RESOURCE_ORDER[digit]] = not business.authorized[RESOURCE_ORDER[digit]]
 			elif digit < RESOURCE_ORDER.size():
 				sell_from_bag([RESOURCE_ORDER[digit]])
-			elif digit == 6:
+			elif digit == RESOURCE_ORDER.size():
 				sell_from_bag(RESOURCE_ORDER)
 		"upgrades":
 			if digit == 0:
@@ -2660,8 +3361,12 @@ func menu_act(kind: String, digit: int, shift: bool) -> void:
 						elif not up.is_empty():
 							_notify("Need $%d" % int(up["cost"]))
 
-func placement_valid(pos: Vector3, yaw: float) -> bool:
+const MACHINE_FOOT := Vector2(2.2, 1.6)      ## x (across) and z (along) footprint of a placed machine at yaw 0
+
+func placement_valid(pos: Vector3, yaw: float, machine := true) -> bool:
 	if not in_build_area(pos) or pos.distance_to(Vector3(0,0,8))<2.0 or not _on_ground(pos) or _near_vehicle(pos, 3.0):
+		return false
+	if machine and not footprint_ok(pos, yaw):
 		return false
 	for body in world.get_children():
 		if body == ghost or not body is StaticBody3D or body.name == "Quarry floor" or body.has_meta("ground"):
@@ -2681,6 +3386,37 @@ func placement_valid(pos: Vector3, yaw: float) -> bool:
 		var p: Array = state.crushers[i]["position"]
 		if Vector2(pos.x,pos.z).distance_to(Vector2(float(p[0]),float(p[2])))<2.5:
 			return false
+	return true
+
+## Phase 1: the machine's real (rotated) footprint must stand on level, solid ground - every sample point of it lands on the floor within
+## 0.2 m of the machine's own height on a gentle surface, so nothing floats over a drop or a step - and nothing solid (rock, wall, another
+## machine) may occupy the volume the machine would fill.
+func footprint_ok(pos: Vector3, yaw: float) -> bool:
+	var basis := Basis(Vector3.UP, yaw)
+	var space := get_world_3d().direct_space_state
+	for ox in [-0.5, 0.0, 0.5]:
+		for oz in [-0.5, 0.0, 0.5]:
+			var p: Vector3 = pos + basis * Vector3(ox * MACHINE_FOOT.x, 0.0, oz * MACHINE_FOOT.y)
+			var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.5, 0), p - Vector3(0, 1.2, 0), 1)
+			var h := space.intersect_ray(q)
+			if h.is_empty():
+				return false
+			var body: Node = h["collider"]
+			if not (body.name == "Quarry floor" or body.has_meta("ground")):
+				return false
+			if absf(float(h["position"].y) - pos.y) > 0.2 or float(h["normal"].y) < 0.9:
+				return false
+	var box := BoxShape3D.new()
+	box.size = Vector3(MACHINE_FOOT.x - 0.1, 1.3, MACHINE_FOOT.y - 0.1)
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = box
+	sq.transform = Transform3D(basis, pos + Vector3(0, 0.25 + 0.65, 0))
+	sq.collision_mask = 1
+	for hit in space.intersect_shape(sq, 16):
+		var c: Node = hit["collider"]
+		if c == ghost or c.has_meta("ground") or c.name == "Quarry floor" or str(c.get_meta("kind", "")) in ["conveyor", "piece"]:
+			continue
+		return false
 	return true
 
 ## Buildable ground: the original quarry floor, plus the east expansion once it is open.
@@ -2900,7 +3636,8 @@ func _create_crusher(index: int) -> void:
 	_visual_box(body,Vector3(0,0.68,0),Vector3(1.0,0.45,1.0),Color(0.44,0.39,0.28))
 	if art:
 		art.dress_crusher(body, tier)
-	var lbl := Label3D.new()
+	var lbl := PixelLabel.new()
+	lbl.readout = true
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	lbl.font_size = 26
@@ -2935,6 +3672,13 @@ func _save(quiet := false) -> void:
 	fleet.driving_id = driving.vehicle_id if driving else -1
 	var data := state.snapshot()
 	data["pieces"] = pieces
+	var vps := []
+	for pid in vein_pieces:
+		if ground_pieces.has(pid) and is_instance_valid(ground_pieces[pid]):
+			var vp: Dictionary = vein_pieces[pid]
+			vps.append({"id": pid, "kind": vp["kind"], "col": vp["col"], "res": vp["res"], "i": vp["i"]})
+	data["vein_pieces"] = vps
+	data["vein_seq"] = vein_seq
 	data["phase2"] = business.snapshot()
 	data["phase3"] = fleet.snapshot()
 	data["phase5"] = prog.snapshot()
@@ -2948,7 +3692,12 @@ func _save(quiet := false) -> void:
 		return
 	f.store_string(JSON.stringify(data))
 	f.close()
-	if FileAccess.file_exists(SAVE_PATH):
+	if _save_usable(tmp) == null:                     # never promote a file that would not load
+		DirAccess.remove_absolute(tmp)
+		if not quiet:
+			_notify("Save failed")
+		return
+	if _save_usable(SAVE_PATH) != null:               # only a GOOD current save becomes the backup: a broken one must not overwrite it
 		DirAccess.copy_absolute(SAVE_PATH, SAVE_BACKUP)
 	if DirAccess.rename_absolute(tmp, SAVE_PATH) != OK:
 		DirAccess.remove_absolute(SAVE_PATH)
@@ -2961,18 +3710,75 @@ func _save(quiet := false) -> void:
 	elif placing:
 		pass
 
-## The newest readable save: the main file, or the backup of the one before it.
+## A save is usable only if it parses AND the game state really restores from it (a file that is valid JSON but has lost its
+## state, or was written half-way, is not a save).
+func _save_usable(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (d is Dictionary) or not d.has("pieces") or not (d["pieces"] is Array):
+		return null
+	var scratch := State.new(state.config)
+	if not scratch.restore(d):
+		return null
+	return d
+
+## The newest usable save: the main file, or the backup of the one before it.
 func _read_save() -> Variant:
 	for path in [SAVE_PATH, SAVE_BACKUP]:
-		if FileAccess.file_exists(path):
-			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
-			if d is Dictionary and d.has("pieces"):
-				return d
+		var d = _save_usable(path)
+		if d != null:
+			return d
 	return null
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and autosave_enabled and player != null:
 		_save(true)                                  # closing the window keeps your progress
+
+## The main menu: the world is paused behind it and a film camera shows the quarry.
+func _show_title() -> void:
+	if title != null or player == null:
+		return
+	menu = "title"
+	player.locked = true
+	hud.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	title = QuarryTitleMenu.new()
+	ui.add_child(title)
+	title.setup(self, _save_usable(SAVE_PATH) != null or _save_usable(SAVE_BACKUP) != null)
+	title.chosen.connect(_title_chosen)
+
+func _title_chosen(what: String) -> void:
+	match what:
+		"quit":
+			get_tree().quit()
+		"new":
+			if FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_BACKUP):
+				Engine.set_meta("qd_skip_title", true)         # the reload that follows goes straight into the new game
+				new_game()
+				return
+			_close_title()
+		"continue":
+			_close_title()
+
+func _close_title() -> void:
+	if title == null:
+		return
+	title.release()
+	title.queue_free()
+	title = null
+	menu = ""
+	hud.visible = true
+	player.locked = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not prog.story["intro_seen"]:
+		call_deferred("_show_intro")
+
+## Back to the main menu (from the pause menu): the game is saved first.
+func to_main_menu() -> void:
+	if autosave_enabled:
+		_save(true)
+	get_tree().reload_current_scene()
 
 ## Erases the save and starts over (asked twice in the pause menu).
 func new_game() -> void:
@@ -3011,6 +3817,9 @@ func _load(quiet := false) -> void:
 			rev += int(business.daily[day].get("revenue", 0))
 		state.earned = maxi(state.earned, rev + state.money)
 		prog.check_stages()
+	if ramps != null:
+		ramps.restore(state.ramps)                       # temporary haul ramps come back exactly as they were (older saves have none)
+	prog.ensure_starter_tools(false)                 # an older save gains Grandpa's shovel (and keeps the tool it had in hand)
 	var legacy := _migrate_legacy_deposits()
 	var resume_driving := fleet.driving_id
 	_reset_driving()
@@ -3049,6 +3858,11 @@ func _load(quiet := false) -> void:
 			elif LEGACY_DEPOSITS.has(kind):
 				legacy_pieces[kind] = int(legacy_pieces.get(kind, 0)) + 1
 	_restore_legacy_pieces(legacy_pieces)
+	vein_pieces.clear()
+	vein_seq = int(data.get("vein_seq", 0))
+	for vp in data.get("vein_pieces", []):
+		if vp is Dictionary and formation_nodes.has(str(vp.get("kind", ""))) and int(vp.get("col", -1)) < prog.column_count(str(vp["kind"])):
+			_spawn_vein_piece(str(vp["kind"]), int(vp["col"]), str(vp["res"]), int(vp.get("i", 0)), str(vp["id"]))
 	_cine_stop()
 	_remove_walter()
 	_remove_fossil()
@@ -3079,12 +3893,16 @@ func _load(quiet := false) -> void:
 	business.compute_links()
 	_sync_workers()
 	_sync_vehicles(true)
+	_relocate_pit_vehicles()
 	_ensure_opening()
 	_rebake_nav()
 	var p: Array = state.player_position
-	player.position = Vector3(float(p[0]),maxf(0.05,float(p[1])),float(p[2]))
+	# the quarry has floors below ground level: keep the saved height (a terrace at y -7 is not lifted to the surface), then make
+	# sure there really is ground under it
+	player.position = Vector3(float(p[0]), float(p[1]) + 0.1, float(p[2]))
 	player.rotation.y = state.player_yaw
 	player.velocity = Vector3.ZERO
+	_validate_loaded_position.call_deferred()
 	_update_light()
 	if menu != "":
 		_close_menu()
@@ -3095,17 +3913,55 @@ func _load(quiet := false) -> void:
 		hud.shown_money = float(state.money)
 		hud.refresh_panels()
 
+## An old-world save (the pre-dug pit) has machines parked where the new quarry is solid or has a different shape: they are moved to the garage row
+## or the apron, never lost or duplicated. Only the staging lane and the ramp keep what stands on them.
+func _relocate_pit_vehicles() -> void:
+	if pit_zone == null or not prog.migrated_filled:
+		return
+	prog.migrated_filled = false
+	for v in vehicle_nodes.values():
+		var l: Vector3 = pit_zone.to_loc(v.global_position)
+		var in_basin: bool = absf(l.x) <= pit_zone.basin_w * 0.5 + 2.0 and l.z <= pit_zone.basin_zs() and l.z >= pit_zone.basin_zn() - 2.0
+		var access: bool = Rect2(-52.0, -81.0, 64.0, 14.0).has_point(Vector2(l.x, l.z)) or (absf(l.x) <= 6.0 and l.z > -70.0)
+		if not in_basin or access:
+			continue
+		var slot = free_parking_slot(v.vtype)
+		if slot == null:
+			slot = free_fallback_slot(v.vtype)
+		if slot == null:
+			continue
+		v.global_position = slot
+		v.rotation.y = 0.0
+		v.speed = 0.0
+		v.velocity = Vector3.ZERO
+		var rec := fleet.vehicle(v.vehicle_id)
+		if not rec.is_empty():
+			rec["position"] = [slot.x, slot.y, slot.z]
+			rec["yaw"] = 0.0
+
+## After a load: if there is no floor within 3 m below the restored position (the terrain changed, an old save, a removed machine),
+## the player is put back on the last safe ground instead of falling through the world.
+func _validate_loaded_position() -> void:
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if player == null or driving != null:
+		return
+	var q := PhysicsRayQueryParameters3D.create(player.global_position + Vector3(0, 0.6, 0), player.global_position + Vector3(0, -3.0, 0), 1 | 8)
+	q.exclude = [player.get_rid()]
+	if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+		safety.rescue("loaded where there is no ground")
+
 # ===================================================================== Phase 2
 
 func _on_milestone(id: String) -> void:
 	if hud:
-		var titles := {"first_employee": ["Milestone: First Employee", "Remote management (M) and +5% staff productivity"], "mechanized": ["Milestone: Mechanized Quarry", "Conveyor belts and the front loader unlocked"], "automated": ["Milestone: Automated Business", "The east expansion is open"]}
+		var titles := {"first_employee": ["Milestone: First Employee", "Remote management (M) and +5% staff productivity"], "mechanized": ["Milestone: Mechanized Quarry", "Conveyor belts unlocked"], "automated": ["Milestone: Automated Business", "The east expansion is open"]}
 		var t: Array = titles.get(id, [id, ""])
 		hud.toast(str(t[0]), str(t[1]), "milestone")
 		_sfx_unlock()
 	match id:
 		"first_employee": _notify("Milestone: First Employee - remote management (M) and +5% productivity unlocked")
-		"mechanized": _notify("Milestone: Mechanized Quarry - conveyor belts unlocked at the kiosk")
+		"mechanized": _notify("Milestone: Mechanized Quarry - conveyor belts unlocked on the office computer")
 		"automated":
 			_notify("Milestone: Automated Business - the east quarry expansion is open!")
 			_set_expansion(true)
@@ -3114,19 +3970,21 @@ func fmt_time(minutes: int) -> String:
 	return "%02d:%02d" % [posmod(minutes, 1440) / 60, posmod(minutes, 60)]
 
 func _build_phase2_area() -> void:
-	var floor_body := _solid(world, "Expansion floor", Vector3(39,-0.25,0), Vector3(20,0.5,26), Color(0.36,0.33,0.27))
-	floor_body.set_meta("ground", true)
-	_solid(world, "Expansion cliff", Vector3(39,3,-14), Vector3(22,6,2), Color(0.33,0.32,0.29))
-	_solid(world, "Expansion cliff", Vector3(39,3,14), Vector3(22,6,2), Color(0.34,0.32,0.29))
-	_solid(world, "Expansion cliff", Vector3(50,3,0), Vector3(2,6,30), Color(0.32,0.31,0.28))
-	var barrier := _solid(world, "Rockfall barrier", Vector3(29.6,2.0,0), Vector3(1.2,4.0,26), Color(0.42,0.37,0.31))
-	expansion_gate.append(barrier)
-	var desk := _solid(world, "Management desk", Vector3(OFFICE_POS.x,0.5,13.4), Vector3(1.8,1.0,0.8), Color(0.30,0.20,0.12))
+	if not blueprint:                        # the old east expansion: grey cliff blocks and a rockfall barrier east of the old yard. The blueprint world has no such area.
+		var floor_body := _solid(world, "Expansion floor", Vector3(39,-0.25,0), Vector3(20,0.5,26), Color(0.36,0.33,0.27))
+		floor_body.set_meta("ground", true)
+		_solid(world, "Expansion cliff", Vector3(39,3,-14), Vector3(22,6,2), Color(0.33,0.32,0.29))
+		_solid(world, "Expansion cliff", Vector3(39,3,14), Vector3(22,6,2), Color(0.34,0.32,0.29))
+		_solid(world, "Expansion cliff", Vector3(50,3,0), Vector3(2,6,30), Color(0.32,0.31,0.28))
+		var barrier := _solid(world, "Rockfall barrier", Vector3(29.6,2.0,0), Vector3(1.2,4.0,26), Color(0.42,0.37,0.31))
+		expansion_gate.append(barrier)
+	var desk := _solid(world, "Management desk", Vector3(OFFICE_POS.x, 0.5, OFFICE_POS.z + BuildingDetails.OFFICE_DESK_Z), Vector3(1.8,1.0,0.9), Color(0.30,0.20,0.12))     # against the back wall (the art builds the desk on it)
 	desk.set_meta("kind", "office")
-	_visual_box(desk, Vector3(-0.4,0.62,0), Vector3(0.5,0.24,0.06), Color(0.12,0.2,0.16))
 
 ## Shows or hides the east expansion. Locked: barrier + cliff in place, no deposits there.
 func _set_expansion(unlocked: bool) -> void:
+	if blueprint:
+		return                               # no east expansion in the blueprint world (the quarry itself is the expansion)
 	for body in expansion_gate:
 		body.visible = not unlocked
 		body.collision_layer = 0 if unlocked else 1
@@ -3187,7 +4045,7 @@ func _rebake_nav() -> void:
 	mesh.agent_radius = 0.5
 	mesh.agent_height = 1.75
 	mesh.agent_max_climb = 0.25
-	mesh.filter_baking_aabb = AABB(Vector3(-30,-6,-30), Vector3(82,14,60))
+	mesh.filter_baking_aabb = AABB(Vector3(-30,-6,-30), Vector3(82,14,60)) if not blueprint else AABB(Vector3(-50,-6,-30), Vector3(102,14,62))
 	NavigationServer3D.bake_from_source_geometry_data(mesh, source)
 	nav_region.navigation_mesh = mesh
 	nav_version += 1
@@ -3205,13 +4063,16 @@ func is_visible_to_player(pos: Vector3) -> bool:
 
 ## Where off-duty workers leave the site and come back to work: the service gate (there is no break area any more).
 func break_spot(slot: int) -> Vector3:
+	if blueprint:
+		var g := QuarryDelivery.gate_for(true)
+		return Vector3(g.x - 0.9 * float(clampi(slot, 0, 3) / 3), 0, g.z + 0.9 * float(clampi(slot, 0, 3) % 3 - 1))
 	return Vector3(0.5 + 0.9 * float(clampi(slot, 0, 3) % 3 - 1), 0, QuarryDelivery.GATE.z - 0.9 * float(clampi(slot, 0, 3) / 3))
 
 ## Standing area for a workplace endpoint: centre, radius of reachable ring, preferred side.
 func workplace(ep: Dictionary) -> Dictionary:
 	match str(ep.get("type", "")):
 		"storage": return {"pos": business.storage_pos, "radius": 2.1, "face": Vector3(-0.3,0,-1)}
-		"sell": return {"pos": Vector3(-7,0,10), "radius": 2.0, "face": Vector3(0,0,1)}
+		"sell": return {"pos": Vector3(SELL_ANCHOR.x, 0, SELL_ANCHOR.z), "radius": 2.0, "face": Vector3(0,0,1)}
 		"crusher":
 			var i := int(ep.get("index", -1))
 			if i < 0 or i >= state.crushers.size():
@@ -3271,7 +4132,7 @@ func nearest_deposit(res: String, from: Vector3) -> String:
 			continue # staff carry company tools: nothing harder than the best owned tool; locked faces stay closed
 		var p: Vector3 = deposit_nodes[kind].global_position
 		if formation_nodes.has(kind):
-			var col := prog.nearest_column(kind, from, true)
+			var col := prog.nearest_column(kind, from, true, INF, "crew")
 			if col < 0:
 				continue
 			p = prog.column_pos(kind, col)
@@ -3295,6 +4156,7 @@ func worker_pick_piece(piece: Node3D, e: Dictionary) -> bool:
 	if not ground_pieces.has(id) or business.carry_total(e) >= int(business.stat(e, "carry")):
 		return false
 	ground_pieces.erase(id)
+	prog.area_add(prog.area_of_formation(str(piece.get_meta("deposit", ""))), "recovered", 1)
 	business.carry_add(e, str(piece.get_meta("resource")), 1)
 	piece.queue_free()
 	return true
@@ -3454,6 +4316,18 @@ func _create_conveyor(index: int) -> void:
 	body.set_meta("items", items)
 	if art:
 		art.dress_conveyor(body)
+	# status lamp on a post beside the entry end: green carrying, amber blocked, red disconnected, dim idle
+	var lamp := MeshInstance3D.new()
+	var lm := SphereMesh.new()
+	lm.radius = 0.07
+	lm.height = 0.14
+	lm.radial_segments = 8
+	lm.rings = 4
+	lamp.mesh = lm
+	lamp.material_override = StandardMaterial3D.new()
+	lamp.position = Vector3(0.5, 0.2, 0.85)
+	body.add_child(lamp)
+	body.set_meta("lamp", lamp)
 	conveyor_nodes.append(body)
 
 ## Cheap per-frame visuals: belt items slide along, output storages show their fill level.
@@ -3479,7 +4353,8 @@ func _style_fill(host: Node3D, fill: MeshInstance3D, items: Dictionary, label_y:
 		fill.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(best, "RockLimestone"))
 	var lbl: Label3D = host.get_meta("fill_label") if host.has_meta("fill_label") else null
 	if lbl == null:
-		lbl = Label3D.new()
+		lbl = PixelLabel.new()
+		lbl.readout = true
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lbl.pixel_size = 0.0035
 		lbl.font_size = 40
@@ -3521,12 +4396,83 @@ func _update_structures() -> void:
 		sf.scale.y = maxf(0.08, sratio)
 		sf.position.y = -0.5                           # on the crate floor, heaping up inside the walls
 	for i in range(mini(output_nodes.size(), business.outputs.size())):
+		if business.variant_of(i) == "sorter":
+			_sort_visuals(i, output_nodes[i])
 		var fill: MeshInstance3D = output_nodes[i].get_meta("fill")
 		_style_fill(output_nodes[i], fill, business.outputs[i]["items"], 0.82)
 		var ratio := float(business.output_total(i)) / float(business.output_capacity_of(i))
-		fill.visible = ratio > 0.0
+		fill.visible = ratio > 0.0 and business.variant_of(i) != "sorter"      # a sorting table shows its own rocks (_sort_visuals)
 		fill.scale.y = maxf(0.05, ratio)
 		fill.position.y = float(output_nodes[i].get_meta("fill_y", -0.04))   # on the bin floor, heaping up inside the walls (not under the hopper)
+
+## Sorting table visuals, all read from the table's real data: loose rock lies on the raw tray in the colours of what is there, a rock hops from the
+## raw tray to the right sorting tray while a batch is really being sorted, and each tray (limestone, coal, iron) holds the sorted rock of its own
+## mineral. No resource is created here: every count comes from outputs[i]["items"] / ["sorted"] / ["sort_job"].
+const SORT_TRAYS := {"limestone": 0, "coal": 1, "iron_ore": 2}
+
+func _sort_visuals(i: int, body: Node3D) -> void:
+	var vis: Dictionary = body.get_meta("sort_vis", {})
+	if vis.is_empty():
+		var rm := MeshKit.rock(Vector3(0.2, 0.13, 0.18), 71, 3, 6)
+		var raws := []
+		for k in range(3):
+			var m := MeshInstance3D.new()
+			m.mesh = rm
+			m.position = Vector3(-0.52 + float(k - 1) * 0.09, 0.5 + float(k % 2) * 0.03, -0.02 + float(k - 1) * 0.14)
+			m.rotation.y = float(k) * 1.3
+			m.visible = false
+			body.add_child(m)
+			raws.append(m)
+		var piles := {}
+		for res in SORT_TRAYS:
+			var idx: int = SORT_TRAYS[res]
+			var pm := MeshInstance3D.new()
+			pm.mesh = MeshKit.rock(Vector3(0.22, 0.2, 0.32), 83 + idx, 3, 6)
+			pm.position = Vector3(-0.05 + 0.32 * float(idx), 0.5, -0.2)
+			pm.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(res, "RockLimestone"))
+			pm.visible = false
+			body.add_child(pm)
+			piles[res] = pm
+		var hop := MeshInstance3D.new()
+		hop.mesh = rm
+		hop.visible = false
+		body.add_child(hop)
+		vis = {"raws": raws, "piles": piles, "hop": hop}
+		body.set_meta("sort_vis", vis)
+	var o: Dictionary = business.outputs[i]
+	var raw_best := ""
+	var raw_n := 0
+	var raw_total := 0
+	for res in QuarryBusiness.SORTABLE:
+		var left := int(o["items"].get(res, 0)) - business.sorter_sorted(i, res)
+		raw_total += maxi(0, left)
+		if left > raw_n:
+			raw_n = left
+			raw_best = res
+	var shown := mini(3, int(ceil(float(raw_total) / 6.0)))
+	for k in range(3):
+		var rk: MeshInstance3D = vis["raws"][k]
+		rk.visible = k < shown
+		if rk.visible and raw_best != "":
+			rk.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(raw_best, "RockLimestone"))
+	for res in SORT_TRAYS:
+		var n := business.sorter_sorted(i, res)
+		var pile: MeshInstance3D = vis["piles"][res]
+		pile.visible = n > 0
+		if n > 0:
+			pile.scale = Vector3(1, clampf(float(n) / 12.0, 0.25, 1.0), 1)
+	var hop: MeshInstance3D = vis["hop"]
+	var job: Dictionary = o.get("sort_job", {})
+	if business.sorter_busy(i) and not job.is_empty():
+		var jr := str(job.keys()[0])
+		var ph := fposmod(Time.get_ticks_msec() * 0.0009, 1.0)
+		var from := Vector3(-0.52, 0.55, -0.02)
+		var to := Vector3(-0.05 + 0.32 * float(SORT_TRAYS.get(jr, 0)), 0.55, -0.2)
+		hop.visible = ph < 0.85
+		hop.position = from.lerp(to, ph / 0.85) + Vector3(0, sin(clampf(ph / 0.85, 0.0, 1.0) * PI) * 0.22, 0)
+		hop.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(jr, "RockLimestone"))
+	else:
+		hop.visible = false
 
 ## Magnetic placement for belts (grid snap on): within 2.6 m of a machine port or the end of another belt, the
 ## ghost jumps to the spot where its end touches the machine and faces along the flow, so it links with no
@@ -3660,7 +4606,7 @@ func machine_snap(kind: String, at: Vector3) -> Dictionary:
 	for cd in cands:
 		var d := Vector2(at.x, at.z).distance_to(Vector2(cd["pos"].x, cd["pos"].z))
 		var pos := Vector3(cd["pos"].x, at.y, cd["pos"].z)
-		if d < best_d and placement_valid(pos, float(cd["yaw"])):
+		if d < best_d and placement_valid(pos, float(cd["yaw"]), false):
 			best_d = d
 			best = cd
 	return best
@@ -3754,8 +4700,8 @@ func _sync_vehicles(rebuild := false) -> void:
 ## Equipment parking (Phase 8.3). Bays are not fixed any more: a machine is packed into the garage row (tail toward the door,
 ## nose toward the apron), left to right, wherever its real footprint fits between the walls, people and the machines already
 ## there. When the garage row is full it goes on the apron in front of the garage, in a second row.
-const PARK_X_MIN := -4.4
-const PARK_X_MAX := 14.0
+var PARK_X_MIN := -4.4
+var PARK_X_MAX := 14.0
 const GARAGE_TAIL_Z := 20.7       ## the back edge of a machine in the garage row
 const APRON_TAIL_Z := 14.6        ## the back edge of a machine in the apron row
 
@@ -3807,14 +4753,69 @@ func free_parking_slot(type := "loader") -> Variant:
 func free_fallback_slot(type := "loader") -> Variant:
 	return _find_parking(type, true)
 
+## The machine J / R3 / the AUTO button act on: the one being driven, else the vehicle the player is looking at.
+func crew_candidate() -> QuarryVehicle:
+	if driving != null:
+		return driving
+	if last_target != null and is_instance_valid(last_target) and str(last_target.get_meta("kind", "")) == "vehicle":
+		return vehicle_nodes.get(int(last_target.get_meta("vehicle_id")))
+	return null
+
+func last_target_vehicle_node(rec: Dictionary) -> QuarryVehicle:
+	return vehicle_nodes.get(int(rec["id"]))
+
 func enter_vehicle(v: QuarryVehicle) -> void:
 	release_cart()
 	if v != null and v.vtype == "starter_excavator" and not prog.excavator_ready():
 		_use_starter(v)               # still broken: say what is missing (or fit the carried part)
 		return
-	if driving or v == null or v.has_meta("delivering"):
+	if driving or v == null or v.has_meta("delivering") or repair_busy:
 		return
+	if boarding_enabled and QuarryBoarding.has_cab(v):
+		_board_vehicle(v)
+		return
+	_enter_now(v)
+
+## The person climbs in (first person: door, step, doorway, seat, door shut), then the machine is theirs.
+var boarding_enabled := DisplayServer.get_name() != "headless"      ## off in headless runs (tests drive vehicles directly)
+var cab_view_pref := false                                         ## Tab: drive from inside the cab instead of the chase camera
+
+func _board_vehicle(v: QuarryVehicle) -> void:
+	repair_busy = true
+	player.locked = true
+	var cam := player.camera
+	var home := cam.position
+	var frames := QuarryBoarding.poses_in(v, cam.global_transform)
+	QuarryBoarding.play(self, cam, frames, {
+		"look at the step": func(): QuarryBoarding.swing_door(self, v, true),
+		"sit": func(): QuarryBoarding.swing_door(self, v, false, 0.6)},
+		func(): _board_done(v, home))
+
+func _board_done(v: QuarryVehicle, home: Vector3) -> void:
+	var cam := player.camera
+	var seat_xf := cam.global_transform
+	cam.position = home
+	cam.rotation = Vector3.ZERO
+	repair_busy = false
+	player.locked = false
+	_enter_now(v)
+	if not v.cab_view:                           # ease from the seat out to the chase camera instead of cutting
+		v.camera.current = false
+		cam.current = true
+		cam.global_transform = seat_xf
+		repair_busy = true
+		var tw := create_tween()
+		tw.tween_method(func(w: float): cam.global_transform = seat_xf.interpolate_with(v.camera.global_transform, w), 0.0, 1.0, 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		tw.tween_callback(func():
+			cam.position = home
+			cam.rotation = Vector3.ZERO
+			repair_busy = false
+			if driving == v:
+				v.camera.current = true)
+
+func _enter_now(v: QuarryVehicle) -> void:
 	driving = v
+	v.cab_view = cab_view_pref and QuarryBoarding.has_cab(v)
 	v.driven = true
 	v.settled_frames = 0
 	fleet.driving_id = v.vehicle_id
@@ -3839,10 +4840,34 @@ func exit_vehicle() -> bool:
 		_notify("No room to get out here - move the vehicle.")
 		return false
 	var v := driving
+	var chase := v.camera.global_transform
 	_reset_driving()
 	player.global_position = spot
 	player.rotation.y = v.rotation.y
+	if boarding_enabled and QuarryBoarding.has_cab(v):
+		_alight_vehicle(v, chase)
 	return true
+
+func _alight_vehicle(v: QuarryVehicle, chase: Transform3D) -> void:
+	repair_busy = true
+	player.locked = true
+	var cam := player.camera
+	var home := cam.position
+	var ground := player.global_transform * Transform3D(Basis(), home)
+	var frames := QuarryBoarding.poses_out(v, ground)
+	var eye: Transform3D = frames[0][0]
+	frames.push_front([v.camera.global_transform if v.cab_view else chase, 0.0, "start"])
+	frames[1][1] = 0.4
+	frames[1][2] = "pull in"
+	QuarryBoarding.play(self, cam, frames, {
+		"turn to the door": func(): QuarryBoarding.swing_door(self, v, true),
+		"ground": func(): QuarryBoarding.swing_door(self, v, false, 0.55)},
+		func():
+			cam.position = home
+			cam.rotation = Vector3.ZERO
+			repair_busy = false
+			player.locked = false
+			QuarryBoarding.lamps(v, false))
 
 ## Returns control to the on-foot player without moving them (used by exit and load).
 func _reset_driving() -> void:
@@ -3930,7 +4955,7 @@ func _survey_refresh() -> void:
 			mi.position = at
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			survey_root.add_child(mi)
-			var lb := Label3D.new()
+			var lb := PixelLabel.new()
 			lb.text = "%s +%d" % [prog.display(str(vn["res"])).to_upper(), int(vn["units"])]
 			lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			lb.no_depth_test = true
@@ -3944,7 +4969,7 @@ func _survey_refresh() -> void:
 
 func _driving_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not touch_mode:
-		driving.rotate_camera(event.relative)
+		driving.rotate_camera(event.screen_relative * QuarryPlayer.MOUSE_LOOK_SCALE)
 		return true
 	if event.is_action_pressed("interact"):
 		exit_vehicle()
@@ -3973,9 +4998,22 @@ func _driving_input(event: InputEvent) -> bool:
 			driving.recover()
 			_notify("Vehicle recovered to its last clear position")
 			return true
+		if event.physical_keycode == KEY_TAB and QuarryBoarding.has_cab(driving):
+			driving.cab_view = not driving.cab_view
+			cab_view_pref = driving.cab_view
+			driving.cam_pitch = 0.0 if driving.cab_view else -0.32
+			_notify("Cab view." if driving.cab_view else "Chase camera.")
+			return true
 		if event.physical_keycode == KEY_B:
 			return true
 	return false
+
+## Horizontal distance between two points, but only when they are on the same level (within `dy` metres of height): material on
+## another terrace is not "close", whatever its x and z are. INF otherwise.
+func _flat_dist(a: Vector3, b: Vector3, dy := 2.4) -> float:
+	if absf(a.y - b.y) > dy:
+		return INF
+	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
 
 func _nearest_pile(point: Vector3, radius: float) -> String:
 	var best := ""
@@ -3983,7 +5021,7 @@ func _nearest_pile(point: Vector3, radius: float) -> String:
 	for id in pile_nodes:
 		if not fleet.pile_active(id):
 			continue
-		var d := Vector2(point.x, point.z).distance_to(Vector2(pile_nodes[id].global_position.x, pile_nodes[id].global_position.z))
+		var d := _flat_dist(point, pile_nodes[id].global_position)
 		if d < best_d:
 			best_d = d
 			best = id
@@ -4007,9 +5045,9 @@ func loader_primary(v: QuarryVehicle) -> int:
 	for ri in range(prog.rigs.size()):
 		var r: Dictionary = prog.rigs[ri]
 		var bp := prog.rig_bin_pos(r)
-		if fleet.space(rec) > 0 and got == 0 and prog.rig_bin_total(r) > 0 and Vector2(point.x, point.z).distance_to(Vector2(bp.x, bp.z)) < 2.6:
+		if fleet.space(rec) > 0 and got == 0 and prog.rig_bin_total(r) > 0 and _flat_dist(point, bp) < 2.6:
 			var res := prog.rig_resource(r)
-			var n := fleet.add_cargo(rec, res, prog.rig_bin_total(r))
+			var n := fleet.add_cargo(rec, res, prog.rig_bin_total(r), prog.area_of_formation(str(r["formation"])))
 			prog.rig_take(r, res, n)
 			got += n
 			source = "the rig's output bin"
@@ -4017,13 +5055,14 @@ func loader_primary(v: QuarryVehicle) -> int:
 		var near := []
 		for id in ground_pieces:
 			var body: Node3D = ground_pieces[id]
-			if not body.is_queued_for_deletion() and Vector2(point.x, point.z).distance_to(Vector2(body.global_position.x, body.global_position.z)) < 2.6:
+			if not body.is_queued_for_deletion() and _flat_dist(point, body.global_position) < 2.6:
 				near.append(id)
 		for id in near:
 			if fleet.space(rec) <= 0:
 				break
 			var body: Node3D = ground_pieces[id]
-			if fleet.add_cargo(rec, str(body.get_meta("resource")), 1) == 1:
+			if fleet.add_cargo(rec, str(body.get_meta("resource")), 1, prog.area_of_formation(str(body.get_meta("deposit", "")))) == 1:
+				prog.area_add(prog.area_of_formation(str(body.get_meta("deposit", ""))), "recovered", 1)
 				ground_pieces.erase(id)
 				body.queue_free()
 				got += 1
@@ -4050,7 +5089,7 @@ func excavator_target(v: QuarryVehicle) -> Dictionary:
 	for id in formation_nodes:
 		if prog.formation_locked(id) != "":
 			continue
-		var c := prog.nearest_column(id, wp, true, reach, true)
+		var c := prog.nearest_column(id, wp, true, reach, "excavator")
 		if c < 0:
 			continue
 		var d := prog.column_pos(id, c).distance_to(wp)
@@ -4088,9 +5127,11 @@ func _dig_soil(v: QuarryVehicle, delta: float) -> bool:
 	_soil_progress[v.vehicle_id] = minf(acc, 0.99)
 	if n > 0:
 		var took := soil.remove(i, n)
+		prog.area_add(prog.area_for_point(soil.cell_center(i)), "soil_removed", took)
 		fleet.add_cargo(rec, "soil", took)
 		soil.refresh()
 		soil_sync_state()
+		nav_dirty = true                 # the walkable surface changed: workers must not path over the soil that was just removed
 		fx.impact(soil.cell_center(i) + Vector3(0, 0.3, 0), "limestone", 0.8)
 		_sfx_at("hit_pick", soil.cell_center(i), -6.0)
 	return true
@@ -4113,6 +5154,11 @@ func _excavator_dig(v: QuarryVehicle, delta: float) -> void:
 	var col: int = t["col"]
 	var room := maxi(0, fleet.space(rec)) + maxi(0, int(prog.cfg.get("loose_piece_cap", 36)) - loose_count(kind))
 	v.dig_aim = (t["node"] as QuarryFormation).column_top(col)
+	var block := prog.extraction_block(kind, col, "excavator", int(s.get("dig_hardness", 1)))
+	if block != "":
+		v.digging = false
+		_notify(block)
+		return
 	var ex := prog.extract(kind, col, float(s.get("dig_dps", 10.0)) * delta, room, "excavator")
 	var n := int(ex["units"])
 	var node: QuarryFormation = t["node"]
@@ -4122,7 +5168,8 @@ func _excavator_dig(v: QuarryVehicle, delta: float) -> void:
 		fx.impact(node.column_top(col), str(t["res"]), 0.9)
 		_sfx_at("hit_pick", node.column_top(col), -3.0)
 	if n > 0:
-		var put := fleet.add_cargo(rec, str(t["res"]), n)
+		var put := fleet.add_cargo(rec, str(t["res"]), n, prog.area_of_formation(kind))
+		prog.area_add(prog.area_of_formation(kind), "recovered", put)
 		for i in range(n - put):
 			_spawn_formation_piece(kind, col, i)
 	_vein_bonus(ex, kind, col, "bucket", rec)
@@ -4140,19 +5187,44 @@ func _vein_bonus(ex: Dictionary, kind: String, col: int, to: String, rec := {}) 
 		var put := 0
 		if to == "player":
 			put = state.add_item(r, n)
-		elif to == "bucket" and not rec.is_empty() and state.inventory.has(r):
-			rec["cargo"][r] = int(rec["cargo"].get(r, 0)) + n   # a pocket is a lucky strike: it rides in the bucket even when the bucket is full
-			put = n
-		else:
-			for i in range(n):
-				_spawn_formation_piece(kind, col, i)
-			put = n
-		if put > 0:
-			hud.toast("Mineral pocket!", "+%d %s" % [put, prog.display(r)], "unlock")
+		elif to == "bucket" and not rec.is_empty():
+			put = fleet.add_cargo(rec, r, n, prog.area_of_formation(kind))          # the bucket's real capacity applies; the rest lies on the ground below
+		var left := n - put
+		for k in range(left):
+			_spawn_vein_piece(kind, col, r, k)         # nothing is lost: what does not fit becomes loose pieces of the RIGHT mineral
+		if n > 0:
+			hud.toast("Mineral pocket!", "+%d %s%s" % [n, prog.display(r), "" if left == 0 else " (%d on the ground)" % left], "unlock")
 			fx.impact(formation_nodes[kind].column_top(col) + Vector3(0, 0.4, 0), r, 1.2)
 			_sfx_unlock()
 	if not ex.get("veins", []).is_empty():
 		_survey_refresh()
+
+## A loose piece of a mineral found inside a formation (a pocket's overflow): a normal pickup of THAT resource beside the column. These
+## are saved with their resource (data["vein_pieces"]), so they stay coal or iron after a reload instead of turning into limestone.
+var vein_pieces := {}              ## piece id -> {kind, col, res, i}
+var vein_seq := 0
+
+func _spawn_vein_piece(kind: String, col: int, res: String, i: int, pid := "") -> void:
+	if pid == "":
+		vein_seq += 1
+		pid = "vp_%d" % vein_seq
+	var base := prog.column_pos(kind, col)
+	var out := prog.column_open_dir(kind, col, player.global_position if player else base + Vector3(0, 0, 5))
+	var side := Vector3(out.z, 0, -out.x)
+	var cell := float(prog.fdef(kind)["cell"])
+	var p := base + out * (cell * 0.5 + 0.6) + side * ((float(i % 3) - 1.0) * 0.5)
+	var body := _solid(world, "Loose " + res, p + Vector3(0, 0.27, 0), Vector3(0.44, 0.46, 0.42), TUNE_VEIN_COLOR.get(res, Color.GRAY), float(i))
+	body.collision_layer = 2
+	body.set_meta("kind", "piece")
+	body.set_meta("resource", res)
+	body.set_meta("deposit", kind)
+	body.set_meta("piece_id", pid)
+	if art:
+		art.dress_piece(body, res, i)
+	ground_pieces[pid] = body
+	vein_pieces[pid] = {"kind": kind, "col": col, "res": res, "i": i}
+
+const TUNE_VEIN_COLOR := {"coal": Color(0.16, 0.16, 0.18), "iron_ore": Color(0.62, 0.34, 0.24), "copper_ore": Color(0.5, 0.7, 0.55), "gold_ore": Color(0.95, 0.78, 0.25), "limestone": Color(0.8, 0.78, 0.7)}
 
 ## Nearest place a vehicle can deliver to around `point`.
 func dump_target(point: Vector3, radius: float, from: QuarryVehicle) -> Dictionary:
@@ -4164,13 +5236,13 @@ func dump_target(point: Vector3, radius: float, from: QuarryVehicle) -> Dictiona
 	for i in range(business.outputs.size()):
 		candidates.append([{"type": "output", "index": i}, Business.v3(business.outputs[i]["position"])])
 	for c in candidates:
-		var d := Vector2(point.x, point.z).distance_to(Vector2(c[1].x, c[1].z))
+		var d := _flat_dist(point, c[1])
 		if d < best_d:
 			best_d = d
 			best = {"ep": c[0]}
 	if spoil_node and is_instance_valid(spoil_node) and fleet.cargo_total(fleet.vehicle(from.vehicle_id)) > 0 and int(fleet.vehicle(from.vehicle_id)["cargo"].get("soil", 0)) > 0:
-		var sr := float(prog.cfg["soil"]["spoil"]["radius"])
-		var spoil_d := Vector2(point.x, point.z).distance_to(Vector2(spoil_node.global_position.x, spoil_node.global_position.z))
+		var sr := float(prog.cfg_for("soil")["spoil"]["radius"])
+		var spoil_d := _flat_dist(point, spoil_node.global_position)
 		if spoil_d < sr + 1.5:
 			best = {"spoil": true}
 			best_d = 0.0
@@ -4178,11 +5250,27 @@ func dump_target(point: Vector3, radius: float, from: QuarryVehicle) -> Dictiona
 		for other in vehicle_nodes.values():
 			if other != from and other.vkind == "truck":
 				var c: Vector3 = other.bed_center()
-				var d := Vector2(point.x, point.z).distance_to(Vector2(c.x, c.z))
+				var d := _flat_dist(point, c)
 				if d < maxf(best_d, 3.2):
 					best_d = d
 					best = {"truck": other}
 	return best
+
+## What tipping the load at a target means, in plain words: does it pay, does it count toward an objective.
+func _unload_note(rec: Dictionary, t: Dictionary) -> String:
+	var soil_n := int(rec["cargo"].get("soil", 0))
+	if t.has("spoil"):
+		return "soil: no pay, counts toward Area 1" if soil_n > 0 else ""
+	if t.has("truck"):
+		return "loading a truck: no pay yet"
+	var worth := 0
+	for k in rec["cargo"]:
+		if str(k) != "soil":
+			worth += state.payout(str(k), int(rec["cargo"][k]))
+	var note := "worth about %s when sold" % QuarryTheme.money_text(worth) if worth > 0 else ""
+	if soil_n > 0:
+		note += ("; " if note != "" else "") + "loose soil cannot be stored: tip it on the spoil heap"
+	return note
 
 func _target_name(t: Dictionary) -> String:
 	if t.has("spoil"):
@@ -4192,34 +5280,35 @@ func _target_name(t: Dictionary) -> String:
 	return business.describe_ep(t["ep"])
 
 ## right click: loader dumps its bucket; truck raises its bed and unloads.
-func vehicle_dump(v: QuarryVehicle) -> int:
+func vehicle_dump(v: QuarryVehicle, quiet := false) -> int:
 	var rec := fleet.vehicle(v.vehicle_id)
 	if fleet.cargo_total(rec) <= 0:
-		_notify("Nothing to unload.")
+		if not quiet: _notify("Nothing to unload.")
 		return 0
 	var t := dump_target(v.work_point(), 3.0, v)
 	if t.is_empty() and v.vkind == "bulldozer":
 		return dozer_spread(v)
 	if t.is_empty():
-		_notify("Nothing to unload into here. Get close to a storage crate, crusher, output storage%s." % (" or truck" if v.has_bucket() else ""))
+		if not quiet: _notify("Nothing to unload into here. Get close to a storage crate, crusher, output storage%s." % (" or truck" if v.has_bucket() else ""))
 		return 0
 	if v.vkind == "truck":
 		if v.unload_timer > 0.0:
 			return 0
 		v.start_unload(t)
-		_notify("Raising the bed over %s..." % _target_name(t))
+		if not quiet: _notify("Raising the bed over %s..." % _target_name(t))
 		return 0
 	var moved := 0
 	if t.has("spoil"):
 		moved = _dump_soil(rec)
 	elif t.has("truck"):
-		moved = fleet.transfer(rec, fleet.vehicle(t["truck"].vehicle_id))
+		moved = fleet.transfer(rec, fleet.vehicle(t["truck"].vehicle_id))       # loading a truck is not a shipment: the rock keeps its area and is counted when it is delivered
 	else:
 		moved = fleet.dump_to(rec, t["ep"])
+		_credit_delivery(rec)
 	v.dump_timer = 1.0
 	if moved > 0:
 		fx.chunk_break(v.work_point() + Vector3(0, 1.0, 0), "limestone")
-	_notify("Dumped %d into %s.%s" % [moved, _target_name(t), (" %d left in the bucket (target full or wrong material)." % fleet.cargo_total(rec)) if fleet.cargo_total(rec) > 0 else ""])
+	if not quiet: _notify("Dumped %d into %s.%s%s" % [moved, _target_name(t), (" %d left in the bucket (target full or wrong material)." % fleet.cargo_total(rec)) if fleet.cargo_total(rec) > 0 else "", (" Loose soil cannot be stored: use the spoil heap.") if int(rec["cargo"].get("soil", 0)) > 0 and not t.has("spoil") else ""])
 	return moved
 
 ## ---------------------------------------------------------------- bulldozer
@@ -4315,10 +5404,19 @@ func dozer_spread(v: QuarryVehicle) -> int:
 	_notify("Spread %d soil on the ground.%s" % [placed, "" if placed >= have else " No room for the rest here: back it up to the spoil heap."])
 	return placed
 
+## A delivery to a destination (storage crate, crusher, output storage) is the only thing that counts as a shipment, and only for the units
+## the destination accepted, each for the excavation area it was cut in (fleet.dump_to records them in rec["delivered"]).
+func _credit_delivery(rec: Dictionary) -> void:
+	var d: Dictionary = rec.get("delivered", {})
+	for a in d:
+		prog.area_add(str(a), "shipped", int(d[a]))
+	rec.erase("delivered")
+
 ## Soil cargo goes onto the spoil heap: it leaves the vehicle and is counted (soil_dumped); nothing else is touched.
 func _dump_soil(rec: Dictionary) -> int:
 	var n := fleet.take_cargo(rec, "soil", int(rec["cargo"].get("soil", 0)))
 	state.soil_dumped += n
+	prog.area_add("area_1", "soil_hauled", n)        # all the soil on the site lies in Area 1 (the spoil heap is its dump)
 	_update_spoil()
 	return n
 
@@ -4326,15 +5424,54 @@ func truck_finish_unload(v: QuarryVehicle, t: Dictionary) -> int:
 	var rec := fleet.vehicle(v.vehicle_id)
 	if t.has("spoil"):
 		var sm := _dump_soil(rec)
-		_notify("Tipped %d soil onto the spoil heap." % sm)
+		_notify("Tipped %d soil onto the spoil heap. Soil pays nothing; it counts toward the Area 1 contract." % sm)
 		return sm
 	if rec.is_empty() or not t.has("ep") or not business.ep_valid(t["ep"]):
 		return 0
 	var moved := fleet.dump_to(rec, t["ep"])
+	_credit_delivery(rec)
 	if moved > 0:
 		fx.chunk_break(v.work_point() + Vector3(0, 0.8, 0), "limestone")
-	_notify("Unloaded %d into %s.%s" % [moved, _target_name(t), (" %d stays on the truck (target full or wrong material)." % fleet.cargo_total(rec)) if fleet.cargo_total(rec) > 0 else ""])
+	_notify("Unloaded %d into %s.%s%s" % [moved, _target_name(t), (" %d stays on the truck (target full or wrong material)." % fleet.cargo_total(rec)) if fleet.cargo_total(rec) > 0 else "", (" Loose soil cannot be stored: take it to the spoil heap.") if int(rec["cargo"].get("soil", 0)) > 0 else ""])
 	return moved
+
+## Everything the vehicle plate and the prompt line need while a machine is driven: its name, speed against its top speed, load against capacity (and what
+## it carries), and the one thing the buttons can do right now.
+func hud_drive_info() -> Dictionary:
+	if driving == null or not is_instance_valid(driving):
+		return {}
+	var rec := fleet.vehicle(driving.vehicle_id)
+	if rec.is_empty():
+		return {}
+	var spec: Dictionary = fleet.spec(driving.vtype)
+	var carried := ""
+	var amount := 0
+	for k in rec["cargo"]:
+		if int(rec["cargo"][k]) > amount:
+			carried = str(k)
+			amount = int(rec["cargo"][k])
+	var action := ""
+	var point := driving.work_point()
+	if driving.has_bucket():
+		var pile := _nearest_pile(point, 3.0)
+		if driving.bucket_target < 0.5 and pile != "":
+			action = "Left click: scoop %s (%d)" % [fleet.cfg["piles"][pile]["title"], fleet.piles[pile]["amount"]]
+	if fleet.cargo_total(rec) > 0:
+		var t := dump_target(point, 3.0, driving)
+		if not t.is_empty():
+			action = "Right click: unload into " + _target_name(t)
+			var un := _unload_note(rec, t)
+			if un != "":
+				action += " (%s)" % un
+	if driving.vkind == "excavator" and action == "":
+		if not excavator_target(driving).is_empty():
+			action = "Hold left click: dig %s" % prog.display(str(excavator_target(driving)["res"]))
+		elif soil_target(driving) >= 0:
+			action = "Hold left click: dig soil"
+		else:
+			action = "Mouse spins the cab  Up/Down boom  Z X stick  C V bucket  N survey"
+	return {"name": str(rec.get("name", spec["title"])).to_upper(), "speed": absf(driving.speed), "max_speed": float(spec.get("max_speed", 6.0)),
+		"load": fleet.cargo_total(rec), "capacity": fleet.capacity(rec), "carried": carried, "action": action, "kind": driving.vkind}
 
 func _driving_hud() -> String:
 	var rec := fleet.vehicle(driving.vehicle_id)
@@ -4369,8 +5506,18 @@ func _driving_hud() -> String:
 			hint = "  >> HOLD LEFT CLICK dig soil"
 		else:
 			hint = "  WASD tracks  MOUSE spins the cab  UP/DOWN boom  Z X stick  C V bucket  N survey"
-	var controls := "WASD drive  Mouse look  %sright click %s  Space brake  R recover  E exit" % [lmb, "dump bucket" if driving.has_bucket() else "raise bed / unload"]
+	var controls := "WASD drive  Mouse look  Tab cab view  %sright click %s  Space brake  R recover  E exit" % [lmb, "dump bucket" if driving.has_bucket() else "raise bed / unload"]
 	return "%s  %.1f m/s   %s %d/%d%s%s" % [str(rec.get("name", fleet.spec(driving.vtype)["title"])).to_upper(), absf(driving.speed), load_label, fleet.cargo_total(rec), fleet.capacity(rec), cargo, hint]
+
+## The survey crew cuts a level's access road (ramp and floor roads) for a fee. Returns the message for the office screen.
+func ui_buy_road(n: int) -> String:
+	var reason := prog.road_block_reason(n)
+	if reason != "":
+		return reason
+	var cost := prog.road_cost(n)
+	if not prog.buy_road(n):
+		return "The crew could not start the road."
+	return "The crew has cut the level %d access road ($%d). Trucks and excavators can drive down." % [n, cost]
 
 func ui_buy_vehicle(type: String) -> String:
 	if not prog.unlocked(type):
@@ -4583,6 +5730,7 @@ func _phase5_tick(delta: float) -> void:
 		var id := str(ev["formation"])
 		if formation_nodes.has(id):
 			formation_nodes[id].hit(int(ev["column"]))
+			_vein_bonus({"veins": ev.get("veins", [])}, id, int(ev["column"]), "ground")      # the rig's pockets lie beside the face
 			if int(ev["chunks"]) > 0:
 				formation_nodes[id].refresh()
 			else:
@@ -4606,6 +5754,8 @@ func _on_stage(index: int) -> void:
 func _sfx_unlock() -> void:
 	if sfx.has("unlock"):
 		sfx["unlock"].play()
+	if music:
+		music.duck()                                  # the jingle sits on top of the music for a moment
 
 # ------------------------------------------------------------------ Phase 7.5: Walter (alive, retiring, visiting)
 
@@ -4614,6 +5764,7 @@ var walter_dialog: QuarryWalterDialog
 var walter_visit := ""        ## visit id Walter has come for ("" while he is not around)
 var walter_intro_running := false
 var walter_mode := ""         ## "", "arriving", "waiting", "leaving"
+var walter_wave_t := 0.0      ## seconds left of his farewell wave before he starts to walk off
 var walter_pose := "idle"
 var walter_path: PackedVector3Array = PackedVector3Array()
 var walter_path_i := 0
@@ -4652,6 +5803,7 @@ func _build_truck() -> void:
 	pv.add_child(pv.model_root)
 	pv.model_root.scale = Vector3(1.9 / 2.2, 1.7 / 1.8, 4.0 / 4.6)
 	VehicleModels.truck(pv)
+	truck_wheels = pv.wheels
 	root.add_child(pv)
 	world.add_child(root)
 	truck_node = root
@@ -4684,6 +5836,7 @@ func _spawn_walter(at := Vector3.INF, face_to := Vector3.ZERO, npc := "walter") 
 	if not found.is_empty():
 		var r := VeilRig.new()
 		r.setup(found[0], 3.3)
+		r.elder = npc == "walter"          # Grandpa: stooped, a careful limping step, fidgets while he waits
 		root.set_meta("rig", r)
 	world.add_child(root)
 	walter_node = root
@@ -4694,6 +5847,7 @@ func _spawn_walter(at := Vector3.INF, face_to := Vector3.ZERO, npc := "walter") 
 ## Phase 10: Walter's old truck does not sit in the yard for good. When Walter leaves he walks to it, climbs in and drives
 ## out along the open lane to the service gate (the garage door rolls up for it), then on through the tunnel and away.
 var truck_route: Array = []
+var truck_wheels: Array = []       ## the old truck's wheel pivots: they turn with the distance it drives
 var truck_driving := false
 
 func _truck_depart() -> void:
@@ -4709,7 +5863,11 @@ func _truck_depart() -> void:
 		_truck_leaves(true)      # something is parked in the lane: it is simply gone by the next frame
 		return
 	t.collision_layer = 0
-	truck_route = [Vector3(-2.0, 0.0, p.z), Vector3(0.5, 0.0, p.z + 2.6), Vector3(0.5, 0.0, 15.0), Vector3(0.5, 0.0, 26.0), Vector3(0.5, 0.0, 43.0)]
+	if blueprint:
+		# out of the yard: west along the open lane north of the garage, down the west side to the service lane, through the tunnel gate
+		truck_route = [Vector3(p.x, 0.0, 11.5), Vector3(-19.5, 0.0, 11.5), Vector3(-19.5, 0.0, delivery.door_c.z), Vector3(delivery.door_c.x + 1.0, 0.0, delivery.door_c.z), Vector3(-46.0, 0.0, delivery.door_c.z)]
+	else:
+		truck_route = [Vector3(-2.0, 0.0, p.z), Vector3(0.5, 0.0, p.z + 2.6), Vector3(0.5, 0.0, 15.0), Vector3(0.5, 0.0, 26.0), Vector3(0.5, 0.0, 43.0)]
 	truck_driving = true
 	delivery.passers.append(t)
 	_rebake_nav()
@@ -4731,13 +5889,20 @@ func _truck_step(delta: float) -> void:
 			_truck_leaves(true)
 		return
 	# waits for the garage door to roll up while it is at the door
-	if t.global_position.z > delivery.DOOR_Z - 4.0 and t.global_position.z < delivery.DOOR_Z + 0.5 and not delivery.is_open():
+	if blueprint:
+		if absf(t.global_position.x - delivery.door_c.x) < 3.5 and t.global_position.x > delivery.door_c.x - 0.5 and not delivery.is_open():
+			return
+	elif t.global_position.z > delivery.DOOR_Z - 4.0 and t.global_position.z < delivery.DOOR_Z + 0.5 and not delivery.is_open():
 		return
 	var want := atan2(-to.x, -to.z)                      # the cab leads: forward is -Z
 	t.rotation.y = lerp_angle(t.rotation.y, want, clampf(delta * 3.0, 0.0, 1.0))
 	var fwd := -t.global_transform.basis.z
 	var speed := 2.6 if absf(angle_difference(t.rotation.y, want)) > 0.35 else 3.4
-	t.global_position += fwd * minf(speed * delta, to.length())
+	var step := minf(speed * delta, to.length())
+	t.global_position += fwd * step
+	for w in truck_wheels:
+		if is_instance_valid(w):
+			w.rotate_x(-step / float(w.get_meta("radius", 0.5)))
 
 func _truck_leaves(instant := false) -> void:
 	if truck_node == null or not is_instance_valid(truck_node):
@@ -4763,6 +5928,7 @@ func _remove_walter() -> void:
 		walter_node.queue_free()
 	walter_node = null
 	walter_mode = ""
+	walter_wave_t = 0.0
 	walter_path = PackedVector3Array()
 
 ## Walter walks to `goal` along the navigation mesh (a straight line while it is not ready).
@@ -4792,6 +5958,11 @@ func _walter_tick(delta: float) -> void:
 	if walter_node == null or not is_instance_valid(walter_node):
 		return
 	var walking := false
+	if walter_wave_t > 0.0 and (walter_mode == "leaving" or walter_mode == "to_truck"):
+		walter_wave_t -= delta                      # a goodbye wave to the player before he turns and goes
+		if walter_node.has_meta("rig"):
+			walter_node.get_meta("rig").pose(delta, "wave", 0.0, "miner", false)
+		return
 	if walter_mode == "arriving" or walter_mode == "leaving" or walter_mode == "to_truck":
 		walking = _walter_walk(delta)
 		if not walking:
@@ -4839,7 +6010,140 @@ func _cine_stop() -> void:
 
 ## The opening scene of a new game (Part 10): the player walks up to Walter at his old truck. He retires, hands over the
 ## keys, and points at the hill. First person, skippable, never plays again once seen.
+## Shots 1 and 2 of the opening: a slow look over the mountains and the old quarry, then over the service yard, flown by a temporary camera in the
+## real world (no video). Esc / Enter / Space / E / a click skips straight to the meeting with Grandpa. Off in headless runs (tests) unless forced.
+var intro_shots_enabled := DisplayServer.get_name() != "headless"
+var est_running := false
+var est_cam: Camera3D
+var est_tween: Tween
+var est_done := Callable()
+
 func _show_intro() -> void:
+	if not hud or prog.story["intro_seen"]:
+		return
+	if intro_shots_enabled and not est_running:
+		_est_start(Callable(self, "_show_intro_walk"))
+		return
+	_show_intro_walk()
+
+func _est_start(on_done: Callable) -> void:
+	est_running = true
+	est_done = on_done
+	player.locked = true
+	var p := player.global_position
+	est_cam = Camera3D.new()
+	est_cam.far = 700
+	world.add_child(est_cam)
+	var s1a := p + Vector3(-18, 16, 34)
+	var s1b := p + Vector3(-6, 12, 22)
+	var l1a := p + Vector3(-12, 9, -45)
+	var l1b := p + Vector3(-8, 6, -40)
+	# shot 2: the family business - the old truck, the broken excavator, the office - in one slow pass over the real objects (falls back to a yard sweep)
+	var stops := []
+	if truck_node != null and is_instance_valid(truck_node):
+		stops.append(truck_node.global_position)
+	var exv := _starter_vehicle()
+	if exv != null:
+		stops.append(exv.global_position)
+	stops.append(OFFICE_POS)
+	if stops.size() < 2:
+		stops = [p + Vector3(-6, 0, 2), p + Vector3(6, 0, 0)]
+	var rig_off := Vector3(7.5, 4.2, 8.5)
+	est_cam.global_position = s1a
+	est_cam.look_at(l1a)
+	est_cam.current = true
+	hud.fade_to(1.0, 0.0)                                    # shot 1 opens from black
+	hud.fade_to(0.0, 2.2)
+	hud.toast("QUARRY DAYS", "A quarry with a long history.", "info")
+	est_tween = create_tween()
+	est_tween.tween_method(func(k: float): _est_pose(s1a, s1b, l1a, l1b, k), 0.0, 1.0, 10.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	est_tween.tween_callback(func(): hud.fade_to(1.0, 0.7))
+	est_tween.tween_interval(0.8)
+	est_tween.tween_callback(func():
+		hud.toast("THE FAMILY BUSINESS", "The old truck, the broken excavator and the office have seen better days.", "info")
+		hud.fade_to(0.0, 0.8))
+	est_tween.tween_method(func(k: float): _est_stops(stops, rig_off, k), 0.0, 1.0, 10.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	est_tween.tween_callback(_est_finish)
+
+## Camera along a list of stops: it arrives at each (lingering a little) and glides to the next, always looking at the current point.
+func _est_stops(stops: Array, off: Vector3, k: float) -> void:
+	if est_cam == null or not is_instance_valid(est_cam):
+		return
+	var n := stops.size()
+	var f := clampf(k, 0.0, 1.0) * float(n - 1)
+	var i := mini(int(floor(f)), n - 2)
+	var u := f - float(i)
+	u = smoothstep(0.25, 0.75, u)                           # hold on each stop, move between them
+	var pt: Vector3 = (stops[i] as Vector3).lerp(stops[i + 1] as Vector3, u)
+	est_cam.global_position = pt + off
+	est_cam.look_at(pt + Vector3(0, 1.2, 0))
+
+## The last shot before control: the camera shows the first job (the broken excavator, then the overgrown site) and settles back into the player's own view.
+func _first_job_shot(done: Callable) -> void:
+	est_running = true
+	est_done = done
+	player.locked = true
+	est_cam = Camera3D.new()
+	est_cam.far = 700
+	est_cam.fov = player.camera.fov
+	world.add_child(est_cam)
+	est_cam.global_transform = player.camera.global_transform
+	est_cam.current = true
+	var exv := _starter_vehicle()
+	var tgt: Vector3 = exv.global_position if exv != null else player.global_position + Vector3(0, 0, -8)
+	var site := Vector3.ZERO
+	var cnt := 0
+	for id in prog.cleanup_ids():
+		var cp: Vector2 = prog.cleanup_pos(str(id))
+		site += Vector3(cp.x, 0, cp.y)
+		cnt += 1
+	site = site / float(cnt) if cnt > 0 else tgt + Vector3(0, 0, -20)
+	var start: Transform3D = player.camera.global_transform
+	var p0 := start.origin
+	var p1 := tgt + Vector3(5.0, 3.0, 6.5)
+	var p2 := (tgt + site) * 0.5 + Vector3(0, 7.0, 12.0)
+	hud.toast("FIRST JOB", "Clear the overgrown site and repair Grandpa's excavator.", "info")
+	est_tween = create_tween()
+	est_tween.tween_method(func(k: float):
+		if est_cam and is_instance_valid(est_cam):
+			est_cam.global_position = p0.lerp(p1, k)
+			est_cam.look_at(tgt + Vector3(0, 1.2, 0)), 0.0, 1.0, 2.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	est_tween.tween_interval(0.4)
+	est_tween.tween_method(func(k: float):
+		if est_cam and is_instance_valid(est_cam):
+			est_cam.global_position = p1.lerp(p2, k)
+			est_cam.look_at((tgt + Vector3(0, 1.2, 0)).lerp(site + Vector3(0, 0.5, 0), k)), 0.0, 1.0, 3.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	est_tween.tween_interval(0.6)
+	est_tween.tween_method(func(k: float):                  # and back into the player's own eyes, no snap
+		if est_cam and is_instance_valid(est_cam):
+			var from_t := Transform3D(Basis.looking_at(site + Vector3(0, 0.5, 0) - p2, Vector3.UP), p2)
+			est_cam.global_transform = from_t.interpolate_with(player.camera.global_transform, k), 0.0, 1.0, 1.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	est_tween.tween_callback(_est_finish)
+
+func _est_pose(a: Vector3, b: Vector3, la: Vector3, lb: Vector3, k: float) -> void:
+	if est_cam and is_instance_valid(est_cam):
+		est_cam.global_position = a.lerp(b, k)
+		est_cam.look_at(la.lerp(lb, k))
+
+func _est_finish() -> void:
+	if not est_running:
+		return
+	est_running = false
+	if est_tween and est_tween.is_valid():
+		est_tween.kill()
+	est_tween = null
+	if est_cam and is_instance_valid(est_cam):
+		est_cam.queue_free()
+	est_cam = null
+	if player and player.camera:
+		player.camera.current = true
+	hud.fade_to(0.0, 0.0)
+	var cb := est_done
+	est_done = Callable()
+	if cb.is_valid():
+		cb.call()
+
+func _show_intro_walk() -> void:
 	if not hud or prog.story["intro_seen"]:
 		return
 	player.locked = true
@@ -4950,7 +6254,7 @@ func _open_walter_dialog(lines: Array, on_done: Callable, timed := false) -> voi
 	walter_dialog.setup(lines, timed)
 	ui.add_child(walter_dialog)
 	walter_dialog.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE)
-	walter_dialog.offset_bottom = -150.0
+	walter_dialog.offset_bottom = -28.0              # the HUD plates fade out during a conversation, so the box sits at the bottom edge
 	walter_dialog.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	walter_dialog.finished.connect(func(skipped: bool):
 		var d := walter_dialog
@@ -4961,7 +6265,7 @@ func _open_walter_dialog(lines: Array, on_done: Callable, timed := false) -> voi
 	player.locked = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
-func _end_walter_intro(_skipped: bool) -> void:
+func _end_walter_intro(skipped: bool) -> void:
 	_cine_stop()
 	walter_intro_running = false
 	walter_pose = "idle"
@@ -4970,10 +6274,15 @@ func _end_walter_intro(_skipped: bool) -> void:
 	var tw := create_tween()
 	tw.tween_property(player.camera, "rotation:x", 0.0, 0.6)
 	var st: Dictionary = prog.cfg.get("story", {})
-	if str(st.get("intro2", "")) != "":
-		hud.show_card(str(st.get("intro2_title", "YOUR FIRST DAY")), str(st.get("intro2", "")), func(): _finish_intro())
+	var proceed := func():
+		if str(st.get("intro2", "")) != "":
+			hud.show_card(str(st.get("intro2_title", "YOUR FIRST DAY")), str(st.get("intro2", "")), func(): _finish_intro())
+		else:
+			_finish_intro()
+	if not skipped and intro_shots_enabled and prog.natural_start():
+		_first_job_shot(proceed)                             # shot 4: the first job, then back into the player's own eyes
 	else:
-		_finish_intro()
+		proceed.call()                                       # skipping goes straight to the same playable state
 
 func _finish_intro() -> void:
 	prog.story["intro_seen"] = true
@@ -4988,6 +6297,9 @@ func _walter_leave() -> void:
 	if walter_node == null or not is_instance_valid(walter_node):
 		return
 	walter_pose = "idle"
+	walter_wave_t = 2.0 if player != null and player.global_position.distance_to(walter_node.global_position) < 14.0 else 0.0
+	if walter_wave_t > 0.0:
+		_walter_face_player()
 	if truck_node != null and is_instance_valid(truck_node) and not truck_driving:
 		# he leaves the way he came: over to the truck, in, and off down the road
 		walter_mode = "to_truck"
@@ -5446,13 +6758,14 @@ func companion_strike(kind: String, col: int, damage: float, who: Node3D) -> voi
 	var res := str(state.deposits[kind]["resource"])
 	if not prog.companion_can_break(res, prog.current_day):
 		return
-	if col < 0 or prog.column_units(kind, col) <= 0 or not prog.column_minable(kind, col):
+	if prog.extraction_block(kind, col, "companion", 99) != "":
 		return
 	var node: QuarryFormation = formation_nodes[kind]
 	var room := maxi(0, int(prog.cfg.get("loose_piece_cap", 36)) - loose_count(kind))
 	var ex := prog.extract(kind, col, damage, room, "companion")
 	for i in range(int(ex["units"])):
 		_spawn_formation_piece(kind, col, i)
+	_vein_bonus(ex, kind, col, "ground")       # a pocket the club opens lies on the ground as pieces of its own mineral: nothing vanishes
 	node.hit(col)
 	if int(ex["chunks"]) > 0:
 		node.refresh()
@@ -5470,6 +6783,8 @@ func _spawn_discovery(did: String, formation: String) -> void:
 	if discovery_nodes.has(did) or not prog.is_formation(formation):
 		return
 	var c: Vector3 = prog.formation_origin_world(formation)
+	if prog.filled_world() and formation == "q_top":
+		c = Vector3(6.0, -1.2, -16.0)          # the new quarry: the lockbox lies on the cut ground just inside the gate
 	var body := _solid(world, "Lockbox", Vector3(c.x, c.y + 0.25, c.z), Vector3(0.7, 0.5, 0.45), Color(0.32, 0.22, 0.14), 0.4)
 	body.set_meta("kind", "discovery")
 	body.set_meta("discovery", did)
@@ -5540,12 +6855,12 @@ func build_info() -> Dictionary:
 
 func _hint_text() -> String:
 	if driving:
-		return "WASD drive  Mouse look  Space brake  R recover  E exit vehicle"
+		return "WASD drive  Mouse look  Space brake  R recover  E exit vehicle" + ("  J auto crew" if crew.eligible(driving) == "" else "")
 	if placement:
 		return "Left click place  R rotate  G grid snap  Esc cancel"
 	if construction:
 		return "Left click select a machine  B move  X sell  Esc leave construction"
-	return "WASD move  SHIFT sprint  left click mine  E use  M manage  B build  F5 save  ESC pause"
+	return "WASD move  SHIFT sprint  left click mine  E use  M manage  B build  F5 save  ESC pause" + ("  J auto crew" if crew.eligible(crew_candidate()) == "" else "") + ("  K skip delivery" if delivery and not delivery.jobs.is_empty() else "")
 
 ## Small status lines under the clock: deliveries waiting in the construction inventory, vehicles on their way, belts
 ## that are not connected at both ends.
@@ -5567,35 +6882,126 @@ func hud_badges() -> Array:
 		lines.append(["%d belt%s not connected at both ends" % [loose, "" if loose == 1 else "s"], true])
 	return lines
 
+## A level's access road was built (paid for): the rock it cut disappears, the crews re-plan their routes.
+func _on_road_built(n: int) -> void:
+	for lv in range(1, n + 1):
+		for fid in prog.level_formations(lv):
+			if formation_nodes.has(fid):
+				_refresh_deposit(fid)
+	if pit_zone:
+		pit_zone.request_bake()
+	nav_dirty = true
+	if hud:
+		hud.toast("Access road built", "Level %d is open to trucks and excavators." % n, "milestone")
+
 func _on_quarry_level(n: int) -> void:
 	# Phase 8.7: the level's haul road was cut out of its rock (progression.open_roads): show it, and let the crews find the way
-	for fid in prog.level_formations(n):
-		_refresh_deposit(fid)
+	for lv in range(1, n + 1):
+		for fid in prog.level_formations(lv):
+			if formation_nodes.has(fid):
+				_refresh_deposit(fid)
 	if pit_zone:
 		pit_zone.request_bake()
 	if hud:
-		hud.toast("Quarry level %d reached" % n, str(prog.level_def(n).get("title", "")), "milestone")
+		var road_note := ("  Build its access road at the office (Quarry Plan, $%d)." % prog.road_cost(n)) if blueprint and prog.level_def(n).has("roads") and not prog.road_built(n) else ""
+		hud.toast("Quarry level %d reached" % n, str(prog.level_def(n).get("title", "")) + road_note, "milestone")
 		_sfx_unlock()
 
 ## The industrial hub's boundary (data/progression.json "world"): the permanent business yard, never excavated.
 func hub_rect() -> Rect2:
-	var h: Dictionary = prog.cfg.get("world", {}).get("hub", {})
+	var h: Dictionary = prog.cfg_for("world").get("hub", {})
 	var xs: Array = h.get("x", [-23.5, 23.5])
 	var zs: Array = h.get("z", [-6.0, 23.5])
 	return Rect2(float(xs[0]), float(zs[0]), float(xs[1]) - float(xs[0]), float(zs[1]) - float(zs[0]))
 
-func hud_status_text() -> String:
-	var lines := []
+## Where the player is, in words, for the location banner: the yard, the quarry surface, a numbered area, the tunnel.
+func hud_location() -> String:
+	var src: Node3D = driving if driving else player
+	if src == null:
+		return ""
+	var p := src.global_position
+	if not blueprint:
+		return "THE YARD" if hub_rect().has_point(Vector2(p.x, p.z)) else "THE QUARRY"
+	var ar := area_at(p)
+	if ar != "":
+		var def := prog.area_def(ar)
+		var lvl := int(def.get("level", 1))
+		return "QUARRY  -  AREA %d" % (lvl if ar != "area_6" else 5) if lvl > 1 else "QUARRY  -  SURFACE (AREA 1)"
+	if hub_rect().has_point(Vector2(p.x, p.z)):
+		return "THE YARD"
+	if delivery != null and p.x < hub_rect().position.x and p.z > 18.0:
+		return "THE WEST TUNNEL"
+	return "OUTSIDE THE FENCE"
+
+## What the map's objective marker points at: the next loose debris during the cleanup, then the office once a level's access road is waiting to be built.
+func hud_waypoint() -> Dictionary:
+	if prog == null or player == null:
+		return {}
 	if prog.cleanup_active():
+		var nx := nearest_cleanup()
+		if not nx.is_empty() and nx.has("pos"):
+			return {"pos": nx["pos"], "label": "Next debris"}
+	if blueprint:
+		for n in range(2, prog.quarry_level + 1):
+			if not prog.road_built(n) and prog.level_def(n).has("roads"):
+				return {"pos": OFFICE_POS, "label": "Build the level %d road at the office" % n}
+	return {}
+
+## Structured progress for the objective plate: [{title, value, frac, note, color}] for the site cleanup and the open area contracts.
+func hud_progress_rows() -> Array:
+	var rows := []
+	if prog.cleanup_active():
+		var done_n: int = prog.cleanup_total() - prog.cleanup_left()
+		var note := ""
+		var nx := nearest_cleanup()
+		if not nx.is_empty():
+			note = "%s: %s %d m %s" % ["LAST ONE" if prog.cleanup_left() == 1 else "Next", "weeds" if nx["weed"] else "rubble", int(nx["dist"]), nx["dir"]]
+		rows.append({"title": "SITE CLEANUP", "value": "%d / %d" % [done_n, prog.cleanup_total()], "frac": float(done_n) / float(maxi(1, prog.cleanup_total())), "note": note, "color": Color(0.95, 0.42, 0.34)})
+	var shown := 0
+	for a in prog.area_defs():
+		var aid := str(a["id"])
+		if shown < 2 and prog.area_available(aid) and not prog.area_complete(aid):
+			var ap := prog.area_progress(aid)
+			if not ap.is_empty():
+				var parts: Array = ap["parts"]
+				var note2 := ""
+				var sum := 0.0
+				var texts := []
+				for pt in parts:
+					var f := clampf(float(pt["have"]) / float(maxi(1, int(pt["need"]))), 0.0, 1.0)
+					sum += f
+					if f < 1.0 and texts.size() < 2:
+						texts.append("%s %d/%d" % [str(pt["label"]).split(" ")[0], int(pt["have"]), int(pt["need"])])
+				note2 = "  -  ".join(texts)
+				rows.append({"title": str(ap["title"]).to_upper(), "value": "%d%%" % int(ap["pct"]), "frac": sum / float(maxi(1, parts.size())), "note": note2, "color": QuarryTheme.GOOD})
+				shown += 1
+	return rows
+
+func hud_status_text(include_progress := true) -> String:
+	var lines := []
+	if blueprint:
+		for n in range(2, prog.quarry_level + 1):
+			if not prog.road_built(n) and prog.level_def(n).has("roads"):
+				lines.append("Level %d is open: build its road at the office computer (Quarry Plan, $%d)" % [n, prog.road_cost(n)])
+				break
+	if include_progress and prog.cleanup_active():
 		lines.append("Site cleanup %d/%d" % [prog.cleanup_total() - prog.cleanup_left(), prog.cleanup_total()])
 		var nx := nearest_cleanup()
 		if not nx.is_empty():
 			lines.append("%s: %s %d m %s" % ["LAST ONE" if prog.cleanup_left() == 1 else "Next", "weeds" if nx["weed"] else "rubble", int(nx["dist"]), nx["dir"]])
-	var done := 0
-	for id in Business.MILESTONES:
-		if business.milestones[id]:
-			done += 1
-	lines.append("Milestones %d/3" % done)
+	var shown := 0
+	for a in prog.area_defs():
+		var aid := str(a["id"])
+		if include_progress and shown < 2 and prog.area_available(aid) and not prog.area_complete(aid):
+			var ap := prog.area_progress(aid)
+			if not ap.is_empty():
+				var next_part := ""
+				for pt in ap["parts"]:
+					if int(pt["have"]) < int(pt["need"]):
+						next_part = "  -  %s %d/%d" % [str(pt["label"]).split(" ")[0], int(pt["have"]), int(pt["need"])]
+						break
+				lines.append("%s  %d%%%s" % [str(ap["title"]), int(ap["pct"]), next_part])
+				shown += 1
 	if prog.level_built(prog.quarry_level) and not prog.cleanup_active():
 		lines.append("Quarry level %d: %d%% cut" % [prog.quarry_level, int(prog.level_cleared_fraction(prog.quarry_level) * 100.0)])
 	var running := 0
@@ -5632,20 +7038,21 @@ func hud_status_text() -> String:
 func formation_column(kind: String, from: Vector3) -> int:
 	if not formation_nodes.has(kind):
 		return -1
-	return prog.nearest_column(kind, from, true)
+	return prog.nearest_column(kind, from, true, INF, "crew")
 
 func _crew_strike_formation(kind: String, hits: int, extra: int, w: Node3D) -> void:
 	var node: QuarryFormation = formation_nodes[kind]
 	var col: int = int(w.mine_col) if w and "mine_col" in w else -1
 	if col < 0 or prog.column_units(kind, col) <= 0:
-		col = prog.nearest_column(kind, w.global_position if w else node.global_position, true)
-	if col < 0:
+		col = prog.nearest_column(kind, w.global_position if w else node.global_position, true, INF, "crew")
+	if col < 0 or prog.extraction_block(kind, col, "crew") != "":
 		return
 	var room := maxi(0, int(prog.cfg.get("loose_piece_cap", 36)) - loose_count(kind))
 	var ex := prog.extract(kind, col, prog.crew_damage(float(hits), float(extra)), room, "crew")
 	var res := str(state.deposits[kind]["resource"])
 	for i in range(int(ex["units"])):
 		_spawn_formation_piece(kind, col, i)
+	_vein_bonus(ex, kind, col, "ground")
 	node.hit(col)
 	if int(ex["chunks"]) > 0:
 		node.refresh()
@@ -5663,19 +7070,17 @@ func sell_from_bag(keys: Array) -> int:
 	var total := 0
 	var parts := []
 	for key in keys:
-		var n := int(state.inventory[key])
-		if n <= 0:
+		var r := business.sell_material(str(key))          # bag, then storage bin, then output storages: one sale, one rounding
+		if int(r["units"]) <= 0:
 			continue
-		var before := state.money
-		state.sell(key, n)
-		total += state.money - before
-		parts.append("%d %s" % [n, prog.display(key).to_upper()])
+		total += int(r["money"])
+		parts.append("%d %s" % [int(r["units"]), prog.display(key).to_upper()])
 	if total > 0:
 		sfx["coin"].play()
 		hud.toast("Sold " + ", ".join(parts), "+" + QuarryTheme.money_text(total), "sale")
 		_notify("Sold %s for %s" % [", ".join(parts), QuarryTheme.money_text(total)])
 	else:
-		_notify("Nothing of that in your bag.")
+		_notify("Nothing of that in your bag, the storage bin or the output storages.")
 	return total
 
 func buy_next_tool() -> bool:
@@ -5714,6 +7119,109 @@ func buy_gear(id: String) -> bool:
 	return true
 
 ## Q: take the next tool you own into your hand.
+var _mismatch_t := 0.0
+var ramp_prompt := ""
+var _ramp_lmb_prev := false
+var _ramp_rmb_prev := false
+
+## The ramp tool in hand: shows the plan under the crosshair (green when it can be built, red with the reason when not); left click builds it, right click removes
+## the ramp you are looking at (never one that is occupied).
+func _ramp_tool(lmb: bool) -> void:
+	player.tool_view.operating = false
+	var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and gameplay_input_allowed()
+	var start := player.camera.global_position
+	var fwd := -player.camera.global_transform.basis.z
+	var q := PhysicsRayQueryParameters3D.create(start, start + fwd * 16.0, 1)
+	q.exclude = [player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var look_ramp := -1
+	if not hit.is_empty() and hit["collider"] is Node3D and (hit["collider"] as Node3D).has_meta("ramp_id"):
+		look_ramp = int((hit["collider"] as Node3D).get_meta("ramp_id"))
+	if hit.is_empty() or (look_ramp < 0 and float(hit["normal"].y) < 0.5):
+		ramps.hide_ghost()
+		ramp_prompt = "RAMP TOOL: aim at the ground where the ramp should start (face the way it climbs)"
+		_ramp_lmb_prev = lmb
+		_ramp_rmb_prev = rmb
+		return
+	var plan := ramps.evaluate(hit["position"], player.rotation.y)
+	if look_ramp >= 0 and not (lmb and false):
+		# aiming at a ramp: only its top landing is a start for the next stage (evaluate snaps to it); otherwise show removal
+		var near_landing := not ramps.landing_near(hit["position"]).is_empty()
+		if rmb and not _ramp_rmb_prev:
+			var why0 := ramps.remove(look_ramp)                          # right click always takes the ramp under the crosshair away
+			_notify("Ramp removed." if why0 == "" else why0)
+			if why0 == "":
+				_sfx_unlock()
+				ramps.hide_ghost()
+			_ramp_lmb_prev = lmb
+			_ramp_rmb_prev = rmb
+			return
+		if not near_landing:
+			ramps.hide_ghost()
+			ramp_prompt = "RAMP: right click removes it" + ("" if ramps.removal_block(look_ramp) == "" else "  -  " + ramps.removal_block(look_ramp))
+			if rmb and not _ramp_rmb_prev:
+				var why := ramps.remove(look_ramp)
+				_notify("Ramp removed." if why == "" else why)
+				if why == "":
+					_sfx_unlock()
+			_ramp_lmb_prev = lmb
+			_ramp_rmb_prev = rmb
+			return
+	ramps.show_ghost(plan)
+	if bool(plan["valid"]):
+		ramp_prompt = "RAMP: left click builds it  -  %d%% grade, %.0f m long, climbs %.1f m%s" % [roundi(float(plan["slope"]) * 100.0), float(plan["len"]), float(plan["y1"]) - float(plan["y0"]), ("  |  " + str(plan["note"])) if str(plan["note"]) != "" else ""]
+	else:
+		ramp_prompt = "RAMP: " + str(plan["reason"])
+	if lmb and not _ramp_lmb_prev:
+		if bool(plan["valid"]):
+			var id := ramps.place(plan)
+			if id >= 0:
+				_sfx_at("hit_pick", hit["position"], -4.0)
+				fx.impact(hit["position"] + Vector3(0, 0.3, 0), "limestone", 0.6)
+				_notify("Ramp built: %d%% grade, %.0f m. Press right click on it to take it away again." % [roundi(float(plan["slope"]) * 100.0), float(plan["len"])])
+		else:
+			_notify(str(plan["reason"]))
+	_ramp_lmb_prev = lmb
+	_ramp_rmb_prev = rmb
+## A short, useful reason when the tool in hand does not suit the material (at most one message a second, and the tool bounces).
+func _tool_mismatch(why: String) -> void:
+	if _mismatch_t > 0.0:
+		return
+	_mismatch_t = 1.0
+	_notify(why)
+	player.tool_view.deflect()
+
+## Puts tool number `slot` of the hotbar in hand (keys 1-9).
+## Q: the handheld quarry plan.
+func open_plan() -> void:
+	if menu != "" or driving or placement:
+		return
+	menu = "plan"
+	if hud:
+		hud.menu_open = true
+	panel.visible = false
+	management.visible = false
+	player.locked = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	plan_view.open()
+
+## The ring outlines in the 3D world on or off (kept in the save).
+func set_plan_outlines(on: bool) -> void:
+	state.plan_outlines = on
+	if survey != null:
+		survey.refresh(true)
+
+func ramps_for_plan() -> Array:
+	return ramps.plan_segments() if ramps != null else []
+
+func select_tool_slot(slot: int) -> void:
+	if prog.select_slot(slot) == null:
+		return
+	player.tool_view.equip(prog.model_tier(), false)
+	var t := prog.tool()
+	hud.toast(str(t["title"]), str(t.get("desc", "")), "info")
+	hud.refresh_panels()
+
 func cycle_tool() -> void:
 	if prog.held_options().size() < 2:
 		_notify("You only have one tool. Buy more at the workbench.")
@@ -5725,6 +7233,9 @@ func cycle_tool() -> void:
 
 func buy_player_upgrade(key: String) -> bool:
 	var info: Dictionary = prog.cfg.get("player_upgrades", {}).get(key, {})
+	if not state.upgrades.get(key, false) and not prog.unlocked(key):
+		_notify(prog.unlock_missing_text(key))
+		return false
 	if not state.buy_upgrade(key):
 		_notify("Already owned" if state.upgrades.get(key, false) else "Need $%d" % int(state.config["upgrades"].get(key, 0)))
 		return false
@@ -5775,13 +7286,86 @@ func _sync_formations() -> void:
 
 # ------------------------------------------------------------------ Phase 5: machinery that shows what it does
 
+const BELT_LAMP := {"active": Color(0.3, 0.9, 0.3), "blocked": Color(1.0, 0.65, 0.1), "disconnected": Color(0.95, 0.2, 0.15), "idle": Color(0.35, 0.38, 0.35)}
 var belt_mat_moving: StandardMaterial3D
 var _belt_scroll := 0.0
 
 ## Crushers: flywheels/mantle spin up and down smoothly, the jaw cycles only while really crushing,
 ## the hopper shows its real contents, the output pile grows when a run completes, and a small label
 ## shows run progress. Conveyors: the belt texture scrolls only while the belt carries material.
+## Extra flywheel turn so rotation rate scales with processing speed (the base spin above is unchanged at speed 1).
+func fw_scale_apply(body: Node3D, speedup: float, ease: float, delta: float, axis_y: bool) -> void:
+	var extra := (speedup - 1.0) * delta * 8.0 * ease
+	for fw in body.get_meta("flywheels", []):
+		if axis_y:
+			fw.rotation.y += extra
+		else:
+			fw.rotation.x += extra
+
+## The yard compressor runs only while the player really works a powered tool (hold-to-drill pneumatic tools) with it owned: its body shakes and a motor loop
+## plays, spinning up and down smoothly, and it is still and silent otherwise.
+var compressor_run := 0.0
+var compressor_audio: AudioStreamPlayer3D
+
+func _update_compressor(delta: float) -> void:
+	var prop = gear_props.get("air_compressor")
+	if prop == null or not is_instance_valid(prop):
+		return
+	var working: bool = player != null and player.tool_view != null and player.tool_view.operating and bool(prog.tool().get("powered", false)) and not driving
+	compressor_run = move_toward(compressor_run, 1.0 if working else 0.0, delta * (2.5 if working else 1.0))
+	var model: Node3D = null
+	for c in prop.get_children():
+		if c is Node3D and not c is CollisionShape3D:
+			model = c
+			break
+	if model:
+		var t := Time.get_ticks_msec() * 0.001
+		model.position = Vector3(sin(t * 58.0) * 0.004, absf(sin(t * 37.0)) * 0.006, cos(t * 47.0) * 0.004) * compressor_run
+	if compressor_audio == null:
+		compressor_audio = AudioStreamPlayer3D.new()
+		compressor_audio.stream = load("res://audio/rig_loop.wav")
+		compressor_audio.unit_size = 4.0
+		compressor_audio.max_distance = 30.0
+		prop.add_child(compressor_audio)
+	compressor_audio.volume_db = lerpf(-34.0, -12.0, compressor_run)
+	compressor_audio.pitch_scale = lerpf(0.8, 1.1, compressor_run)
+	if compressor_run > 0.02 and not compressor_audio.playing:
+		compressor_audio.play()
+	elif compressor_run <= 0.02 and compressor_audio.playing:
+		compressor_audio.stop()
+	_update_hose(prop, compressor_run > 0.02)
+
+## The air hose: from the compressor's gauge port to the tool in the player's hands while an air tool works; it sags between the two and lies in the grass
+## otherwise (nothing is drawn while the tool is idle). Rebuilt each frame only while visible.
+var hose_node: MeshInstance3D
+
+func _update_hose(prop: Node3D, show: bool) -> void:
+	if hose_node == null:
+		hose_node = MeshInstance3D.new()
+		hose_node.name = "AirHose"
+		hose_node.material_override = MeshKit.mat(QuarryArt.M_RUBBER)
+		hose_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(hose_node)
+	hose_node.visible = show
+	if not show or player == null or player.camera == null:
+		return
+	var a: Vector3 = prop.global_transform * Vector3(0.12, 0.62, -0.46)                 # the gauge port, where the model's own hose leaves
+	var b: Vector3 = player.camera.global_transform * Vector3(0.3, -0.5, -0.45)         # the tool in the player's hands
+	var d := a.distance_to(b)
+	var sag := minf(2.5, 0.12 * d)
+	var pts := []
+	for k in range(13):
+		var u := float(k) / 12.0
+		var pnt := a.lerp(b, u)
+		pnt.y = maxf(pnt.y - sin(u * PI) * sag, 0.03 if u < 0.92 else pnt.y)            # sags, but never below the ground
+		pts.append(pnt)
+	var so := MeshKit.Soup.new()
+	MeshKit.tube_into(so, pts, 0.02, 5)
+	hose_node.mesh = so.mesh()
+
 func _update_machines(delta: float) -> void:
+	_update_compressor(delta)
+	_pulse_spoil(Time.get_ticks_msec() / 1000.0)
 	var any_running := false
 	var t := Time.get_ticks_msec() * 0.001
 	for i in range(mini(state.crushers.size(), crusher_nodes.size())):
@@ -5799,8 +7383,21 @@ func _update_machines(delta: float) -> void:
 				fw.rotation.x = sin(t * 9.0) * 0.05 * ease # gyrating mantle
 			else:
 				fw.rotation.x += delta * 8.0 * ease
+		# animation speed follows the real processing speed: a faster crusher (efficiency upgrade, advanced tier) cycles faster
+		var speedup := clampf(float(state.config["crusher_seconds"]) / maxf(0.2, state.process_seconds(i)), 0.6, 4.0)
+		var cyc := 5.5 + 2.0 * speedup
 		if body.has_meta("jaw") and not axis_y:
-			body.get_meta("jaw").rotation.x = sin(t * 7.5) * 0.16 * ease
+			body.get_meta("jaw").rotation.x = sin(t * cyc) * 0.16 * ease
+		fw_scale_apply(body, speedup, ease, delta, axis_y)
+		# subtle whole-machine vibration while active; it settles back to rest exactly when switched off
+		if not body.has_meta("rest_pos"):
+			body.set_meta("rest_pos", body.position)
+		var rest: Vector3 = body.get_meta("rest_pos")
+		if (body.position - rest).length() > 0.05:      # moved by a relocation: take the new spot as rest
+			rest = body.position
+			body.set_meta("rest_pos", rest)
+		var shake := 0.006 * ease
+		body.position = rest + Vector3(sin(t * 47.0 + i) * shake, absf(sin(t * 31.0)) * shake, cos(t * 53.0) * shake)
 		var tier := int(c.get("tier", 1))
 		var hop: MeshInstance3D = body.get_meta("hopper_fill", null)
 		if hop:
@@ -5845,8 +7442,23 @@ func _update_machines(delta: float) -> void:
 		var cnode: Node3D = conveyor_nodes[i]
 		var belt: MeshInstance3D = cnode.get_meta("belt", null)
 		if belt:
-			var moving := int(business.conveyors[i]["items"]) > 0 or float(business.conveyors[i]["pull"]) > 0.0
-			belt.material_override = belt_mat_moving if moving else MeshKit.mat("Belt")
+			var st := business.belt_status(i)
+			belt.material_override = belt_mat_moving if st == "active" else MeshKit.mat("Belt")   # a blocked belt stops running
+			var lamp: MeshInstance3D = cnode.get_meta("lamp", null)
+			if lamp:
+				var lc: Color = BELT_LAMP.get(st, Color.GRAY)
+				var lmat := lamp.material_override as StandardMaterial3D
+				lmat.albedo_color = lc
+				lmat.emission_enabled = st != "idle"
+				lmat.emission = lc
+				lmat.emission_energy_multiplier = 1.6 if st != "idle" else 0.0
+				cnode.set_meta("status", st)
+	if any_running:
+		var top := 1.0
+		for ci in range(state.crushers.size()):
+			if bool(state.crushers[ci]["running"]):
+				top = maxf(top, float(state.config["crusher_seconds"]) / maxf(0.2, state.process_seconds(ci)))
+		crusher_audio.pitch_scale = clampf(0.9 + 0.12 * top, 0.9, 1.5)   # motor note rises with speed
 	if any_running and not crusher_audio.playing:
 		crusher_audio.play()
 	elif not any_running and crusher_audio.playing:

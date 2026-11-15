@@ -34,6 +34,8 @@ var ramp_w := 8.0
 var ramp_run := 20.0
 var wall_h := 8.0
 var build_margin := 3.0
+const GRASS_DRY := "res://THE_VEIL_ASSETS_V2/Materials_Godot/Ground/M_Grnd_GrassDry.tres"
+var flat := false              ## the blueprint quarry (new world): attached to the yard, fenced, flat start; no corridor, rim or rock walls
 var level_pits: Array = []     ## Phase 7.2: [{"n", "rect": Rect2 (x, z, w, d) incl. ramp strip, "rw", "y_top", "y_bot", "cols": Rect2}] for quarry levels 2+
 var basin_holes: Array = []    ## Rect2s (local x, z) cut out of the basin floor (the level-2 pit)
 var deepest_y := -3.6
@@ -47,7 +49,8 @@ static func gate_transform(c: Dictionary) -> Transform3D:
 
 func setup(main_node) -> bool:
 	game = main_node
-	cfg = game.prog.cfg.get("pit_zone", {})
+	cfg = game.prog.pit_cfg()
+	flat = game.prog.filled_world()
 	if cfg.is_empty():
 		return false
 	corr_len = float(cfg.get("corridor_length", corr_len))
@@ -119,10 +122,13 @@ func _build_ground() -> void:
 	var hx := basin_w * 0.5
 	var zn := basin_zn()
 	var zs := basin_zs()
-	_body("Corridor floor", Vector3(0, -0.25, 3.0 - (corr_len + 3.0) * 0.5), Vector3(corr_w, 0.5, corr_len + 3.0))
+	if corr_len > 0.5:
+		_body("Corridor floor", Vector3(0, -0.25, 3.0 - (corr_len + 3.0) * 0.5), Vector3(corr_w, 0.5, corr_len + 3.0))
 	# plateau: thick pieces around the basin hole, so the hole's sides are solid walls
-	_body("Plateau south", Vector3(0, -2.75, (z0 + zs) * 0.5), Vector3(plat_w, 5.5, z0 - zs))
-	_body("Plateau north", Vector3(0, -2.75, (z1 + zn) * 0.5), Vector3(plat_w, 5.5, zn - z1))
+	if z0 - zs > 0.05:
+		_body("Plateau south", Vector3(0, -2.75, (z0 + zs) * 0.5), Vector3(plat_w, 5.5, z0 - zs))
+	if zn - z1 > 0.05:
+		_body("Plateau north", Vector3(0, -2.75, (z1 + zn) * 0.5), Vector3(plat_w, 5.5, zn - z1))
 	_body("Plateau west", Vector3(-(plat_w * 0.5 + hx) * 0.5, -2.75, basin_zc()), Vector3(plat_w * 0.5 - hx, 5.5, basin_d))
 	_body("Plateau east", Vector3((plat_w * 0.5 + hx) * 0.5, -2.75, basin_zc()), Vector3(plat_w * 0.5 - hx, 5.5, basin_d))
 	_slab_with_hole("Basin floor", Rect2(-hx, zn, basin_w, basin_d), basin_y, basin_holes[0] if not basin_holes.is_empty() else Rect2())
@@ -141,6 +147,8 @@ func _build_ground() -> void:
 		if hgt > 0.05:
 			var fill := _body("Ramp fill", Vector3(0, -depth - 0.25 + hgt * 0.5, zs - seg * (float(i) + 0.5)), Vector3(ramp_w, hgt, seg), false)
 			fill.set_meta("nav_skip", true)
+	if flat:
+		return                  # the blueprint quarry is flush with the plateau: there is no basin ramp, so no curb to bump into (the art has none either)
 	for side in [-1.0, 1.0]:
 		var curb := _body("Ramp curb", Vector3(side * (ramp_w * 0.5 + 0.15), -depth * 0.5 + 0.5, zs - ramp_run * 0.5), Vector3(0.25, 1.0, length - 0.6), false, Vector3(-ang, 0, 0))
 		curb.set_meta("curb", true)
@@ -321,7 +329,35 @@ func _build_levels() -> void:
 			hole = level_pits[k + 1]["rect"]
 		_slab_with_hole("L%d floor" % n, cols, y_bot, hole)
 
+## The quarry's perimeter in the blueprint world: an industrial fence (collision boxes; rails and posts are drawn in _build_art) with the central
+## vehicle gate on the yard side, and invisible boundary walls at the edge of the plateau so nothing leaves the property.
+func _build_fence() -> void:
+	var f: Array = cfg.get("fence", [-126.0, -100.0, 126.0, 0.0])
+	var x0 := float(f[0])
+	var z0f := float(f[1])
+	var x1 := float(f[2])
+	var z1f := float(f[3])
+	var gate := 4.8
+	var t := 0.3
+	var h := 2.2
+	var fb := []
+	fb.append(_body("Quarry fence west", Vector3(x0, h * 0.5, (z0f + z1f) * 0.5), Vector3(t, h, z1f - z0f), false))
+	fb.append(_body("Quarry fence east", Vector3(x1, h * 0.5, (z0f + z1f) * 0.5), Vector3(t, h, z1f - z0f), false))
+	fb.append(_body("Quarry fence north", Vector3(0, h * 0.5, z0f), Vector3(x1 - x0, h, t), false))
+	var seg := (x1 - x0) * 0.5 - gate
+	fb.append(_body("Quarry fence south west", Vector3(x0 + seg * 0.5, h * 0.5, z1f), Vector3(seg, h, t), false))
+	fb.append(_body("Quarry fence south east", Vector3(x1 - seg * 0.5, h * 0.5, z1f), Vector3(seg, h, t), false))
+	for b in fb:
+		b.set_meta("fence", true)          # drawn as ONE merged fence mesh (_build_fence_art); the old rim dressing must leave it alone
+	var hb := 9.0
+	_body("Boundary west", Vector3(-plat_w * 0.5 - 1.0, hb * 0.5, (plateau_z0() + plateau_z1()) * 0.5), Vector3(2.0, hb, plat_d + 6.0), false)
+	_body("Boundary east", Vector3(plat_w * 0.5 + 1.0, hb * 0.5, (plateau_z0() + plateau_z1()) * 0.5), Vector3(2.0, hb, plat_d + 6.0), false)
+	_body("Boundary north", Vector3(0, hb * 0.5, plateau_z1() - 1.0), Vector3(plat_w + 6.0, hb, 2.0), false)
+
 func _build_walls() -> void:
+	if flat:
+		_build_fence()
+		return
 	var z0 := plateau_z0()
 	var z1 := plateau_z1()
 	var hx := basin_w * 0.5
@@ -337,6 +373,8 @@ func _build_walls() -> void:
 		_body("Wall south", Vector3(side * (corr_w * 0.5 + seg * 0.5), h * 0.5, z0 + 1.5), Vector3(seg, h, 3.0), false)
 		_body("Corridor wall", Vector3(side * (corr_w * 0.5 + 1.0), 3.0, 1.0 - (corr_len + 1.0) * 0.5 + 0.0), Vector3(2.0, 6.0, corr_len + 1.0), false)
 	# low rim barriers along the basin edge (everywhere except the ramp mouth)
+	if game.prog.filled_world():
+		return                  # the filled quarry is flush with the plateau: nothing to fence off at the rim, you walk straight onto it
 	var rim := 1.0
 	_body("Rim west", Vector3(-hx - 0.15, rim * 0.5, basin_zc()), Vector3(0.3, rim, basin_d + 0.6), false)
 	_body("Rim east", Vector3(hx + 0.15, rim * 0.5, basin_zc()), Vector3(0.3, rim, basin_d + 0.6), false)
@@ -346,6 +384,8 @@ func _build_walls() -> void:
 		_body("Rim south", Vector3(side * (ramp_w * 0.5 + 0.6 + rseg * 0.5), rim * 0.5, zs + 0.15), Vector3(rseg, rim, 0.3), false)
 
 func _build_barrier() -> void:
+	if flat:
+		return                # the blueprint quarry has no rockfall barrier: the fence gate is the way in, open from the start
 	barrier = _body("North gate barrier", Vector3(0, 2.0, -0.6), Vector3(corr_w + 1.0, 4.0, 1.4), false)
 	barrier.set_meta("kind", "gate")
 	var r := MeshKit.Soup.new()
@@ -356,8 +396,75 @@ func _build_barrier() -> void:
 
 # ------------------------------------------------------------------ visuals
 
+## The blueprint quarry's industrial fence as ONE merged mesh (posts, rails, a wire-mesh band) plus a few hazard plates: the whole 700 m of fence is
+## two draw calls. The central gate stays open (posts and a lintel on the yard side are drawn by the art layer).
+func _build_fence_art(vis: Node3D) -> void:
+	var f: Array = cfg.get("fence", [-126.0, -100.0, 126.0, 0.0])
+	var x0 := float(f[0])
+	var z0f := float(f[1])
+	var x1 := float(f[2])
+	var z1f := float(f[3])
+	var gate := 4.8
+	var steel := MeshKit.Soup.new()
+	var wire := MeshKit.Soup.new()
+	var runs := [[Vector2(x0, z0f), Vector2(x1, z0f)], [Vector2(x1, z0f), Vector2(x1, z1f)], [Vector2(x0, z1f), Vector2(x0, z0f)],
+		[Vector2(x0, z1f), Vector2(-gate, z1f)], [Vector2(gate, z1f), Vector2(x1, z1f)]]
+	# the property boundary: a proper fence all the way round (the invisible walls stand just behind it), so the edge of the site is something you can see
+	var px := plat_w * 0.5
+	var pz_south := 88.0                    # local z of the land's south edge (world z 80)
+	var perimeter := [[Vector2(-px, z0f), Vector2(-px, pz_south)], [Vector2(px, z0f), Vector2(px, pz_south)], [Vector2(-px, pz_south), Vector2(px, pz_south)], [Vector2(-px, z0f), Vector2(x0, z0f)], [Vector2(x1, z0f), Vector2(px, z0f)]]
+	var h := 2.2
+	for r in runs + perimeter:
+		var a: Vector2 = r[0]
+		var b: Vector2 = r[1]
+		var d := b - a
+		var len := d.length()
+		var yaw := -atan2(d.y, d.x)
+		var n := maxi(1, int(ceil(len / 3.0)))
+		for i in range(n + 1):
+			var p := a + d * (float(i) / float(n))
+			MeshKit.box_into(steel, Vector3(p.x, h * 0.5, p.y), Vector3(0.14, h, 0.14))
+		var c := (a + b) * 0.5
+		var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(c.x, 0.0, c.y))
+		MeshKit.box_into(steel, Vector3.ZERO, Vector3(len, 0.07, 0.07), Vector2.ONE, Transform3D(xf.basis, xf * Vector3(0, h - 0.05, 0)))
+		MeshKit.box_into(steel, Vector3.ZERO, Vector3(len, 0.07, 0.07), Vector2.ONE, Transform3D(xf.basis, xf * Vector3(0, 0.12, 0)))
+		MeshKit.box_into(wire, Vector3.ZERO, Vector3(len, h - 0.4, 0.02), Vector2.ONE, Transform3D(xf.basis, xf * Vector3(0, h * 0.5 + 0.02, 0)))
+	MeshKit.inst(vis, steel.mesh(), MeshKit.mat("SteelPlate")).name = "FenceFrame"
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = Color(0.42, 0.45, 0.47, 0.34)
+	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wm.roughness = 1.0
+	MeshKit.inst(vis, wire.mesh(), wm).name = "FenceWire"
+
+
 func _wob(y: float, x: float, z: float) -> float:
 	return y + 0.02 * sin(x * 0.9 + z * 0.4)
+
+## The ground rectangle (world x, z) the blueprint quarry's topsoil field stands on: the outer edges of the first formation's columns.
+func _soil_footprint() -> Rect2:
+	var id := "q_top"
+	if game == null or game.prog == null or not game.prog.is_formation(id):
+		return Rect2()
+	var n: int = game.prog.column_count(id)
+	var cell := float(game.prog.fdef(id)["cell"])
+	var lo := Vector2(1e9, 1e9)
+	var hi := Vector2(-1e9, -1e9)
+	for i in range(n):
+		var p: Vector3 = game.prog.column_pos(id, i)
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+	if n == 0:
+		return Rect2()
+	return Rect2(lo.x - cell * 0.5, lo.y - cell * 0.5, hi.x - lo.x + cell, hi.y - lo.y + cell)
+
+## The same rectangle in this node's own coordinates (the ground meshes are built there; the node itself stands a few metres off the world origin).
+func _soil_footprint_local() -> Rect2:
+	var w := _soil_footprint()
+	if w.size.x <= 0.0:
+		return w
+	var a := to_loc(Vector3(w.position.x, 0.0, w.position.y))
+	var b := to_loc(Vector3(w.end.x, 0.0, w.end.y))
+	return Rect2(minf(a.x, b.x), minf(a.z, b.z), absf(b.x - a.x), absf(b.z - a.z))
 
 func _cell_quads(s: MeshKit.Soup, x0: float, x1: float, z0: float, z1: float, y: float, step: float, skip_hole := false, holes: Array = []) -> void:
 	var hx := basin_w * 0.5
@@ -402,36 +509,43 @@ func _build_art() -> void:
 	_cell_quads(road, -corr_w * 0.5, corr_w * 0.5, -corr_len, 3.0, 0.015, 1.0)
 	MeshKit.inst(vis, road.mesh(), MeshKit.mat("GroundRoad"))
 	var plat := MeshKit.Soup.new()
-	_cell_quads(plat, -plat_w * 0.5, plat_w * 0.5, z1, z0, 0.01, 3.0, true)
-	MeshKit.inst(vis, plat.mesh(), MeshKit.mat("ExcavatedDirt"))
+	var foot := _soil_footprint_local()
+	if flat and foot.size.x > 0.0:
+		# the blueprint quarry: grass everywhere except exactly under the topsoil field (whose own surface and the basin floor below it cover that rectangle).
+		# The cells are 2 m so the footprint's edges fall on cell edges: nothing overlaps it and no strip is left bare (the old rectangle did not match the soil)
+		_cell_quads(plat, -plat_w * 0.5, plat_w * 0.5, minf(z1 - 8.0, foot.position.y - 4.0), z0, 0.01, 2.0, false, [foot])
+	else:
+		_cell_quads(plat, -plat_w * 0.5, plat_w * 0.5, z1, z0, 0.01, 3.0, true)
+	MeshKit.inst(vis, plat.mesh(), MeshKit.mat(GRASS_DRY if flat else "ExcavatedDirt"))        # the land around the fenced quarry is dry grass; the quarry itself is bare soil
 	var basin := MeshKit.Soup.new()
 	_cell_quads(basin, -hx, hx, zn, zs, basin_y + 0.012, 2.0, false, basin_holes)
 	MeshKit.inst(vis, basin.mesh(), MeshKit.mat("ExcavatedDirt"))
-	# ramp surface
-	var depth := -basin_y
-	var ang := atan2(depth, ramp_run)
-	var length := sqrt(ramp_run * ramp_run + depth * depth)
-	var rs := MeshKit.Soup.new()
-	var rxf := Transform3D(Basis(Vector3.RIGHT, -ang), Vector3(0, -depth * 0.5 + 0.02, zs - ramp_run * 0.5))
 	var hw := ramp_w * 0.5
-	var hl := length * 0.5 + 0.1
-	rs.quad(rxf * Vector3(-hw, 0, -hl), rxf * Vector3(-hw, 0, hl), rxf * Vector3(hw, 0, hl), rxf * Vector3(hw, 0, -hl))
-	MeshKit.inst(vis, rs.mesh(), MeshKit.mat("GroundRoad"))
-	var wedge := MeshKit.Soup.new()   # side faces of the ramp's solid fill (right triangles)
-	for side in [-1.0, 1.0]:
-		var xw: float = side * hw
-		var a := Vector3(xw, 0.0, zs)
-		var b := Vector3(xw, -depth, zs)
-		var c := Vector3(xw, -depth, zs - ramp_run)
-		if side > 0.0:
-			wedge.tri(a, b, c)
-		else:
-			wedge.tri(a, c, b)
-	MeshKit.inst(vis, wedge.mesh(), MeshKit.mat("CutLimestone"))
-	for side in [-1.0, 1.0]:
-		var curb := MeshKit.Soup.new()
-		MeshKit.box_into(curb, Vector3.ZERO, Vector3(0.25, 0.35, length - 0.6), Vector2.ONE, Transform3D(Basis(Vector3.RIGHT, -ang), Vector3(side * (hw + 0.15), -depth * 0.5 + 0.17, zs - ramp_run * 0.5)))
-		MeshKit.inst(vis, curb.mesh(), MeshKit.mat("Hazard"))
+	if not flat:                  # (the blueprint quarry is flush with the plateau: no basin ramp, no curbs)
+		# ramp surface
+		var depth := -basin_y
+		var ang := atan2(depth, ramp_run)
+		var length := sqrt(ramp_run * ramp_run + depth * depth)
+		var rs := MeshKit.Soup.new()
+		var rxf := Transform3D(Basis(Vector3.RIGHT, -ang), Vector3(0, -depth * 0.5 + 0.02, zs - ramp_run * 0.5))
+		var hl := length * 0.5 + 0.1
+		rs.quad(rxf * Vector3(-hw, 0, -hl), rxf * Vector3(-hw, 0, hl), rxf * Vector3(hw, 0, hl), rxf * Vector3(hw, 0, -hl))
+		MeshKit.inst(vis, rs.mesh(), MeshKit.mat("GroundRoad"))
+		var wedge := MeshKit.Soup.new()   # side faces of the ramp's solid fill (right triangles)
+		for side in [-1.0, 1.0]:
+			var xw: float = side * hw
+			var a := Vector3(xw, 0.0, zs)
+			var b := Vector3(xw, -depth, zs)
+			var c := Vector3(xw, -depth, zs - ramp_run)
+			if side > 0.0:
+				wedge.tri(a, b, c)
+			else:
+				wedge.tri(a, c, b)
+		MeshKit.inst(vis, wedge.mesh(), MeshKit.mat("CutLimestone"))
+		for side in [-1.0, 1.0]:
+			var curb := MeshKit.Soup.new()
+			MeshKit.box_into(curb, Vector3.ZERO, Vector3(0.25, 0.35, length - 0.6), Vector2.ONE, Transform3D(Basis(Vector3.RIGHT, -ang), Vector3(side * (hw + 0.15), -depth * 0.5 + 0.17, zs - ramp_run * 0.5)))
+			MeshKit.inst(vis, curb.mesh(), MeshKit.mat("Hazard"))
 	# quarry levels 2-4: floors, haul roads and retaining walls of each pit (see _build_levels)
 	for k in range(level_pits.size()):
 		var lp: Dictionary = level_pits[k]
@@ -468,7 +582,10 @@ func _build_art() -> void:
 			var z1r: float = float(sp["rn"]) + float(p1[0]) if tn else float(sp["rs"]) - float(p1[0])
 			var y0r := float(p0[1]) + 0.02
 			var y1r := float(p1[1]) + 0.02
-			lroad.quad(Vector3(sx0, y0r, z0r), Vector3(sx0, y1r, z1r), Vector3(sx1, y1r, z1r), Vector3(sx1, y0r, z0r))
+			if tn:
+				lroad.quad(Vector3(sx0, y0r, z0r), Vector3(sx0, y1r, z1r), Vector3(sx1, y1r, z1r), Vector3(sx1, y0r, z0r))
+			else:
+				lroad.quad(Vector3(sx0, y0r, z0r), Vector3(sx1, y0r, z0r), Vector3(sx1, y1r, z1r), Vector3(sx0, y1r, z1r))      # the ramp runs the other way: wind it to face up
 			lw.quad(Vector3(xe, y0r, z0r), Vector3(xe, yb, z0r), Vector3(xe, yb, z1r), Vector3(xe, y1r, z1r))
 			lw.quad(Vector3(xe, y0r, z0r), Vector3(xe, y1r, z1r), Vector3(xe, yb, z1r), Vector3(xe, yb, z0r))
 		MeshKit.inst(vis, lroad.mesh(), MeshKit.mat("GroundRoad"))
@@ -493,6 +610,9 @@ func _build_art() -> void:
 				"west": _wall(wsoup, rect.size.y + 1.8, lh, 0.8, sd, 2, -PI * 0.5, Vector3(float(wl[1]) - 0.4, yb, (float(wl[3]) + float(wl[4])) * 0.5))
 				"east": _wall(wsoup, rect.size.y + 1.8, lh, 0.8, sd, 2, PI * 0.5, Vector3(float(wl[1]) + 0.4, yb, (float(wl[3]) + float(wl[4])) * 0.5))
 		MeshKit.inst(vis, wsoup.mesh(), level_rock(int(lp["n"])))
+	if flat:
+		_build_fence_art(vis)       # industrial fencing instead of any rock enclosure
+		return
 	# basin walls (pale cut limestone), facing into the basin
 	var bw := MeshKit.Soup.new()
 	var hgt := -basin_y + 0.4
@@ -531,12 +651,13 @@ func _build_art() -> void:
 # ------------------------------------------------------------------ gate
 
 func set_open(open: bool) -> void:
-	is_open = open
-	barrier.visible = not open
-	barrier.collision_layer = 0 if open else 1
-	barrier.set_meta("nav_skip", open)
+	is_open = open or flat
+	if barrier != null:
+		barrier.visible = not is_open
+		barrier.collision_layer = 0 if is_open else 1
+		barrier.set_meta("nav_skip", is_open)
 	if nav_link:
-		nav_link.enabled = open
+		nav_link.enabled = is_open
 		NavigationServer3D.link_set_map(nav_link.get_rid(), game.nav_map)
 	request_bake()
 
@@ -612,7 +733,7 @@ func _collect_sources() -> NavigationMeshSourceGeometryData3D:
 		if not is_instance_valid(f):
 			continue
 		for c in f.get_children():
-			if c is CollisionShape3D and c.has_meta("column") and not c.disabled and game.prog.column_exposed(f.fid, int(c.get_meta("column"))):
+			if c is CollisionShape3D and c.has_meta("column") and not c.disabled and game.prog.column_walkable(f.fid, int(c.get_meta("column"))):
 				src.add_faces(game._box_faces((c.shape as BoxShape3D).size), f.global_transform * c.transform)
 				n += 1
 	last_source_boxes = n

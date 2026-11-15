@@ -8,6 +8,12 @@ static func _inst(parent: Node3D, soup: MeshKit.Soup, mat: Material) -> MeshInst
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
+## The battery pocket cut into the excavator's hood (turret space): its opening (x, z, width, depth), floor height, and the battery's own size. The battery is smaller than the
+## opening, and sits on the floor with its top a hand's breadth above the hood (1.55).
+const POCKET := Rect2(0.34, 0.33, 0.44, 0.24)
+const POCKET_FLOOR := 1.33
+const BATTERY_SIZE := Vector3(0.36, 0.26, 0.2)
+
 ## The three loose parts (lying on the ground, origin at the ground).
 static func part(id: String) -> Node3D:
 	var n := Node3D.new()
@@ -55,7 +61,7 @@ static func part(id: String) -> Node3D:
 
 ## The state of the three repairs on the excavator itself (model units of VehicleModels.excavator: hood at y 1.2, z +0.45).
 ## A missing battery shows the empty tray and loose cables; a split hose hangs limp with an oil stain; an unfuelled tank has an open filler.
-static func fitted(parent: Node3D, battery: bool, hose: bool, fuel: bool) -> Node3D:
+static func fitted(parent: Node3D, battery: bool, hose: bool, fuel: bool, ground: Node3D = null, arm: Node3D = null, battery_only := false) -> Node3D:
 	var n := Node3D.new()
 	n.name = "OpeningParts"
 	var dark := MeshKit.Soup.new()
@@ -63,20 +69,43 @@ static func fitted(parent: Node3D, battery: bool, hose: bool, fuel: bool) -> Nod
 	var accent := MeshKit.Soup.new()
 	var steel := MeshKit.Soup.new()
 	var oil := MeshKit.Soup.new()
+	var red := MeshKit.Soup.new()
 	if battery:
-		MeshKit.box_into(dark, Vector3(0.62, 1.66, 0.45), Vector3(0.34, 0.22, 0.2))
-		MeshKit.box_into(accent, Vector3(0.62, 1.78, 0.45), Vector3(0.36, 0.02, 0.05))
-		for x in [0.54, 0.7]:
-			MeshKit.frustum_into(steel, Vector3(x, 1.77, 0.5), 0.025, 0.02, 0.05, 6)
+		# the battery sits DOWN in the pocket in the hood (floor y 1.33; its top stands 4 cm proud of the hood), strapped, with its two cables laid over the top and away
+		# toward the engine
+		MeshKit.box_into(dark, Vector3(0.56, 1.46, 0.45), Vector3(0.36, 0.26, 0.2))
+		MeshKit.box_into(accent, Vector3(0.56, 1.6, 0.45), Vector3(0.38, 0.02, 0.05))
+		MeshKit.box_into(accent, Vector3(0.56, 1.46, 0.552), Vector3(0.2, 0.08, 0.01))
+		for x in [0.46, 0.66]:
+			MeshKit.frustum_into(steel, Vector3(x, 1.59, 0.5), 0.025, 0.02, 0.05, 6)
+		MeshKit.tube_into(red, [Vector3(0.66, 1.62, 0.5), Vector3(0.7, 1.64, 0.58), Vector3(0.78, 1.6, 0.72), Vector3(0.86, 1.57, 0.9), Vector3(0.9, 1.555, 1.0)], 0.013, 5)
+		MeshKit.tube_into(dark, [Vector3(0.46, 1.62, 0.5), Vector3(0.42, 1.64, 0.58), Vector3(0.3, 1.6, 0.72), Vector3(0.2, 1.57, 0.9), Vector3(0.15, 1.555, 1.0)], 0.013, 5)
 	else:
-		MeshKit.box_into(rust, Vector3(0.62, 1.58, 0.45), Vector3(0.38, 0.06, 0.24))               # the empty tray
-		for dx in [0.5, 0.74]:
-			MeshKit.box_into(dark, Vector3(dx, 1.5, 0.52), Vector3(0.025, 0.2, 0.025))             # loose cables
-	if hose:
-		MeshKit.box_into(dark, Vector3(-0.35, 1.5, -1.05), Vector3(0.05, 0.05, 0.75))              # hose along the boom foot
+		MeshKit.box_into(rust, Vector3(0.56, 1.34, 0.45), Vector3(0.42, 0.02, 0.22))               # the empty pocket: a rusty floor...
+		MeshKit.box_into(red, Vector3(0.66, 1.46, 0.5), Vector3(0.022, 0.22, 0.022))                # ...and the two cable ends hanging into it
+		MeshKit.box_into(dark, Vector3(0.46, 1.46, 0.5), Vector3(0.022, 0.22, 0.022))
+		MeshKit.box_into(steel, Vector3(0.66, 1.57, 0.5), Vector3(0.05, 0.03, 0.05))
+		MeshKit.box_into(steel, Vector3(0.46, 1.57, 0.5), Vector3(0.05, 0.03, 0.05))
+	var hose_s := MeshKit.Soup.new()
+	var fit_s := MeshKit.Soup.new()
+	if battery_only:
+		pass                   # a bought machine: its hose is part of the model, nothing is torn or dripping
+	elif hose:
+		# along the boom's right face, in the boom's own frame (arm origin = turret (0.55, 1.05, -0.5)), so it follows the boom when it moves
+		var pts := []
+		for k in range(0, 9):
+			var u := float(k) / 8.0
+			var pt := Vector3(0.17, -0.12, -0.18).lerp(Vector3(0.17, 0.15, -0.9), u)
+			pt.y += -0.05 * sin(PI * u)
+			pts.append(pt)
+		MeshKit.tube_into(hose_s, pts, 0.026, 6)
+		for end in [Vector3(0.17, -0.12, -0.18), Vector3(0.17, 0.15, -0.9)]:
+			MeshKit.box_into(fit_s, end, Vector3(0.06, 0.06, 0.06))
 	else:
-		MeshKit.box_into(rust, Vector3(-0.35, 1.2, -1.1), Vector3(0.05, 0.42, 0.05))               # a limp, split hose
-		MeshKit.box_into(oil, Vector3(-0.35, 0.02, -1.25), Vector3(0.7, 0.01, 0.55))               # oil on the ground
+		MeshKit.box_into(rust, Vector3(0.72, 0.74, -0.7), Vector3(0.05, 0.38, 0.05))               # a limp, split hose hanging from the pump port
+		MeshKit.box_into(rust, Vector3(0.72, 1.0, -0.7), Vector3(0.07, 0.05, 0.07))                # its torn fitting
+		MeshKit.box_into(oil, Vector3(0.8, 0.63, -0.78), Vector3(0.3, 0.01, 0.4))                  # oil dripped onto the track
+		MeshKit.box_into(oil, Vector3(0.9, 0.02, -1.0), Vector3(0.6, 0.01, 0.55))                  # and onto the ground
 	if fuel:
 		MeshKit.frustum_into(accent, Vector3(-0.62, 1.54, 0.55), 0.07, 0.07, 0.04, 8)               # filler cap, closed
 	else:
@@ -85,8 +114,23 @@ static func fitted(parent: Node3D, battery: bool, hose: bool, fuel: bool) -> Nod
 	_inst(n, rust, MeshKit.flat(Color(0.42, 0.2, 0.12)))
 	_inst(n, accent, MeshKit.flat(Color(0.86, 0.66, 0.12)))
 	_inst(n, steel, MeshKit.mat("SteelPlate"))
-	_inst(n, oil, MeshKit.flat(Color(0.05, 0.04, 0.03)))
-	parent.add_child(n)
+	_inst(n, red, MeshKit.flat(Color(0.8, 0.12, 0.1)))
+	if hose:
+		var hn := Node3D.new()
+		hn.name = "BoomHose"
+		(arm if arm != null else n).add_child(hn)
+		if arm == null:
+			hn.position = Vector3(0.55, 1.05, -0.5)
+		_inst(hn, hose_s, MeshKit.flat(Color(0.2, 0.24, 0.3)))
+		_inst(hn, fit_s, MeshKit.flat(Color(0.75, 0.55, 0.2)))
+	parent.add_child(n)                          # `parent` is the excavator's turret: the tray, filler and hose swing with the cab
+	if ground != null:
+		var g := Node3D.new()                    # the oil on the ground stays where it dripped while the cab turns above it
+		g.name = "OpeningGround"
+		ground.add_child(g)
+		_inst(g, oil, MeshKit.flat(Color(0.05, 0.04, 0.03)))
+	else:
+		_inst(n, oil, MeshKit.flat(Color(0.05, 0.04, 0.03)))
 	return n
 
 ## The natural starting ground. `ok` is a Callable(Vector2) -> bool telling where scenery may stand (clear of the hub, paths, the hillside).
@@ -157,24 +201,7 @@ static func natural_ground(world: Node3D, ok: Callable, area: Rect2, seed_value 
 			dirt.tri(Vector3(c.x, 0.03, c.y), Vector3(c.x + cos(a1) * r1, 0.03, c.y + sin(a1) * r1), Vector3(c.x + cos(a0) * r0, 0.03, c.y + sin(a0) * r0))
 		counts["patches"] += 1
 	_inst(root, dirt, MeshKit.mat("ExcavatedDirt"))
-	# scrub: low dark-green mounds, and tufts of dry grass
-	var scrub := MeshKit.Soup.new()
-	var tufts := MeshKit.Soup.new()
-	for i in range(34):
-		var c = pick.call(0.7, true)
-		if c == null:
-			continue
-		MeshKit.rock_into(scrub, Vector3(c.x, 0.0, c.y), Vector3(rng.randf_range(0.6, 1.2), rng.randf_range(0.4, 0.8), rng.randf_range(0.6, 1.2)), 500 + i, 3, 6)
-		counts["scrub"] += 1
-	for i in range(60):
-		var c = pick.call(0.2, false)
-		if c == null:
-			continue
-		for b in range(3):
-			var off := Vector2(rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2))
-			MeshKit.frustum_into(tufts, Vector3(c.x + off.x, 0.0, c.y + off.y), 0.07, 0.01, rng.randf_range(0.25, 0.5), 4)
-	_inst(root, scrub, MeshKit.flat(Color(0.2, 0.31, 0.16)))
-	_inst(root, tufts, MeshKit.flat(Color(0.5, 0.46, 0.22)))
+	# (no scrub or grass tufts any more: the site is dirt and stone, and everything green that stands on it is a weed the player can clear)
 	# small scattered rocks, one merged mesh
 	var pebbles := MeshKit.Soup.new()
 	for i in range(70):
