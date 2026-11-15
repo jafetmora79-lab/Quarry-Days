@@ -21,7 +21,12 @@ var dig_phase := 0.0
 var data: Dictionary
 var size := Vector3(2, 1.5, 3)
 
-var driven := false
+var driven := false:
+	set(v):
+		if v == driven:
+			return
+		driven = v
+		_engine_toggle(v)
 var speed := 0.0
 var input := {"throttle": 0.0, "steer": 0.0, "brake": false}
 var settled_frames := 0
@@ -31,6 +36,18 @@ var camera: Camera3D
 var cam_yaw := 0.0
 var cam_pitch := -0.32
 
+# Blender-built excavator (scripts/art/excavator_rig.gd). Null = the procedural fallback model (VehicleModels.excavator).
+const USE_RIG_EXCAVATOR := true
+var rig: ExcavatorRig
+var vaudio: VehicleAudio
+var dig_aim := Vector3.INF     ## world point of the rock / soil being dug (set by main.gd while digging): the bucket reaches for it
+var _kick := 0.0               ## tiny camera pitch kick when the bucket bites
+var _bite_armed := true
+var _prev_dump := 0.0
+var _prev_joints := Vector4.ZERO
+var _throttle_s := 0.0
+var _steer_s := 0.0
+var _dust: CPUParticles3D
 # loader
 var arm: Node3D
 var turret: Node3D            ## excavator: the upper body, swings on the slewing ring
@@ -116,8 +133,13 @@ func setup(main_node, f: QuarryFleet, record: Dictionary) -> void:
 	model_root.scale = Vector3(size.x / base.x, size.y / base.y, size.z / base.z)    # bigger machines are the same build, larger
 	match vkind:
 		"loader": _build_loader()
-		"excavator": VehicleModels.excavator(self)
+		"excavator": _build_excavator()
 		_: _build_truck()
+	vaudio = VehicleAudio.new()
+	vaudio.name = "Audio"
+	add_child(vaudio)
+	if driven:
+		_engine_toggle(true)
 	cam_pivot = Node3D.new()
 	cam_pivot.position = Vector3(0, 2.0, 0)
 	add_child(cam_pivot)
@@ -130,6 +152,75 @@ func setup(main_node, f: QuarryFleet, record: Dictionary) -> void:
 	rotation.y = float(record.get("yaw", 0.0))
 	safe_position = position
 	safe_yaw = rotation.y
+
+## The Blender excavator when its GLB loads; otherwise the old procedural model (kept as the fallback).
+func _build_excavator() -> void:
+	if USE_RIG_EXCAVATOR and ResourceLoader.exists(ExcavatorRig.GLB):
+		var r := ExcavatorRig.new()
+		r.name = "Rig"
+		model_root.add_child(r)
+		r.build()
+		if r.model != null and r.turret != null and r.boom != null and r.stick != null and r.bucket != null:
+			rig = r
+			turret = r.turret
+			arm = r.boom
+			stick = r.stick
+			bucket = r.bucket
+			if paint_main != "PaintYellow":
+				r.set_paint(paint_main)
+			bucket_load = MeshKit.inst(r.bucket, MeshKit.rock(Vector3(0.62, 0.30, 0.45), 43, 3, 6), MeshKit.mat("RockLimestone"), Vector3(0.0, -0.36, 0.10))
+			bucket_load.visible = false
+			_make_dust()
+			return
+		r.queue_free()
+	VehicleModels.excavator(self)
+
+func _make_dust() -> void:
+	var tip := rig.model.find_child("Marker_BucketTip", true, false) as Node3D
+	if tip == null:
+		return
+	_dust = CPUParticles3D.new()
+	_dust.name = "Dust"
+	_dust.one_shot = true
+	_dust.emitting = false
+	_dust.amount = 9
+	_dust.lifetime = 0.75
+	_dust.explosiveness = 1.0
+	_dust.direction = Vector3.UP
+	_dust.spread = 55.0
+	_dust.initial_velocity_min = 0.6
+	_dust.initial_velocity_max = 1.4
+	_dust.gravity = Vector3(0, -0.6, 0)
+	_dust.scale_amount_min = 0.8
+	_dust.scale_amount_max = 1.4
+	var sm := SphereMesh.new()
+	sm.radius = 0.1
+	sm.height = 0.2
+	sm.radial_segments = 6
+	sm.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.62, 0.55, 0.42, 0.7)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.material = mat
+	_dust.mesh = sm
+	var ramp := Curve.new()
+	ramp.add_point(Vector2(0, 0.6))
+	ramp.add_point(Vector2(1, 0.1))
+	_dust.scale_amount_curve = ramp
+	tip.add_child(_dust)
+
+func _engine_toggle(on: bool) -> void:
+	if rig != null:
+		if on:
+			rig.start_engine()
+		else:
+			rig.stop_engine()
+	if vaudio != null:
+		if on:
+			vaudio.start_engine()
+		else:
+			vaudio.stop_engine()
 
 func _box(parent: Node3D, pos: Vector3, s: Vector3, color: Color) -> MeshInstance3D:
 	return game._visual_box(parent, pos, s, color)
@@ -197,6 +288,12 @@ func control(delta: float) -> void:
 	var busy := unload_timer > 0.0 or dump_timer > 0.0
 	if busy:
 		throttle = 0.0
+	if rig != null:
+		# weighty but comfortable: the stick eases in and out instead of snapping
+		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta)
+		_steer_s = move_toward(_steer_s, steer, 4.5 * delta)
+		throttle = _throttle_s
+		steer = _steer_s
 	var s := fleet.spec(vtype)
 	var top := fleet.max_speed(data)
 	var a := fleet.accel(data)
@@ -282,7 +379,8 @@ func _pull_camera_in() -> void:
 
 func _animate(delta: float) -> void:
 	if driven:
-		cam_pivot.rotation = Vector3(cam_pitch, swing if (vkind == "excavator" and turret != null) else cam_yaw, 0)
+		_kick = move_toward(_kick, 0.0, delta * 0.06)
+		cam_pivot.rotation = Vector3(cam_pitch + _kick, swing if (vkind == "excavator" and turret != null) else cam_yaw, 0)
 		_pull_camera_in()
 		if absf(speed) > 1.0:
 			cam_yaw = lerp_angle(cam_yaw, 0.0, delta * 0.6)
@@ -291,6 +389,9 @@ func _animate(delta: float) -> void:
 	var n := fleet.cargo_total(data)
 	# cargo visuals ease: material pours out over the dump instead of vanishing in one frame
 	shown_load = move_toward(shown_load, float(n), delta * maxf(4.0, absf(float(n) - shown_load) * 2.2))
+	if rig != null:
+		_animate_rig(delta)
+		return
 	if has_bucket():
 		bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
 		dump_timer = maxf(0.0, dump_timer - delta)
@@ -343,6 +444,63 @@ func _animate(delta: float) -> void:
 			bed_load.position.z = float(bed_load.get_meta("base_z")) + 0.6 * smoothstep(0.4, 0.95, bed_tilt)
 			if not data["cargo"].is_empty():
 				bed_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+
+## Rig version of the arm animation. Same game state as the procedural model (bucket_lift / digging / dump_timer / manual joints), but
+## the arm is placed with IK so the bucket lip really goes to the dig point and the hydraulics follow the actual joint angles.
+func _animate_rig(delta: float) -> void:
+	bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
+	dump_timer = maxf(0.0, dump_timer - delta)
+	curl_timer = maxf(0.0, curl_timer - delta)
+	var lift := smoothstep(0.0, 1.0, bucket_lift)
+	var dig_curl := 0.0
+	if digging:
+		dig_phase += delta * 2.4
+		lift = 0.5 + 0.5 * sin(dig_phase)
+		dig_curl = maxf(0.0, -cos(dig_phase))
+	elif shown_load > 0.2 and dump_timer <= 0.0:
+		lift = maxf(lift, 0.6)                              # carrying a load: the arm lifts it clear of the ground
+	_joints(delta)
+	var k := maxf(model_root.scale.z, 0.01)
+	var reach := (size.z * 0.5 + float(fleet.spec(vtype).get("dig_reach", 4.0)) * 0.55 * clampf(1.0 + 0.5 * stick_m - 0.35 * boom_m, 0.45, 1.6)) / k
+	if digging and dig_aim != Vector3.INF:
+		var d := global_position.distance_to(Vector3(dig_aim.x, global_position.y, dig_aim.z))
+		reach = lerpf(reach, d / k, 0.85)                   # reach for the rock / soil actually being dug
+	reach = clampf(reach, 2.0, 3.5)
+	var tip := Vector2(reach, 0.0).lerp(Vector2(2.4, 1.9), lift) + Vector2(stick_m * 0.5, boom_m * 0.6)
+	var att := lerpf(0.2, -1.1, lift) - dig_curl * 0.55 + curl_m * 0.6
+	var dump := sin(clampf(dump_timer / 1.0, 0.0, 1.0) * PI)
+	tip += Vector2(0.6, 0.3) * dump
+	att += 1.8 * dump
+	tip.y = maxf(tip.y, 0.0)
+	rig.pose_for_tip(swing, tip, att)
+	rig.drive(speed, delta)
+	# bucket contents
+	bucket_load.visible = shown_load > 0.2
+	if bucket_load.visible:
+		bucket_load.scale.y = clampf(shown_load / float(fleet.capacity(data)), 0.2, 1.0)
+		if not data["cargo"].is_empty():
+			bucket_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+	# feedback: the bite at the bottom of each dig stroke, the dump
+	if digging and lift < 0.12 and _bite_armed:
+		_bite_armed = false
+		_kick = -0.012
+		if _dust != null:
+			_dust.restart()
+			_dust.emitting = true
+		vaudio.dig()
+	elif lift > 0.5:
+		_bite_armed = true
+	if dump_timer > 0.0 and _prev_dump <= 0.0:
+		vaudio.dump()
+		if _dust != null:
+			_dust.restart()
+			_dust.emitting = true
+	_prev_dump = dump_timer
+	# engine note follows speed and effort; hydraulic whine follows how fast the joints move
+	var jt := Vector4(turret.rotation.y, arm.rotation.x, stick.rotation.x, bucket.rotation.x)
+	var hyd := (absf(jt.x - _prev_joints.x) * 0.6 + absf(jt.y - _prev_joints.y) + absf(jt.z - _prev_joints.z) + absf(jt.w - _prev_joints.w)) / maxf(delta, 0.001) / 2.0
+	_prev_joints = jt
+	vaudio.update(delta, clampf(absf(speed) / maxf(fleet.max_speed(data), 0.1), 0.0, 1.0) * 0.7 + (0.35 if digging else 0.0), hyd)
 
 ## Height of the bucket's lowest point above the machine's ground for a boom angle `th` and stick angle `sg` (rad, positive = up / out).
 func _tip_y(th: float, sg: float) -> float:

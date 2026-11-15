@@ -4067,6 +4067,7 @@ func _dig_soil(v: QuarryVehicle, delta: float) -> bool:
 		v.digging = false
 		_notify("The bucket is full. Right click to dump it into a truck or on the spoil heap.")
 		return true
+	v.dig_aim = soil.cell_center(i)
 	var acc := float(_soil_progress.get(v.vehicle_id, 0.0)) + float(s.get("dig_dps", 10.0)) * delta / float(prog.cfg["soil"].get("hp", 3.0))
 	var n := mini(int(floor(acc)), fleet.space(rec))
 	acc -= float(n)
@@ -4097,6 +4098,7 @@ func _excavator_dig(v: QuarryVehicle, delta: float) -> void:
 	var kind: String = t["kind"]
 	var col: int = t["col"]
 	var room := maxi(0, fleet.space(rec)) + maxi(0, int(prog.cfg.get("loose_piece_cap", 36)) - loose_count(kind))
+	v.dig_aim = (t["node"] as QuarryFormation).column_top(col)
 	var ex := prog.extract(kind, col, float(s.get("dig_dps", 10.0)) * delta, room, "excavator")
 	var n := int(ex["units"])
 	var node: QuarryFormation = t["node"]
