@@ -130,6 +130,12 @@ def paint_head(name, sp):
     if wr >= 3:
         cv.hline(c - 9, c + 9, r_brow - 6, SK[2]); cv.hline(c - 5, c + 5, r_brow - 8, SK[2])
         for s in (-1, 1): cv.vline(c + s * 11, r_mouth, r_mouth + 4, SK[2])               # jowls
+    if wr >= 4:
+        for s in (-1, 1):
+            for i in range(3): cv.put(c + s * (14 + i), r_eye - 2 + i, SK[2])                  # crow's feet fan out
+            cv.vline(c + s * 3, r_brow - 3, r_brow - 1, SK[2])                              # frown lines between the brows
+            cv.hline(c + s * 4, c + s * 8, r_eye + 6, SK[3])                                # cheek shadow under the bags
+        cv.hline(c - 3, c + 3, r_mouth + 6, SK[2])                                           # chin crease
     if f.get("freckles"):
         for y in range(r_eye + 3, r_nose + 3):
             for x in range(c - 18, c + 19):
@@ -289,7 +295,7 @@ def paint_hair(name, sp):
 
 
 # ================================================================ clothing tiles
-def fabric(kind, base, accent, line, seed):
+def fabric(kind, base, accent, line, seed, folds=2):
     P = ramp(base, 2, 2, 0.12); A = ramp(accent, 1, 1, 0.12); cv = Canvas(64, 64, P[2]); n = vnoise(64, 64, 8, seed)
     if kind == "flannel":
         for y in range(64):
@@ -329,7 +335,7 @@ def fabric(kind, base, accent, line, seed):
                 cv.put(x, y, P[k])
     rnd = random.Random(seed)
     bright = sum(base) / 3 > 150                           # pale and hi-vis cloth: folds would read as stains
-    for _ in range(0 if bright else 2):                    # a couple of soft folds
+    for _ in range(0 if bright else folds):                # soft folds (2 by default; the spec can ask for more)
         x, y = rnd.randrange(64), rnd.randrange(64); L = rnd.randrange(6, 11); d = rnd.choice((-1, 1))
         for i in range(L): cv.put(x + i, y + (i * d) // 3, mix(P[1], P[2], 0.5)); cv.put(x + i, y + (i * d) // 3 - 1, P[3])
     return cv, P
@@ -345,7 +351,7 @@ def bands(cv, zs, col, h=2):
 
 
 def paint_top(name, sp):
-    t = sp["top"]; cv, P = fabric(t["kind"], t["base"], t.get("accent", t["base"]), t.get("line", t["base"]), H(name) & 0xfff)
+    t = sp["top"]; cv, P = fabric(t["kind"], t["base"], t.get("accent", t["base"]), t.get("line", t["base"]), H(name) & 0xfff, t.get("folds", 2))
     if t.get("stripes"): bands(cv, (1.205, 0.975), (214, 216, 206))
     front = Canvas(64, 64); front.p = [r[:] for r in cv.p]
     k = t["kind"]

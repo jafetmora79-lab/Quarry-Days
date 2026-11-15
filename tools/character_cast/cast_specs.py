@@ -19,17 +19,17 @@ CAST = {
     # ================================================================ story
     "Walter": dict(
         title="Grandpa Walter", age=78, height=1.70, gender="m",
-        body=dict(shoulder=0.98, chest=1.06, waist=1.10, hips=1.02, belly=0.030, bust=0.0, slouch=0.05,
-                  arm=1.05, leg=1.06, hands=1.18, head=1.10, neck=0.95),
+        body=dict(shoulder=0.98, chest=1.06, waist=1.10, hips=1.02, belly=0.034, bust=0.0, slouch=0.085,
+                  arm=1.05, leg=1.06, hands=1.22, head=1.10, neck=0.95),
         skin=(228, 176, 146),
-        face=dict(jaw=1.04, chin=0.4, cheek=1.04, nose="bulb", nose_size=1.30, ears=1.30,
+        face=dict(jaw=1.04, chin=0.4, cheek=1.08, nose="bulb", nose_size=1.30, ears=1.25,
                   eyes="squint", iris=(96, 120, 146), brows="bushy", brow_col=(236, 234, 228), brow_shape="soft",
-                  mouth="smile", facial_hair="walrus", fh_col=(236, 234, 228), wrinkles=3, blush=0.45),
+                  mouth="smile", facial_hair="walrus", fh_col=(236, 234, 228), wrinkles=5, blush=0.5),
         hair=dict(style="horseshoe", color=(232, 230, 224), hairline=1.69),
-        top=dict(kind="flannel", base=(150, 54, 50), accent=(58, 76, 62), line=(214, 196, 150), sleeves="rolled"),
+        top=dict(kind="flannel", base=(150, 54, 50), accent=(58, 76, 62), line=(214, 196, 150), sleeves="rolled", folds=5),
         pants=dict(kind="work", color=(118, 100, 74)),
         shoes=dict(kind="boots", color=(98, 64, 40)),
-        gear=["flatcap", "suspenders", "glasses_round"],
+        gear=["flatcap", "suspenders", "glasses_round", "watch"],
         cap=(110, 104, 92),
     ),
     "Marsh": dict(

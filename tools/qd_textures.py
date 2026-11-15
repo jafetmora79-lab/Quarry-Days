@@ -15,7 +15,33 @@ import json
 import os
 
 import numpy as np
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:                                  # Blender's bundled Python has numpy but no Pillow: a tiny PNG writer stands in
+    import struct
+    import zlib
+
+    class _Img:
+        def __init__(self, a):
+            self.a = a
+
+        def save(self, path, optimize=True):
+            h, w, c = self.a.shape
+            raw = b"".join(bytes([0]) + self.a[y].tobytes() for y in range(h))
+
+            def chunk(t, d):
+                return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+            sig = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+            open(path, "wb").write(sig + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2 if c == 3 else 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+    class Image:
+        @staticmethod
+        def fromarray(a):
+            return _Img(a)
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import terrain_textures as TT
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEX = os.path.join(ROOT, "assets", "textures")
@@ -523,7 +549,7 @@ def phase5(stone, conc, soil, ink, tar, metal, rust):
     moss, lichen, ochre, yel = ramp("moss"), ramp("lichen"), ramp("motif_ochre"), ramp("road_yellow")
     save("T_QD_RockCopper", natural_strata(128, [ink[0], tar[1], moss[0], tar[2], moss[1], lichen[1]], 15, seams=(ink, 0), veins=(lichen, 2, 18)))
     save("T_QD_RockGold", natural_strata(128, [ink[1], conc[1], tar[2], conc[2], conc[3], conc[4]], 16, seams=(ink, 0), veins=(yel, len(yel) - 2, 16)))
-    save("T_QD_RockGravel", gravel(64, conc, 17, base=4, dust=(stone, 3)))
+    save("T_QD_RockGravel", TT.aggregate(64, TT.GRAVEL_MIX, 17))
     ink_c = ink[0]
     for stage, (count, length) in enumerate([(3, 14), (6, 22), (10, 30)], start=1):
         a = np.zeros((64, 64, 4), np.uint8)
@@ -548,13 +574,13 @@ def main():
     mustard, red, orange, yel = ramp("paint_mustard"), ramp("paint_red"), ramp("paint_orange"), ramp("sign_yellow")
     back, white, navy, green = ramp("sign_backing"), ramp("paint_white"), ramp("paint_navy"), ramp("paint_green")
     rock_lime = [conc[2], conc[3], conc[4], stone[3] if len(stone) > 3 else conc[5], conc[5], conc[6]]
-    save("T_QD_RockLimestone", natural_strata(128, rock_lime, 11))
-    save("T_QD_RockCoal", natural_strata(128, [ink[0], tar[1], tar[2], tar[3], conc[1], conc[2]], 12, seams=(ink, 0), veins=(metal, 3, 10)))
-    save("T_QD_RockIron", natural_strata(128, [rust[0], rust[1], soil[2], rust[2], soil[3], rust[3]], 13, veins=(rust, 4, 14)))
-    save("T_QD_CutLimestone", natural_strata(128, [conc[3], stone[2], conc[4], stone[3], conc[5], stone[4]], 15, cracks=5))
+    save("T_QD_RockLimestone", TT.polished(natural_strata(128, TT.CREAM_LIME, 11, cracks=5), "lime"))
+    save("T_QD_RockCoal", TT.polished(natural_strata(128, TT.CHARCOAL, 12, seams=(ink, 0), veins=(metal, 3, 10)), "coal"))
+    save("T_QD_RockIron", TT.polished(natural_strata(128, TT.RUSTY, 13, veins=(rust, 4, 14)), "iron"))
+    save("T_QD_CutLimestone", TT.polished(natural_strata(128, TT.CREAM_LIME, 15, cracks=6), "lime"))
     save("T_QD_CliffStrata", natural_strata(128, [conc[2], stone[2], conc[3], stone[3], conc[4], stone[4]], 14, cracks=6))
-    save("T_QD_QuarryFloor", calm_ground(256, soil, 21, base=3))
-    save("T_QD_ExcavatedDirt", calm_ground(128, soil, 22, base=3))
+    save("T_QD_QuarryFloor", TT.topsoil(256, TT.TOPSOIL, 21))
+    save("T_QD_ExcavatedDirt", TT.topsoil(128, TT.TOPSOIL, 22))
     save("T_QD_Corrugated", corrugated(64, metal, rust, 31), rough=0.6, metal_spec=0.5)
     save("T_QD_CorrugatedRed", corrugated(64, red, rust, 32), rough=0.7, metal_spec=0.4)
     save("T_QD_PaintYellow", clean_panel(64, [mustard[0], mustard[1], mustard[2], mustard[3], mustard[4], yel[-1]], base=3, bolts=(metal, 3), wear=(metal, 3), seed=41), rough=0.8, metal_spec=0.2)

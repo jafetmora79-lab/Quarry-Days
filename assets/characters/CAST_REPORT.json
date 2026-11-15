@@ -3,13 +3,13 @@
   "name": "Walter",
   "title": "Grandpa Walter",
   "glb": "assets/characters/CHR_QD_Walter.glb",
-  "triangles": 3006,
+  "triangles": 3018,
   "parts": {
    "QD_Walter_Body": 1540,
    "QD_Walter_Head": 352,
    "QD_Walter_Hair": 196,
    "QD_Walter_Shoes": 248,
-   "QD_Walter_GearExtras": 670
+   "QD_Walter_GearExtras": 682
   },
   "materials": 11,
   "height_m": 1.658,

@@ -230,7 +230,11 @@ func _target(state: String, kind: String, p: float, t: float) -> Dictionary:
 			g["ro"] = 8.0
 			g["lu"] = 6.0
 			g["lf"] = 10.0 + sin(t * 1.7 + 1.0) * 6.0
-			g["head"] = sin(t * 0.9) * 6.0
+			# the head nods with the cadence of speech, the body leans into a point and sways a little (older man, warm storyteller)
+			g["head"] = sin(t * 0.9) * 6.0 + sin(t * 3.3) * 2.5 + 3.0
+			g["lean"] = 3.0 + sin(t * 0.55) * 2.5 + maxf(0.0, sin(t * 1.3)) * 2.0
+			g["twist"] = sin(t * 0.7) * 5.0
+			g["ro"] = 8.0 + sin(t * 1.3 + 0.8) * 6.0
 		"offer":
 			# holding something out with the right hand
 			g["w"] = 1.0
