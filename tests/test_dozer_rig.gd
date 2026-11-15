@@ -145,5 +145,5 @@ func run() -> void:
 	await frames(10)
 	check(dz.drig.engine_state == &"stopping" or dz.drig.engine_state == &"off", "leaving the cab stops the engine (%s)" % dz.drig.engine_state)
 	check(game.fleet.vehicle(dz.vehicle_id).has("cargo") and str(game.fleet.vehicle(dz.vehicle_id)["type"]) == "bulldozer", "the machine's record (type, cargo) is the normal fleet record, so saves keep working")
-	print("%d checks, %d failed" % [checks, failures.size()])
+	print("RESULT: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)

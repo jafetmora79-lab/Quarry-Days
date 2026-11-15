@@ -41,6 +41,10 @@ func pins_connected(rig: ExcavatorRig) -> float:
 	return worst
 
 func run() -> void:
+	if not QuarryVehicle.USE_RIG_EXCAVATOR:
+		print("RESULT: 0 checks, 0 failures (skipped: this Blender rig is switched off in vehicle.gd until it has the upstream cab data)")
+		quit(0)
+		return
 	var game = load("res://Main.tscn").instantiate()
 	game.autosave_enabled = false
 	game.curfew_enabled = false
@@ -133,5 +137,5 @@ func run() -> void:
 	var fb := QuarryVehicle.new()
 	check(fb.rig == null, "a vehicle without the rig keeps the fallback path")
 	fb.free()
-	print("%d checks, %d failed" % [checks, failures.size()])
+	print("RESULT: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)

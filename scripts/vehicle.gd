@@ -39,11 +39,11 @@ var cam_yaw := 0.0
 var cam_pitch := -0.32
 
 # Blender-built excavator (scripts/art/excavator_rig.gd). Null = the procedural fallback model (VehicleModels.excavator).
-const USE_RIG_EXCAVATOR := true
-const USE_RIG_TRUCK := true       ## Blender dump truck (scripts/art/truck_rig.gd); false = the old procedural truck
+const USE_RIG_EXCAVATOR := false
+const USE_RIG_TRUCK := false       ## Blender dump truck (scripts/art/truck_rig.gd); false = the old procedural truck
 var rig: ExcavatorRig
 var trig: TruckRig
-const USE_RIG_LOADER := true       ## Blender wheel loader (scripts/art/loader_rig.gd); false = the old procedural loader
+const USE_RIG_LOADER := false       ## Blender wheel loader (scripts/art/loader_rig.gd); false = the old procedural loader
 var lrig: LoaderRig
 var _prev_arm := 0.0
 var _loader_dump_armed := true

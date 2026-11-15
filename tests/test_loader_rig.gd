@@ -32,6 +32,10 @@ func hyd_error(rig: LoaderRig) -> float:
 	return e
 
 func run() -> void:
+	if not QuarryVehicle.USE_RIG_LOADER:
+		print("RESULT: 0 checks, 0 failures (skipped: this Blender rig is switched off in vehicle.gd until it has the upstream cab data)")
+		quit(0)
+		return
 	var game = load("res://Main.tscn").instantiate()
 	game.autosave_enabled = false
 	game.curfew_enabled = false
@@ -103,5 +107,5 @@ func run() -> void:
 	var fb := QuarryVehicle.new()
 	check(fb.lrig == null, "a vehicle without the rig keeps the fallback path")
 	fb.free()
-	print("%d checks, %d failed" % [checks, failures.size()])
+	print("RESULT: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)

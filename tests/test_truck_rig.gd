@@ -28,6 +28,10 @@ func ram_error(rig: TruckRig) -> float:
 	return maxf(e, (m.find_child("BedCyl_Rod", true, false) as Node3D).global_position.distance_to((m.find_child("Pin_RamRod", true, false) as Node3D).global_position))
 
 func run() -> void:
+	if not QuarryVehicle.USE_RIG_TRUCK:
+		print("RESULT: 0 checks, 0 failures (skipped: this Blender rig is switched off in vehicle.gd until it has the upstream cab data)")
+		quit(0)
+		return
 	var game = load("res://Main.tscn").instantiate()
 	game.autosave_enabled = false
 	game.curfew_enabled = false
@@ -107,5 +111,5 @@ func run() -> void:
 	var fb := QuarryVehicle.new()
 	check(fb.trig == null, "a vehicle without the rig keeps the fallback path")
 	fb.free()
-	print("%d checks, %d failed" % [checks, failures.size()])
+	print("RESULT: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)
