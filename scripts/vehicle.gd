@@ -41,6 +41,14 @@ const USE_RIG_EXCAVATOR := true
 const USE_RIG_TRUCK := true       ## Blender dump truck (scripts/art/truck_rig.gd); false = the old procedural truck
 var rig: ExcavatorRig
 var trig: TruckRig
+var drig: DozerRig                ## Blender bulldozer (scripts/art/dozer_rig.gd)
+var blade_goal := 0.32            ## wanted arm angle: 0.32 = blade carried clear of the ground, -0.08 = cutting edge digging in
+var blade_tilt_goal := 0.0
+var pushing_t := 0.0              ## > 0 while the blade is moving material (dust, sound)
+var push_acc := 0.0
+var _dozer_alpha := 0.32
+var _dozer_tilt := 0.0
+var _prev_blade := 0.0
 var _steer_vis := 0.0
 var _prev_speed := 0.0
 var _susp_pitch := 0.0
@@ -139,11 +147,12 @@ func setup(main_node, f: QuarryFleet, record: Dictionary) -> void:
 	model_root = Node3D.new()
 	model_root.name = "Model"
 	add_child(model_root)
-	var base := Vector3(2.0, 1.5, 3.0) if vkind == "loader" else (Vector3(2.2, 1.8, 4.6) if vkind == "truck" else Vector3(2.0, 2.2, 3.4))
+	var base := Vector3(2.0, 1.5, 3.0) if vkind == "loader" else (Vector3(2.2, 1.8, 4.6) if vkind == "truck" else (Vector3(2.6, 2.45, 4.7) if vkind == "bulldozer" else Vector3(2.0, 2.2, 3.4)))
 	model_root.scale = Vector3(size.x / base.x, size.y / base.y, size.z / base.z)    # bigger machines are the same build, larger
 	match vkind:
 		"loader": _build_loader()
 		"excavator": _build_excavator()
+		"bulldozer": _build_bulldozer()
 		_: _build_truck()
 	vaudio = VehicleAudio.new()
 	vaudio.name = "Audio"
@@ -221,6 +230,11 @@ func _make_dust() -> void:
 	tip.add_child(_dust)
 
 func _engine_toggle(on: bool) -> void:
+	if drig != null:
+		if on:
+			drig.start_engine()
+		else:
+			drig.stop_engine()
 	if trig != null:
 		if on:
 			trig.start_engine()
@@ -258,6 +272,20 @@ func _wheel(x: float, z: float, r: float) -> void:
 func _build_loader() -> void:
 	VehicleModels.loader(self)
 
+## The bulldozer is Blender-only (there is no procedural fallback model): a plain box stands in if its GLB cannot load.
+func _build_bulldozer() -> void:
+	var r := DozerRig.new()
+	r.name = "Rig"
+	model_root.add_child(r)
+	r.build()
+	if r.model != null and r.lift != null and r.blade != null:
+		drig = r
+		r.position = Vector3(0, 0, 0.47)              # the model's centre is 0.47 m behind its footprint centre: recentre it
+		r.set_paint(paint_main)
+		return
+	r.queue_free()
+	_box(model_root, Vector3(0, 1.0, 0), Vector3(size.x * 0.6, 1.4, size.z * 0.8), Color(0.75, 0.6, 0.2))
+
 func _build_truck() -> void:
 	if USE_RIG_TRUCK and ResourceLoader.exists(TruckRig.GLB):
 		var r := TruckRig.new()
@@ -287,6 +315,8 @@ func cam_distance() -> float:
 
 ## Point in front of the loader bucket / behind the truck bed where material is handled.
 func work_point() -> Vector3:
+	if vkind == "bulldozer":
+		return global_transform * Vector3(0, 0, -size.z * 0.5 - 0.5)       # just ahead of the blade
 	if vkind == "loader":
 		return global_transform * Vector3(0, 0, -size.z * 0.5 - 1.1)
 	if vkind == "excavator":
@@ -316,9 +346,9 @@ func control(delta: float) -> void:
 	var busy := unload_timer > 0.0 or dump_timer > 0.0
 	if busy:
 		throttle = 0.0
-	if rig != null or trig != null:
+	if rig != null or trig != null or drig != null:
 		# weighty but comfortable: the stick eases in and out instead of snapping
-		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else 2.4 * delta)
+		_throttle_s = move_toward(_throttle_s, throttle, 3.2 * delta if rig != null else (2.0 * delta if drig != null else 2.4 * delta))
 		_steer_s = move_toward(_steer_s, steer, 4.5 * delta if rig != null else 3.0 * delta)
 		throttle = _throttle_s
 		steer = _steer_s
@@ -424,6 +454,9 @@ func _animate(delta: float) -> void:
 	if trig != null:
 		_animate_truck(delta)
 		return
+	if drig != null:
+		_animate_dozer(delta)
+		return
 	if has_bucket():
 		bucket_lift = move_toward(bucket_lift, bucket_target, delta * 0.9)
 		dump_timer = maxf(0.0, dump_timer - delta)
@@ -476,6 +509,28 @@ func _animate(delta: float) -> void:
 			bed_load.position.z = float(bed_load.get_meta("base_z")) + 0.6 * smoothstep(0.4, 0.95, bed_tilt)
 			if not data["cargo"].is_empty():
 				bed_load.material_override = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+
+## Bulldozer: the blade follows its goal (set by the left click toggle and the arrow keys), tilts a little into turns, the two tracks run at
+## their own speeds, the pile of pushed material grows in front of the blade and dust rises while it pushes.
+func _animate_dozer(delta: float) -> void:
+	if driven:
+		blade_goal = clampf(blade_goal + (float(Input.is_physical_key_pressed(KEY_UP)) - float(Input.is_physical_key_pressed(KEY_DOWN))) * 0.7 * delta, DozerKin.LIFT_MIN, DozerKin.LIFT_MAX)
+		blade_tilt_goal = clampf(blade_tilt_goal + (float(Input.is_physical_key_pressed(KEY_X)) - float(Input.is_physical_key_pressed(KEY_Z))) * 0.35 * delta, -DozerKin.TILT_MAX, DozerKin.TILT_MAX)
+	_dozer_alpha = move_toward(_dozer_alpha, blade_goal, delta * 0.8)
+	_dozer_tilt = move_toward(_dozer_tilt, clampf(blade_tilt_goal - _steer_vis * 0.04 * minf(absf(speed), 3.0), -DozerKin.TILT_MAX, DozerKin.TILT_MAX), delta * 0.6)
+	drig.set_blade(_dozer_alpha, _dozer_tilt)
+	drig.drive_steered(speed, _steer_vis, delta)
+	drig.set_steer_lever(_steer_vis)
+	pushing_t = maxf(0.0, pushing_t - delta)
+	drig.set_dust(pushing_t > 0.0)
+	var frac := clampf(shown_load / maxf(float(fleet.capacity(data)), 1.0), 0.0, 1.0)
+	var pile_mat: Material = MeshKit.mat("ExcavatedDirt")
+	if not data["cargo"].is_empty() and not data["cargo"].has("soil"):
+		pile_mat = MeshKit.mat(QuarryArt.ROCK_MAT.get(data["cargo"].keys()[0], "RockLimestone"))
+	drig.set_pile(frac, pile_mat)
+	var hyd := absf(drig.blade_alpha - _prev_blade) / maxf(delta, 0.001) / 0.8
+	_prev_blade = drig.blade_alpha
+	vaudio.update(delta, clampf(absf(speed) / maxf(fleet.max_speed(data), 0.1), 0.0, 1.0) * 0.7 + (0.35 if pushing_t > 0.0 else 0.0), hyd)
 
 ## Rig version of the truck animation: same game state as the procedural truck (unload_timer / bed_tilt / shown_load), but the bed
 ## tips on its real hinge with the ram pinned, the tailgate swings, wheels roll and steer and the body rides on its suspension.

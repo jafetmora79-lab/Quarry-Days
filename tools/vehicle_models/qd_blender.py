@@ -160,13 +160,15 @@ class Mesher:
             loop[self.uvl].uv = _uv_for(loop.vert.co, face.normal)
         return face
 
-    def raw_quad(self, pts, uvs, mat, outward=None):
+    def raw_quad(self, pts, uvs, mat, outward=None, inward=None):
         """One face with explicit UVs (belt strips). `outward` = a point the normal should face away from."""
         vs = [self.bm.verts.new(self.v(p)) for p in pts]
         face = self.bm.faces.new(vs)
         face.material_index = self._mi(mat)
         face.smooth = False
         if outward is not None and face.normal.dot(face.calc_center_median() - self.v(outward)) < 0:
+            face.normal_flip()
+        if inward is not None and face.normal.dot(face.calc_center_median() - self.v(inward)) > 0:
             face.normal_flip()
         uvmap = {v: uvs[i] for i, v in enumerate(vs)}
         for loop in face.loops:

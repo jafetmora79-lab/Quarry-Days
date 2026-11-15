@@ -121,6 +121,19 @@ func nearest_cell(p: Vector3, reach: float) -> int:
 				best = i
 	return best
 
+## Puts up to n units into an active cell (spreading what a bulldozer carries); returns what fitted. Never beyond the full depth.
+func add(i: int, n: int) -> int:
+	if i < 0 or i >= units.size() or n <= 0 or int(active[i]) != 1:
+		return 0
+	var put := mini(n, max_units() - int(units[i]))
+	if put <= 0:
+		return 0
+	units[i] = int(units[i]) + put
+	removed_total = maxi(0, removed_total - put)
+	_dirty_cells[i] = true
+	_dirty = true
+	return put
+
 ## Takes up to n units out of a cell; returns what was taken.
 func remove(i: int, n: int) -> int:
 	if i < 0 or i >= units.size() or n <= 0:
