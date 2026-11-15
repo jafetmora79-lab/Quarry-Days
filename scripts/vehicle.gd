@@ -164,6 +164,11 @@ func setup(main_node, f: QuarryFleet, record: Dictionary) -> void:
 	add_child(vaudio)
 	if driven:
 		_engine_toggle(true)
+	if rig != null or trig != null:
+		# the Blender machines scale uniformly (the heavy excavator and the industrial truck are the same machine, bigger, not stretched):
+		# the mean of the three size ratios; the collision hull and the game's footprint still come from the spec
+		var u := (model_root.scale.x + model_root.scale.y + model_root.scale.z) / 3.0
+		model_root.scale = Vector3(u, u, u)
 	cam_pivot = Node3D.new()
 	cam_pivot.position = Vector3(0, 2.0, 0)
 	add_child(cam_pivot)
