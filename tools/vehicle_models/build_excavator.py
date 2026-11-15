@@ -1,3 +1,4 @@
+# FINISHING PASS applied (cab, body, bucket detail, track guards)
 """QUARRY DAYS - hydraulic excavator (Blender 5.x, headless).
 
     blender -b --factory-startup -P tools/vehicle_models/build_excavator.py -- [--render <dir>] [--no-export] [--no-anim]
@@ -31,12 +32,12 @@ T0 = 0.78                       # slewing-ring height: the Turret origin
 AX = 0.45                       # x of the boom / stick / bucket plane
 TRK_X = 0.80                    # track centre x
 TRK_Y = 1.34                    # sprocket / idler centre y
-TRK_Z = 0.32
+TRK_Z = 0.335
 TRK_W = 0.44
-TRK_RO, TRK_RI = 0.32, 0.27
-CAB_X0, CAB_X1 = -0.98, -0.12
-CAB_Y0, CAB_Y1 = -0.46, 0.62
-CAB_ZF, CAB_ZR = 0.90, 2.22     # cab floor, roof top
+TRK_RO, TRK_RI = 0.335, 0.27
+CAB_X0, CAB_X1 = -0.97, -0.19
+CAB_Y0, CAB_Y1 = -0.42, 0.58
+CAB_ZF, CAB_ZR = 0.90, 2.14     # cab floor, roof top
 ROOF_T = 0.06
 
 
@@ -62,6 +63,9 @@ for sx in (-1, 1):
     # travel motor housing on the rear sprocket
     m.cyl((sx * 0.62, -TRK_Y, TRK_Z), 0.15, 0.1, 'x', "ExcDark", seg=8)
     m.cyl((sx * 1.04 - sx * 0.0, -TRK_Y, TRK_Z), 0.1, 0.05, 'x', "SteelPlate", seg=8)  # sprocket cap
+    m.box((x, 0.0, TRK_Z + TRK_RO + 0.035), (0.50, 2.1, 0.03), "ExcDark", top=0.96)                  # track guard over the top run
+    for yy in (-0.95, 0.95):
+        m.box((x, yy, TRK_Z + TRK_RO + 0.0), (0.06, 0.06, 0.07), "SteelPlate")                       # guard brackets
     # track-frame bolts
     for yy in (-0.9, -0.3, 0.3, 0.9):
         m.box((sx * 0.935, yy, 0.46), (0.03, 0.05, 0.05), "SteelPlate")
@@ -156,65 +160,75 @@ for sx, tag in ((-1, "L"), (1, "R")):
     wheel_obj(f"Sprocket_{tag}", sx, -TRK_Y, TRK_Z, 0.25, sprocket)
     wheel_obj(f"Idler_{tag}", sx, TRK_Y, TRK_Z, 0.26, idler)
     for i, yy in enumerate((-0.72, -0.24, 0.24, 0.72)):
-        wheel_obj(f"Roller_{tag}{i}", sx, yy, TRK_RI - 0.095 + 0.0 + 0.0 + 0.0 if False else 0.05 + 0.095, 0.095, roller)
+        wheel_obj(f"Roller_{tag}{i}", sx, yy, TRK_Z - TRK_RI + 0.095, 0.095, roller)
     wheel_obj(f"Carrier_{tag}", sx, 0.0, TRK_Z + TRK_RI - 0.065 - 0.005, 0.065, carrier)
 
 # ================================================================================ turret
 turret = empty("Turret", root, loc=(0, 0, T0), size=0.25)
 TS = (0, 0, -T0)                                         # model space -> turret-local shift
 
-# ---------------------------------------------------------------- body: deck, counterweight, engine bay, tanks
+# ---------------------------------------------------------------- body: deck, counterweight, engine bay, tanks   (FINISHING PASS: lower, tapered, rounded)
 m = Mesher("TurretBody", turret, shift=TS, zbase=T0, dirt=1.0)
 deck = [(-0.98, 0.95), (0.98, 0.95), (0.98, -0.95), (0.80, -1.30), (0.50, -1.46), (-0.50, -1.46), (-0.80, -1.30), (-0.98, -0.95)]
 m.prism_xy(deck, 0.78, 0.90, "ExcDark")                                                       # deck plate
 for sx in (-1, 1):
     m.box((sx * 0.975, 0.55, 0.84), (0.03, 0.8, 0.10), "ExcPaint")                              # side skirts
-# counterweight (rear), painted cast block with a lifting eye and a hazard band
-cw = [(-0.96, -0.80), (0.96, -0.80), (0.96, -1.0), (0.78, -1.36), (0.50, -1.50), (-0.50, -1.50), (-0.78, -1.36), (-0.96, -1.0)]
-m.prism_xy(cw, 0.90, 1.56, "ExcPaint", top_k=0.93)
-m.box((0, -1.51, 1.02), (1.0, 0.03, 0.12), "Hazard")
-m.box((0, -1.495, 1.34), (0.5, 0.05, 0.14), "ExcDark")                                       # rear grille / service plate
-for z in (1.30, 1.34, 1.38):
-    m.box((0, -1.525, z), (0.44, 0.012, 0.016), "SteelPlate")
-m.cyl((0, -1.1, 1.575), 0.06, 0.05, 'z', "SteelPlate", seg=8)                                # lifting eye
-m.box((-0.72, -1.46, 1.18), (0.12, 0.05, 0.08), "LampRed")                                    # tail lights
-m.box((0.72, -1.46, 1.18), (0.12, 0.05, 0.08), "LampRed")
-# engine hood: sloped side profile extruded across the right two-thirds
-hood = [(-0.80, 0.90), (0.34, 0.90), (0.34, 1.28), (0.22, 1.44), (-0.80, 1.50)]
-m.prism_yz(hood, -0.06, 0.96, "ExcPaint")
-# engine bay behind the cab (full width) so the cab is closed at the back
-m.prism_yz([(-0.80, 0.90), (-0.46, 0.90), (-0.46, 1.52), (-0.80, 1.52)], -0.98, -0.06, "ExcPaint")
-# hood details: louvres on the right flank, access door with handle, top vents, hinge lines
-m.box((0.972, -0.2, 1.17), (0.012, 0.70, 0.42), "ExcDark")                                   # access door recess
+
+def loft(x0, x1, y0, y1, zb, zt0, zt1, inset, mat):
+    """Hood block: rectangular footprint, top face inset in x and sloping from zt0 (at y0) to zt1 (at y1)."""
+    return m.hexa([(x0, y0, zb), (x1, y0, zb), (x1, y1, zb), (x0, y1, zb),
+                   (x0 + inset, y0, zt0), (x1 - inset, y0, zt0), (x1 - inset, y1, zt1), (x0 + inset, y1, zt1)], mat)
+
+def side_x(z, x_edge, zb, zt, inset, sign=1):
+    """x of a hood's sloped side at height z (louvres and doors sit on it)."""
+    return x_edge - sign * inset * max(0.0, min(1.0, (z - zb) / max(0.01, zt - zb)))
+
+# counterweight: elliptical rear, lower and tapered
+cwx = [(0.94, -0.80), (0.95, -1.00)]
+for a in range(-20, -180, -20):
+    cwx.append((0.95 * math.cos(math.radians(a)), -1.0 + 0.5 * math.sin(math.radians(a))))
+cwx += [(-0.95, -1.00), (-0.94, -0.80)]
+m.prism_xy(cwx, 0.90, 1.42, "ExcPaint", top_k=0.90)
+rear_y = lambda x: -1.0 - 0.5 * math.sqrt(max(0.0, 1.0 - (x / 0.95) ** 2)) * 0.9      # approx rear surface y at x (inset by taper)
+m.box((0, -1.50, 1.02), (0.9, 0.04, 0.11), "Hazard")
+m.box((0, -1.485, 1.27), (0.46, 0.05, 0.13), "ExcDark")                                       # rear service plate
+for z in (1.23, 1.27, 1.31):
+    m.box((0, -1.515, z), (0.40, 0.012, 0.016), "SteelPlate")
+m.cyl((0, -1.1, 1.445), 0.055, 0.05, 'z', "SteelPlate", seg=8)                               # lifting eye
+for sx in (-1, 1):
+    m.box((sx * 0.66, rear_y(0.66) - 0.01, 1.12), (0.12, 0.05, 0.08), "LampRed")             # tail lights on the curve
+# engine hood on the right and the bay behind the cab: lower, with sloped shoulders
+HOOD = (0.0, 0.96, -0.80, 0.34, 0.90, 1.34, 1.16, 0.12)
+loft(*HOOD, "ExcPaint")
+loft(-0.98, 0.0, -0.80, CAB_Y0, 0.90, 1.32, 1.30, 0.10, "ExcPaint")
+xs = lambda z: side_x(z, 0.96, 0.90, 1.25, 0.12)
+m.box((xs(1.12) + 0.004, -0.2, 1.12), (0.014, 0.66, 0.30), "ExcDark")                          # access door recess
 for i in range(6):
-    m.box((0.982, -0.35 + i * 0.075 - 0.0, 1.28 - 0.0), (0.012, 0.05, 0.015), "SteelPlate") if False else None
-for i in range(7):
-    m.box((0.985, -0.2, 1.01 + i * 0.055), (0.012, 0.58, 0.018), "SteelPlate")                # louvres
-m.box((0.99, 0.12, 1.20), (0.018, 0.035, 0.12), "ExcDark")                                   # door handle
+    m.box((xs(1.0 + i * 0.045) + 0.012, -0.2, 1.0 + i * 0.045), (0.014, 0.56, 0.016), "SteelPlate")   # louvres
+m.box((xs(1.15) + 0.016, 0.1, 1.15), (0.02, 0.035, 0.10), "ExcDark")                           # door handle
 for i in range(6):
-    m.box((0.45, -0.30 - i * 0.08, 1.505), (0.8, 0.04, 0.012), "SteelPlate")                  # roof vent slats
-m.box((0.45, -0.52, 1.50), (0.86, 0.34, 0.01), "ExcDark")
-# hydraulic oil + fuel tank on the right front, with filler caps
-m.box((0.88, 0.50, 1.07), (0.20, 0.55, 0.34), "ExcPaint", top=0.9)
-m.cyl((0.88, 0.40, 1.27), 0.04, 0.035, 'z', "SteelPlate", seg=6)
-m.cyl((0.88, 0.62, 1.255), 0.035, 0.03, 'z', "ExcDark", seg=6)
+    m.box((0.48, -0.32 - i * 0.075, 1.33 - 0.02), (0.62, 0.04, 0.012), "SteelPlate")            # roof vent slats
+m.box((0.48, -0.54, 1.318), (0.66, 0.34, 0.01), "ExcDark")
+# hydraulic oil + fuel tank, right front, with filler caps
+m.box((0.88, 0.50, 1.04), (0.20, 0.55, 0.28), "ExcPaint", top=0.9)
+m.cyl((0.88, 0.40, 1.19), 0.04, 0.035, 'z', "SteelPlate", seg=6)
+m.cyl((0.88, 0.62, 1.175), 0.035, 0.03, 'z', "ExcDark", seg=6)
 # grab rail on the right + step bar at the front left
-m.bar((0.96, -0.55, 1.35), (0.96, 0.78, 1.28), 0.035, 0.035, "SteelPlate")
+m.bar((0.96, -0.55, 1.30), (0.96, 0.78, 1.24), 0.035, 0.035, "SteelPlate")
 for yy in (-0.50, 0.15, 0.74):
-    m.bar((0.96, yy, 1.05), (0.96, yy, 1.30), 0.03, 0.03, "SteelPlate")
+    m.bar((0.96, yy, 1.02), (0.96, yy, 1.25), 0.03, 0.03, "SteelPlate")
 m.box((-0.55, 0.88, 0.82), (0.7, 0.14, 0.06), "Hazard")                                       # front step
-# boom foot housing + lugs, boom cylinder base clevis blocks
+# boom foot housing + lugs, boom cylinder base clevis blocks (unchanged pins)
 m.box((AX, 0.62, 0.99), (0.78, 0.66, 0.18), "ExcPaint", top=0.85)
 for sx in (-1, 1):
     m.prism_yz([(0.42, 1.05), (0.82, 1.05), (0.80, 1.22), (0.72, 1.30), (0.52, 1.30), (0.44, 1.22)], AX + sx * 0.205 - 0.035, AX + sx * 0.205 + 0.035, "ExcPaint")
     m.box((AX + sx * 0.30, K.BOOM_CYL["base"][0], 0.93), (0.12, 0.2, 0.2), "ExcDark")            # cylinder base clevis
     m.cyl((AX + sx * 0.30, K.BOOM_CYL["base"][0], K.BOOM_CYL["base"][1]), 0.045, 0.16, 'x', "SteelPlate", seg=6)
 m.cyl((AX, K.P0[0], K.P0[1]), 0.07, 0.50, 'x', "SteelPlate", seg=8)                          # boom foot pin
-# exhaust stack is its own node (the cap opens)
 m.finish()
 
 # ---------------------------------------------------------------- exhaust
-mx = Mesher("Exhaust", turret, loc=(0.78, -0.56, 1.40 - T0), dirt=0.8)
+mx = Mesher("Exhaust", turret, loc=(0.74, -0.58, 1.30 - T0), dirt=0.8)
 mx.cyl((0, 0, 0.12), 0.095, 0.30, 'z', "ExcDark", seg=8)                                        # muffler
 mx.cyl((0, 0, 0.55), 0.045, 0.70, 'z', "SteelPlate", seg=6)                                     # pipe
 mx.cyl((0, 0, 0.92), 0.06, 0.06, 'z', "ExcDark", seg=6)                                          # collar
@@ -224,80 +238,107 @@ cap = Mesher("ExhaustCap", exh, loc=(0.0, -0.045, 0.95), dirt=0.5)              
 cap.cyl((0, 0.045, 0.012), 0.062, 0.025, 'z', "ExcDark", seg=8)
 exh_cap = cap.finish()
 
-# ---------------------------------------------------------------- cab (frame, glass, interior)
-m = Mesher("CabFrame", turret, shift=TS, zbase=T0, dirt=0.9)
+# ---------------------------------------------------------------- cab (frame, glass, interior)   (FINISHING PASS: slimmer, raked windscreen, framed glass, full interior)
+cx = (CAB_X0 + CAB_X1) / 2
 cw_x = CAB_X1 - CAB_X0
-m.box(((CAB_X0 + CAB_X1) / 2, (CAB_Y0 + CAB_Y1) / 2, 1.04), (cw_x + 0.0, CAB_Y1 - CAB_Y0, 0.28), "ExcPaint")            # lower body
-m.box(((CAB_X0 + CAB_X1) / 2, CAB_Y1 - 0.03, 1.26), (cw_x, 0.06, 0.16), "ExcPaint")                     # dash rail below the windscreen
+ZG0, ZG1 = 1.22, CAB_ZR - ROOF_T - 0.03             # glass bottom / top
+YF_B, YF_T = CAB_Y1 - 0.02, CAB_Y1 - 0.16           # windscreen leans back: bottom edge / top edge
+m = Mesher("CabFrame", turret, shift=TS, zbase=T0, dirt=0.9)
+m.hexa([(CAB_X0, CAB_Y0, CAB_ZF), (CAB_X1, CAB_Y0, CAB_ZF), (CAB_X1, CAB_Y1, CAB_ZF), (CAB_X0, CAB_Y1, CAB_ZF),
+        (CAB_X0 + 0.03, CAB_Y0 + 0.03, 1.16), (CAB_X1 - 0.03, CAB_Y0 + 0.03, 1.16), (CAB_X1 - 0.03, CAB_Y1 - 0.01, 1.16), (CAB_X0 + 0.03, CAB_Y1 - 0.01, 1.16)], "ExcPaint")   # lower body, chamfered
+m.box((cx, CAB_Y1 - 0.05, 1.2), (cw_x - 0.04, 0.10, 0.06), "ExcDark")                          # sill under the windscreen
 for x in (CAB_X0 + 0.03, CAB_X1 - 0.03):
-    for y in (CAB_Y0 + 0.03, CAB_Y1 - 0.03):
-        m.box((x, y, (1.12 + CAB_ZR - ROOF_T) / 2), (0.06, 0.06, CAB_ZR - ROOF_T - 1.12), "ExcPaint")      # four pillars
-m.box(((CAB_X0 + CAB_X1) / 2, 0.14, (1.12 + CAB_ZR - ROOF_T) / 2), (0.05, 0.05, CAB_ZR - ROOF_T - 1.12), "ExcPaint") if False else None
-# mid pillars (door frame on the right, window divider on the left)
-for x in (CAB_X0 + 0.03, CAB_X1 - 0.03):
-    m.box((x, 0.08, (1.18 + CAB_ZR - ROOF_T) / 2), (0.05, 0.05, CAB_ZR - ROOF_T - 1.18), "ExcPaint")
-# roof: painted slab with a front visor, rain gutter and a vent box
-m.box(((CAB_X0 + CAB_X1) / 2, (CAB_Y0 + CAB_Y1) / 2 + 0.03, CAB_ZR - ROOF_T / 2), (cw_x + 0.12, CAB_Y1 - CAB_Y0 + 0.14, ROOF_T), "ExcPaint", top=0.96, topy=0.96)
-m.box(((CAB_X0 + CAB_X1) / 2, CAB_Y1 + 0.08, CAB_ZR - 0.03), (cw_x + 0.08, 0.1, 0.035), "ExcDark")            # visor
-m.box(((CAB_X0 + CAB_X1) / 2 - 0.1, -0.05, CAB_ZR + 0.035), (0.34, 0.3, 0.05), "ExcDark")               # roof hatch
-# floor + mat
-m.box(((CAB_X0 + CAB_X1) / 2, (CAB_Y0 + CAB_Y1) / 2, CAB_ZF + 0.02), (cw_x - 0.04, CAB_Y1 - CAB_Y0 - 0.04, 0.03), "CabFloor")
-# door handle and hinges on the right, wiper
-m.box((CAB_X1 + 0.01, 0.45, 1.5), (0.03, 0.14, 0.03), "SteelPlate")
-m.box((CAB_X1 + 0.005, -0.32, 1.46), (0.02, 0.05, 0.28), "ExcDark") if False else None
-m.bar((-0.60, CAB_Y1 + 0.015, 1.34), (-0.42, CAB_Y1 + 0.015, 1.78), 0.015, 0.012, "Rubber", up=(0, 1, 0))      # wiper arm
-# grab handles on the A pillar
-m.bar((CAB_X1 + 0.03, CAB_Y1 - 0.02, 1.28), (CAB_X1 + 0.03, CAB_Y1 - 0.02, 1.9), 0.025, 0.025, "SteelPlate")
-# cab steps with hazard edge
-m.box((CAB_X1 + 0.1, 0.20, 0.84), (0.2, 0.34, 0.04), "ExcDark")
-m.box((CAB_X1 + 0.19, 0.20, 0.84), (0.02, 0.34, 0.045), "Hazard")
+    m.bar((x, YF_B, 1.16), (x, YF_T, CAB_ZR - ROOF_T), 0.06, 0.06, "ExcPaint", up=(1, 0, 0))     # raked A pillars
+    m.bar((x, CAB_Y0 + 0.03, 1.14), (x, CAB_Y0 + 0.03, CAB_ZR - ROOF_T), 0.06, 0.06, "ExcPaint", up=(1, 0, 0))   # rear pillars
+    m.bar((x, 0.08, 1.16), (x, 0.08, CAB_ZR - ROOF_T), 0.045, 0.045, "ExcPaint", up=(1, 0, 0))       # door / window divider
+# frames around every pane (dark rubber surround) so the glass reads as glass
+m.bar((CAB_X0 + 0.03, YF_T, CAB_ZR - ROOF_T - 0.02), (CAB_X1 - 0.03, YF_T, CAB_ZR - ROOF_T - 0.02), 0.05, 0.05, "ExcDark")      # windscreen header
+m.bar((CAB_X0 + 0.03, YF_B - 0.0, ZG0 - 0.01), (CAB_X1 - 0.03, YF_B, ZG0 - 0.01), 0.05, 0.05, "ExcDark")
+for x in (CAB_X0 + 0.005, CAB_X1 - 0.005):
+    m.bar((x, CAB_Y0 + 0.04, ZG0 - 0.01), (x, CAB_Y1 - 0.03, ZG0 - 0.01), 0.05, 0.05, "ExcDark")                              # side sills
+    m.bar((x, CAB_Y0 + 0.04, ZG1 + 0.02), (x, YF_T, ZG1 + 0.02), 0.05, 0.05, "ExcDark")                                       # side headers
+m.bar((CAB_X0 + 0.03, CAB_Y0 + 0.01, ZG0 - 0.01), (CAB_X1 - 0.03, CAB_Y0 + 0.01, ZG0 - 0.01), 0.05, 0.05, "ExcDark")         # rear sill
+m.bar((CAB_X0 + 0.03, CAB_Y0 + 0.01, ZG1 + 0.02), (CAB_X1 - 0.03, CAB_Y0 + 0.01, ZG1 + 0.02), 0.05, 0.05, "ExcDark")         # rear header
+# roof: slim painted slab with a front visor and a vent hatch
+m.box((cx, (CAB_Y0 + CAB_Y1) / 2 + 0.03, CAB_ZR - ROOF_T / 2), (cw_x + 0.10, CAB_Y1 - CAB_Y0 + 0.12, ROOF_T), "ExcPaint", top=0.94, topy=0.93)
+m.box((cx, CAB_Y1 + 0.07, CAB_ZR - 0.03), (cw_x + 0.06, 0.10, 0.03), "ExcDark")               # visor
+m.box((cx - 0.08, -0.05, CAB_ZR + 0.035), (0.30, 0.26, 0.05), "ExcDark")                      # roof hatch
+m.box((cx, (CAB_Y0 + CAB_Y1) / 2, CAB_ZF + 0.02), (cw_x - 0.04, CAB_Y1 - CAB_Y0 - 0.04, 0.03), "CabFloor")   # floor mat
+# door detail (right side), wiper, hand holds, steps
+m.box((CAB_X1 + 0.012, 0.30, 1.50), (0.03, 0.14, 0.03), "SteelPlate")
+for z in (1.28, 1.95):
+    m.box((CAB_X1 + 0.012, 0.09, z), (0.03, 0.05, 0.08), "SteelPlate")                        # door hinges
+m.bar((cx - 0.12, YF_B + 0.012, 1.26), (cx + 0.10, YF_T + 0.024, 1.72), 0.015, 0.012, "Rubber", up=(0, 1, 0))     # wiper arm
+m.bar((CAB_X1 + 0.04, YF_B - 0.02, 1.24), (CAB_X1 + 0.04, YF_T, 1.92), 0.025, 0.025, "SteelPlate")              # grab handle
+m.box((CAB_X1 + 0.11, 0.18, 0.84), (0.20, 0.34, 0.04), "ExcDark")                              # step
+m.box((CAB_X1 + 0.20, 0.18, 0.84), (0.02, 0.34, 0.045), "Hazard")
 cab_obj = m.finish()
 
+def pane_x(x, y0, y1, zb, zt, t=0.012):
+    return m.hexa([(x - t / 2, y0, zb), (x - t / 2, y1, zb), (x - t / 2, y1, zt), (x - t / 2, y0, zt),
+                   (x + t / 2, y0, zb), (x + t / 2, y1, zb), (x + t / 2, y1, zt), (x + t / 2, y0, zt)], "Glass")
+
 m = Mesher("CabGlass", turret, shift=TS, zbase=T0, dirt=0.0)
-cx = (CAB_X0 + CAB_X1) / 2
-zg0, zg1 = 1.20, CAB_ZR - ROOF_T
-m.box((cx, CAB_Y1 - 0.012, (zg0 + zg1) / 2), (cw_x - 0.1, 0.012, zg1 - zg0), "Glass")                    # windscreen
-m.box((CAB_X0 + 0.012, 0.28, (zg0 + zg1) / 2 - 0.0), (0.012, 0.66, zg1 - zg0), "Glass")                    # left window (front)
-m.box((CAB_X0 + 0.012, -0.24, (zg0 + zg1) / 2 - 0.0), (0.012, 0.36, zg1 - zg0), "Glass")                    # left window (rear)
-m.box((CAB_X1 - 0.012, 0.30, (zg0 + zg1) / 2), (0.012, 0.62, zg1 - zg0), "Glass")                           # door window
-m.box((CAB_X1 - 0.012, -0.24, (zg0 + zg1) / 2), (0.012, 0.36, zg1 - zg0), "Glass")
-m.box((cx, CAB_Y0 + 0.012, (zg0 + zg1) / 2), (cw_x - 0.1, 0.012, zg1 - zg0), "Glass")                      # rear window
-m.box((cx, 0.1, CAB_ZR - ROOF_T - 0.004), (cw_x - 0.1, CAB_Y1 - CAB_Y0 - 0.1, 0.008), "Glass") if False else None
+t_ = 0.012
+x0g, x1g = CAB_X0 + 0.065, CAB_X1 - 0.065
+m.hexa([(x0g, YF_B, ZG0), (x1g, YF_B, ZG0), (x1g, YF_T, ZG1), (x0g, YF_T, ZG1),
+        (x0g, YF_B + t_, ZG0), (x1g, YF_B + t_, ZG0), (x1g, YF_T + t_, ZG1), (x0g, YF_T + t_, ZG1)], "Glass")                   # raked windscreen
+pane_x(CAB_X0 + 0.006, 0.11, YF_T - 0.04, ZG0, ZG1)                                              # left window, front
+pane_x(CAB_X0 + 0.006, CAB_Y0 + 0.07, 0.05, ZG0, ZG1)                                           # left window, rear
+pane_x(CAB_X1 - 0.006, 0.11, YF_T - 0.04, ZG0, ZG1)                                              # door window
+pane_x(CAB_X1 - 0.006, CAB_Y0 + 0.07, 0.05, ZG0, ZG1)
+m.hexa([(x0g, CAB_Y0 + 0.006, ZG0), (x1g, CAB_Y0 + 0.006, ZG0), (x1g, CAB_Y0 + 0.006, ZG1), (x0g, CAB_Y0 + 0.006, ZG1),
+        (x0g, CAB_Y0 + 0.018, ZG0), (x1g, CAB_Y0 + 0.018, ZG0), (x1g, CAB_Y0 + 0.018, ZG1), (x0g, CAB_Y0 + 0.018, ZG1)], "Glass")   # rear window
 m.finish()
 
 m = Mesher("CabInterior", turret, shift=TS, zbase=T0, dirt=0.4)
-sx_, sy_ = -0.56, -0.12
-m.cyl((sx_, sy_, 1.0), 0.07, 0.18, 'z', "ExcDark", seg=6)                                          # seat pedestal
-m.box((sx_, sy_, 1.13), (0.42, 0.40, 0.09), "Seat")                                                # cushion
-m.box((sx_, sy_ - 0.20, 1.40), (0.40, 0.08, 0.52), "Seat", top=0.9)                                # backrest
-m.box((sx_, sy_ - 0.215, 1.72), (0.22, 0.07, 0.14), "Seat")                                        # headrest
-for x in (sx_ - 0.23, sx_ + 0.23):
-    m.box((x, sy_ - 0.02, 1.26), (0.05, 0.28, 0.04), "Rubber")                                     # armrests
-# control consoles (left & right of the seat) with the joystick bases
-for tag, x in (("L", -0.84), ("R", -0.27)):
-    m.box((x, 0.04, 1.08), (0.15, 0.50, 0.24), "ExcDark")
-    m.box((x, 0.10, 1.215), (0.12, 0.14, 0.02), "Rubber")
-# dashboard + monitor + switch panel
-m.box((cx, CAB_Y1 - 0.10, 1.2), (cw_x - 0.12, 0.14, 0.12), "ExcDark", top=0.96)
-m.box((cx + 0.14, CAB_Y1 - 0.09, 1.31), (0.20, 0.03, 0.14), "ExcDark")
-m.box((cx + 0.14, CAB_Y1 - 0.10, 1.31), (0.17, 0.01, 0.11), "Screen")
+SX, SY = -0.58, -0.10                                      # seat centre
+m.cyl((SX, SY, 1.0), 0.07, 0.16, 'z', "ExcDark", seg=6)                                        # pedestal
+m.box((SX, SY, 1.075), (0.30, 0.30, 0.025), "ExcDark")                                          # seat rails
+m.box((SX, SY + 0.0, 1.13), (0.42, 0.42, 0.09), "Seat", top=0.96)                              # cushion
+for sx in (-1, 1):
+    m.box((SX + sx * 0.19, SY, 1.17), (0.05, 0.42, 0.06), "Seat")                               # bolsters
+m.hexa([(SX - 0.21, SY - 0.19, 1.14), (SX + 0.21, SY - 0.19, 1.14), (SX + 0.21, SY - 0.12, 1.14), (SX - 0.21, SY - 0.12, 1.14),
+        (SX - 0.19, SY - 0.31, 1.62), (SX + 0.19, SY - 0.31, 1.62), (SX + 0.19, SY - 0.24, 1.62), (SX - 0.19, SY - 0.24, 1.62)], "Seat")   # reclined backrest
+m.box((SX, SY - 0.33, 1.72), (0.20, 0.07, 0.13), "Seat")                                        # headrest
+m.bar((SX, SY - 0.30, 1.62), (SX, SY - 0.32, 1.66), 0.04, 0.03, "ExcDark")
+for sx in (-1, 1):
+    m.box((SX + sx * 0.25, SY - 0.02, 1.25), (0.05, 0.26, 0.035), "Rubber")                     # armrests
+# control consoles either side of the seat (joystick bases)
+for x in (-0.86, -0.30):
+    m.box((x, 0.04, 1.08), (0.13, 0.52, 0.24), "ExcDark")
+    m.box((x, 0.10, 1.205), (0.10, 0.14, 0.02), "Rubber")
+    m.box((x, -0.12, 1.205), (0.09, 0.07, 0.015), "LampRed" if x > -0.5 else "SteelPlate")      # switch pads
+# dashboard: sloped binnacle under the windscreen with monitor and switches
+m.hexa([(CAB_X0 + 0.05, CAB_Y1 - 0.20, 1.12), (CAB_X1 - 0.05, CAB_Y1 - 0.20, 1.12), (CAB_X1 - 0.05, CAB_Y1 - 0.04, 1.12), (CAB_X0 + 0.05, CAB_Y1 - 0.04, 1.12),
+        (CAB_X0 + 0.07, CAB_Y1 - 0.18, 1.30), (CAB_X1 - 0.07, CAB_Y1 - 0.18, 1.30), (CAB_X1 - 0.07, CAB_Y1 - 0.08, 1.34), (CAB_X0 + 0.07, CAB_Y1 - 0.08, 1.34)], "ExcDark")
+m.box((cx + 0.15, CAB_Y1 - 0.19, 1.36), (0.20, 0.025, 0.14), "ExcDark")                         # monitor housing
+m.box((cx + 0.15, CAB_Y1 - 0.207, 1.36), (0.17, 0.008, 0.11), "Screen")                         # screen
 for i in range(4):
-    m.box((cx - 0.30 + i * 0.07, CAB_Y1 - 0.12, 1.265), (0.04, 0.02, 0.025), "LampRed" if i == 3 else "SteelPlate")
-# steering levers + pedals
-m.box((-0.50, 0.30, 0.935), (0.10, 0.07, 0.03), "Rubber")
-m.box((-0.62, 0.30, 0.935), (0.10, 0.07, 0.03), "Rubber")
-# fire extinguisher behind the seat and a cup holder
-m.cyl((-0.86, -0.36, 1.12), 0.04, 0.22, 'z', "LampRed" if False else "Rubber", seg=6)
+    m.box((cx - 0.26 + i * 0.07, CAB_Y1 - 0.15, 1.32), (0.04, 0.02, 0.022), "LampRed" if i == 3 else "SteelPlate")
+m.cyl((cx - 0.14, CAB_Y1 - 0.16, 1.33), 0.04, 0.02, 'y', "SteelPlate", seg=8)                  # gauge
+# travel levers + foot pedals
+for x in (-0.50, -0.66):
+    m.cyl((x, 0.34, 1.06), 0.014, 0.26, 'z', "ExcDark", seg=6)
+    m.box((x, 0.34, 1.20), (0.045, 0.05, 0.06), "Rubber")
+    m.bar((x, 0.40, 0.935), (x, 0.50, 0.99), 0.09, 0.022, "Rubber", up=(1, 0, 0))                # pedal plates
+    m.box((x, 0.36, 0.935), (0.07, 0.07, 0.03), "ExcDark")                                       # pedal pivots
+# small details: extinguisher, radio, lunch box
+m.cyl((-0.90, -0.34, 1.12), 0.04, 0.24, 'z', "LampRed", seg=6)
+m.box((-0.90, -0.34, 1.26), (0.05, 0.05, 0.05), "Rubber")
+m.box((CAB_X1 - 0.08, -0.30, 1.40), (0.10, 0.12, 0.08), "ExcDark")
+m.box((-0.30, -0.34, 1.12), (0.18, 0.12, 0.14), "ExcPaint")
 m.finish()
 
 # joysticks: own nodes, origin at the base, tilt while working
 def joystick(name, x):
-    mm = Mesher(name, turret, loc=(x, 0.10, 1.225 - T0), dirt=0.2)
+    mm = Mesher(name, turret, loc=(x, 0.10, 1.215 - T0), dirt=0.2)
     mm.cyl((0, 0, 0.07), 0.012, 0.14, 'z', "Rubber", seg=6)
     mm.box((0, 0, 0.15), (0.05, 0.07, 0.08), "Rubber")
+    mm.box((0.0, 0.03, 0.16), (0.015, 0.015, 0.02), "LampRed")
     return mm.finish()
-joy_l = joystick("Joystick_L", -0.84)
-joy_r = joystick("Joystick_R", -0.27)
+joy_l = joystick("Joystick_L", -0.86)
+joy_r = joystick("Joystick_R", -0.30)
 
 # lamps (emissive lenses; the game adds real lights on the Light_* markers)
 def lamp(name, parent, loc, rot=(0, 0, 0)):
@@ -309,7 +350,7 @@ lamp("Lamp_Cab_L", turret, (-0.80, CAB_Y1 + 0.16, CAB_ZR - T0 + 0.01))
 lamp("Lamp_Cab_R", turret, (-0.30, CAB_Y1 + 0.16, CAB_ZR - T0 + 0.01))
 lamp("Lamp_Rear", turret, (0.0, -1.53, 1.62 - T0), rot=(0, 0, math.pi))
 for nm, loc in (("Light_Cab_L", (-0.80, CAB_Y1 + 0.22, CAB_ZR - T0)), ("Light_Cab_R", (-0.30, CAB_Y1 + 0.22, CAB_ZR - T0)), ("Light_Rear", (0.0, -1.60, 1.62 - T0)),
-                ("Marker_Seat", (-0.56, -0.12, 1.20 - T0)), ("Marker_Eye", (-0.56, 0.02, 1.72 - T0)), ("Marker_ExhaustTip", (0.78, -0.56, 2.36 - T0))):
+                ("Marker_Seat", (-0.58, -0.10, 1.20 - T0)), ("Marker_Eye", (-0.58, 0.04, 1.70 - T0)), ("Marker_ExhaustTip", (0.74, -0.58, 2.26 - T0))):
     empty(nm, turret, loc)
 
 # ================================================================================ boom, stick, bucket
@@ -388,11 +429,18 @@ for sx in (-1, 1):                                                              
     plate = outer + [sp((0.10, 0.12)), sp((-0.10, 0.14)), sp((-0.17, 0.02))]
     m.prism_yz(plate, sx * HW - (0.0 if sx > 0 else -0.03), sx * HW + (0.03 if sx > 0 else 0.0), "SteelPlate")
 lip = outer[0]
-for i in range(5):                                                                                # teeth
-    x = -0.28 + i * 0.14
-    m.hexa([(x - 0.045, lip[0] + 0.03, lip[1] - 0.05), (x + 0.045, lip[0] + 0.03, lip[1] - 0.05), (x + 0.045, lip[0] + 0.03, lip[1] + 0.04), (x - 0.045, lip[0] + 0.03, lip[1] + 0.04),
-            (x - 0.012, lip[0] - 0.15 * S, lip[1] - 0.075), (x + 0.012, lip[0] - 0.15 * S, lip[1] - 0.075), (x + 0.012, lip[0] - 0.15 * S, lip[1] - 0.03), (x - 0.012, lip[0] - 0.15 * S, lip[1] - 0.03)], "ExcDark")
-m.box((0, lip[0] - 0.0, lip[1] - 0.005), (2 * HW, 0.06, 0.05), "ExcDark")                          # cutting edge
+outer2 = arc(R_out + 0.035, -5, -235, 10)
+for xr in (-0.22, 0.0, 0.22):                                                                      # reinforcing ribs over the shell
+    for i in range(1, 9):
+        m.prism_yz([outer[i], outer[i + 1], outer2[i + 1], outer2[i]], xr - 0.025, xr + 0.025, "ExcDark")
+m.box((0, lip[0] + 0.02, lip[1] + 0.02), (2 * HW, 0.10, 0.07), "SteelPlate")                       # reinforced lip plate
+for i in range(5):                                                                                # teeth: adapter block + pointed tooth
+    x = -0.30 + i * 0.15
+    m.box((x, lip[0] - 0.02, lip[1] - 0.01), (0.10, 0.09, 0.09), "SteelPlate")                      # adapter
+    m.hexa([(x - 0.045, lip[0] - 0.05, lip[1] - 0.05), (x + 0.045, lip[0] - 0.05, lip[1] - 0.05), (x + 0.045, lip[0] - 0.05, lip[1] + 0.04), (x - 0.045, lip[0] - 0.05, lip[1] + 0.04),
+            (x - 0.010, lip[0] - 0.24 * S, lip[1] - 0.12), (x + 0.010, lip[0] - 0.24 * S, lip[1] - 0.12), (x + 0.010, lip[0] - 0.24 * S, lip[1] - 0.075), (x - 0.010, lip[0] - 0.24 * S, lip[1] - 0.075)], "ExcDark")
+for sx in (-1, 1):
+    m.box((sx * (HW + 0.02), lip[0] + 0.0, lip[1] + 0.0), (0.07, 0.16, 0.12), "SteelPlate")          # side cutters
 # ears with the pin + link pin
 for sx in (-1, 1):
     m.prism_yz([sp(p) for p in [(-0.14, 0.40), (0.10, 0.40), (0.16, 0.0), (0.10, -0.14), (-0.10, -0.14), (-0.17, 0.0)]], sx * 0.215 - 0.02, sx * 0.215 + 0.02, "ExcPaint")

@@ -58,11 +58,12 @@ def track():
         for y in range(h):
             edge = y < 2 or y >= h - 2
             if edge: c = (24, 24, 26)                 # rubber side walls
-            elif x < 11: c = (74, 76, 82)             # steel grouser plate
-            else: c = (30, 30, 33)                    # gap between plates
+            elif x < 11: c = (98, 100, 106)            # steel grouser plate
+            else: c = (22, 22, 25)                    # gap between plates
             if not edge and x < 11:
-                if x == 0 or x == 10: c = shade(c, 0.7)
-                if x == 1: c = shade(c, 1.2)
+                if x == 0 or x == 10: c = shade(c, 0.55)
+                if x in (1, 2): c = shade(c, 1.25)
+                if y in (2, h - 3): c = shade(c, 0.8)
                 if y in (6, 17) and x in (3, 7): c = (46, 47, 52)    # bolts
             if rnd.random() < 0.06: c = shade(c, 0.8)
             px[x, y] = c

@@ -15,7 +15,7 @@ class_name ExcavatorRig
 
 const GLB := "res://assets/vehicles/VEH_QD_Excavator.glb"
 const MATERIAL_DIRS := ["res://assets/vehicles/materials/", "res://assets/materials/"]
-const MATERIAL_OVERRIDES := ["ExcPaint", "ExcDark", "ExcTrack", "SteelPlate", "Hazard", "MetalBrushed", "Tire", "PaintYellow"]
+const MATERIAL_OVERRIDES := ["ExcPaint", "ExcDark", "ExcTrack", "SteelPlate", "Hazard", "MetalBrushed", "Tire", "PaintYellow", "Glass"]
 const LOOP_CLIPS := ["Idle", "TrackDrive"]
 const CLIP_FPS := 30.0
 const BELT_PITCH := 0.2          ## metres of belt per texture repeat (grouser pitch)
@@ -102,7 +102,9 @@ func _swap_materials(root: Node) -> void:
 		var mi := node as MeshInstance3D
 		if mi.mesh == null:
 			continue
-		var has_colour: bool = mi.mesh.get_surface_count() > 0 and (mi.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR) != 0
+		var has_colour: bool = mi.mesh.get_surface_count() > 0 and (mi.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR) != 0 and mi.name != "CabGlass"
+		if mi.name == "CabGlass":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF         # see-through glass must not shade the cab interior
 		for s in mi.mesh.get_surface_count():
 			var imported: Material = mi.mesh.surface_get_material(s)
 			if imported == null:
