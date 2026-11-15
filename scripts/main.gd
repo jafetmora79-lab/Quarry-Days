@@ -2169,6 +2169,8 @@ func cart_move(op: String, id: String, key: String, n := 9999) -> int:
 					sfx["coin"].play()
 					_notify("Sold %d %s for %s" % [moved, prog.display(key).to_lower(), QuarryTheme.money_text(state.money - before)])
 	_update_cart_load()
+	if moved > 0 and op != "load" and op != "take" and cart_nodes.has(id) and is_instance_valid(cart_nodes[id]):
+		cart_nodes[id].tip()                       # emptying the tray: it tips forward on the wheel
 	return moved
 
 ## All of one cart's contents through one transfer type; returns units moved.
