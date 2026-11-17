@@ -96,13 +96,13 @@ def box(name, bone, center, size, material, bevel=0.006, taper=None, rot=None, h
     me.materials.append(m)
     for p_ in me.polygons: p_.use_smooth = False
     if bevel:
-        md = ob.modifiers.new("b", "BEVEL"); md.width = bevel; md.segments = 1; md.limit_method = "ANGLE"
+        md = ob.modifiers.new("b", "BEVEL"); md.width = bevel * 1.8; md.segments = 2; md.limit_method = "ANGLE"
         bpy.context.view_layer.objects.active = ob
         bpy.ops.object.modifier_apply(modifier="b")
     PARTS.append((ob, bone))
     return ob
 
-PLAID = mat("Plaid", "plaid", 0.16); DENIM = mat("Denim", "denim", 0.12); SKIN = mat("Skin", "skin", 0.2); CAP = mat("Cap", "cap", 0.2)
+PLAID = mat("Plaid", "plaid", 0.22); DENIM = mat("Denim", "denim", 0.12); SKIN = mat("Skin", "skin", 0.2); CAP = mat("Cap", "cap", 0.2)
 BOOT = mat("Boot", "boot", 0.2); SOLE = mat("Sole", "sole", 0.2); STRAP = mat("Strap", "strapdark", 0.2); METAL = mat("Metal", "metal", 0.2)
 BEARD = mat("Beard", "beard", 0.2); HEAD = mat("Head", "head", 1.0)
 
@@ -135,18 +135,21 @@ for sx in (-1, 1):
     box("HipPocket%d" % sx, "Hips", (sx * 0.10, -0.121, 0.93), (0.13, 0.012, 0.11), DENIM, bevel=0.003)
     ax = sx * 0.295
     box("Shoulder%d" % sx, n + "UpperArm", (sx * 0.265, 0.0, 1.405), (0.13, 0.17, 0.12), PLAID, bevel=0.012)
-    box("Sleeve%d" % sx, n + "UpperArm", (ax, 0.0, 1.30), (0.135, 0.15, 0.20), PLAID, bevel=0.01)
-    box("Roll%d" % sx, n + "UpperArm", (ax + sx * 0.004, 0.0, 1.185), (0.155, 0.17, 0.055), PLAID, bevel=0.012)
-    box("Forearm%d" % sx, n + "LowerArm", (ax + sx * 0.015, 0.0, 1.03), (0.105, 0.115, 0.27), SKIN, bevel=0.008)
+    box("Sleeve%d" % sx, n + "UpperArm", (ax, 0.0, 1.30), (0.155, 0.17, 0.20), PLAID, bevel=0.01)
+    box("Roll%d" % sx, n + "UpperArm", (ax + sx * 0.004, 0.0, 1.185), (0.175, 0.19, 0.06), PLAID, bevel=0.012)
+    box("Forearm%d" % sx, n + "LowerArm", (ax + sx * 0.015, 0.0, 1.03), (0.125, 0.135, 0.27), SKIN, bevel=0.008)
     hx = ax + sx * 0.03
     box("Palm%d" % sx, n + "Hand", (hx, 0.0, 0.83), (0.105, 0.085, 0.12), SKIN, bevel=0.008)
     box("Fingers%d" % sx, n + "Hand", (hx, -0.028, 0.735), (0.10, 0.12, 0.075), SKIN, bevel=0.01)
     box("Thumb%d" % sx, n + "Hand", (hx - sx * 0.065, -0.045, 0.80), (0.045, 0.06, 0.085), SKIN, bevel=0.01)
-box("Neck", "Neck", (0, 0.0, 1.49), (0.12, 0.12, 0.07), SKIN, bevel=0.004)
+box("Neck", "Neck", (0, 0.0, 1.49), (0.13, 0.13, 0.07), SKIN, bevel=0.004)
+box("CollarF", "Neck", (0, -0.075, 1.475), (0.22, 0.05, 0.05), PLAID, bevel=0.006)
+box("CollarB", "Neck", (0, 0.075, 1.475), (0.22, 0.05, 0.05), PLAID, bevel=0.006)
+for sx in (-1, 1): box("CollarS%d" % sx, "Neck", (sx * 0.095, 0.0, 1.475), (0.05, 0.12, 0.05), PLAID, bevel=0.006)
 box("Head", "Head", (0, 0.0, 1.62), (0.235, 0.245, 0.235), HEAD, bevel=0.0, head_uv=True)
 box("Nose", "Head", (0, -0.131, 1.600), (0.05, 0.04, 0.06), SKIN, bevel=0.004)
-box("BeardBlock", "Head", (0, -0.112, 1.535), (0.215, 0.03, 0.065), BEARD, bevel=0.01)
-box("BeardChin", "Head", (0, -0.106, 1.50), (0.17, 0.04, 0.04), BEARD, bevel=0.01)
+box("BeardBlock", "Head", (0, -0.114, 1.53), (0.225, 0.034, 0.07), BEARD, bevel=0.01)
+box("BeardChin", "Head", (0, -0.108, 1.495), (0.19, 0.045, 0.045), BEARD, bevel=0.01)
 for sx in (-1, 1):
     box("Ear%d" % sx, "Head", (sx * 0.125, 0.0, 1.615), (0.022, 0.05, 0.07), SKIN, bevel=0.004)
 box("CapCrown", "Head", (0, 0.005, 1.78), (0.26, 0.27, 0.085), CAP, taper=(0.96, 0.96), bevel=0.014)
@@ -280,7 +283,7 @@ if RENDER:
     sc.render.engine = "BLENDER_EEVEE"
     sc.render.resolution_x, sc.render.resolution_y = 420, 620
     sc.world = bpy.data.worlds.new("w"); sc.world.use_nodes = True
-    bg = sc.world.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.16, 0.16, 0.18, 1); bg.inputs[1].default_value = 1.0
+    bg = sc.world.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.05, 0.05, 0.06, 1); bg.inputs[1].default_value = 1.0
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
     cam.data.type = "ORTHO"; cam.data.ortho_scale = 2.0
     l = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")); l.data.energy = 3.2; l.rotation_euler = (0.9, 0.2, 0.6); sc.collection.objects.link(l)

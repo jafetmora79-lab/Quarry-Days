@@ -18,7 +18,7 @@ def flat(name, c, size=16, amt=0.06):
 def plaid():
     """32x32 tile (0.16 m): orange field, dark-red broad bands, thin cream and dark lines, woven texture."""
     N = 32
-    base, red, dark, cream = (222, 128, 52), (156, 56, 40), (92, 40, 34), (240, 196, 104)
+    base, red, dark, cream = (206, 112, 52), (140, 50, 42), (74, 40, 38), (226, 170, 96)
     im = Image.new("RGB", (N, N))
     def band(i):
         i %= N
@@ -41,7 +41,7 @@ def plaid():
 
 def denim():
     N = 16
-    base = (68, 70, 78)
+    base = (60, 58, 62)
     im = Image.new("RGB", (N, N))
     for y in range(N):
         for x in range(N):
@@ -102,9 +102,9 @@ def head():
 plaid(); denim(); head()
 flat("skin", (226, 170, 134), amt=0.04)
 flat("cap", (72, 80, 104), amt=0.07)
-flat("boot", (160, 92, 48), amt=0.09)
+flat("boot", (150, 84, 44), amt=0.09)
 flat("sole", (60, 44, 36), amt=0.05)
-flat("strapdark", (50, 52, 60), amt=0.06)
+flat("strapdark", (42, 40, 46), amt=0.06)
 flat("metal", (190, 184, 170), amt=0.05)
 flat("beard", (92, 76, 64), amt=0.1)
 print("PAINT_OK")
