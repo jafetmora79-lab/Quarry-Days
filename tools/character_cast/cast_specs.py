@@ -112,6 +112,22 @@ CAST = {
         gear=["hardhat_back", "earrings_hoops", "gloves_tucked"],
         hat=(240, 196, 40),
     ),
+    # ================================================================ extra: the plaid-and-overalls farmhand
+    "Cole": dict(
+        title="Cole Harlan", age=40, height=1.80, gender="m", profession="miner",
+        body=dict(shoulder=1.08, chest=1.08, waist=1.04, hips=1.0, belly=0.010, bust=0.0, slouch=0.02,
+                  arm=1.06, leg=1.0, hands=1.22, head=1.08, neck=1.08),
+        skin=(222, 168, 134),
+        face=dict(jaw=1.08, chin=0.9, cheek=1.0, nose="straight", nose_size=1.05, ears=1.0,
+                  eyes="relaxed", iris=(84, 98, 118), brows="medium", brow_col=(84, 66, 52), brow_shape="soft",
+                  mouth="neutral", facial_hair="beard_full", fh_col=(96, 78, 62), wrinkles=0, blush=0.15),
+        hair=dict(style="crop", color=(84, 66, 52), hairline=1.70),
+        top=dict(kind="flannel", base=(188, 96, 44), accent=(120, 44, 40), line=(226, 180, 90), sleeves="rolled"),
+        pants=dict(kind="overalls", color=(76, 80, 90)),
+        shoes=dict(kind="boots", color=(150, 90, 48)),
+        gear=["flatcap"],
+        cap=(66, 72, 90),
+    ),
     # ================================================================ operators (coveralls, ear defenders)
     "Tomas": dict(
         title="Tomas Reyes", age=23, height=1.80, gender="m", profession="operator",
