@@ -1,110 +1,120 @@
-"""Pixel textures for Cole (Pillow only, deterministic). python tools/character_cole/paint.py -> tools/character_cole/tex/"""
+"""Pixel textures for Cole (Pillow only, deterministic). python tools/character_cole/paint.py -> tools/character_cole/tex/
+Painted in large deliberate pixels (about 1 cm each) with a small palette and hue-shifted shading, like the reference sheet."""
 import os, random
 from PIL import Image
 OUT = os.path.join(os.path.dirname(__file__), "tex")
 os.makedirs(OUT, exist_ok=True)
-R = random.Random(7)
-def shade(c, k): return tuple(max(0, min(255, int(v * k))) for v in c)
-def noisy(c, amt=0.07):
-    return shade(c, 1.0 + R.uniform(-amt, amt))
+R = random.Random(11)
 
-def flat(name, c, size=16, amt=0.06):
+def shade(c, k): return tuple(max(0, min(255, int(v * k))) for v in c)
+def mix(a, b, t): return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
+def noisy(c, amt=0.05): return shade(c, 1.0 + R.uniform(-amt, amt))
+
+def save(im, name): im.save(os.path.join(OUT, name + ".png"))
+
+def blotchy(name, base, hi, lo, size=16, cluster=3, amt=0.04):
+    """A solid colour with a few deliberate lighter / darker pixel clusters (worn cloth, leather, cap)."""
     im = Image.new("RGB", (size, size))
     for y in range(size):
         for x in range(size):
-            im.putpixel((x, y), noisy(c, amt))
-    im.save(os.path.join(OUT, name + ".png"))
+            im.putpixel((x, y), noisy(base, amt))
+    for col, n in ((hi, size), (lo, size)):
+        for _ in range(n // 2):
+            cx, cy = R.randrange(size), R.randrange(size)
+            w, h = R.randint(1, cluster), R.randint(1, max(1, cluster - 1))
+            for dy in range(h):
+                for dx in range(w):
+                    im.putpixel(((cx + dx) % size, (cy + dy) % size), noisy(col, 0.03))
+    save(im, name)
 
 def plaid():
-    """32x32 tile (0.16 m): orange field, dark-red broad bands, thin cream and dark lines, woven texture."""
-    N = 32
-    base, red, dark, cream = (206, 112, 52), (140, 50, 42), (74, 40, 38), (226, 170, 96)
-    im = Image.new("RGB", (N, N))
+    """24x24 tile (0.24 m, 1 cm pixels): two overlapping stripe sets, few and large: orange field, maroon bands, a thin yellow line."""
+    N = 24
+    orange, maroon, yellow, dark = (222, 124, 44), (126, 54, 76), (240, 172, 60), (88, 40, 60)
     def band(i):
         i %= N
-        if 6 <= i < 14: return "red"
-        if i in (2,): return "cream"
-        if i in (18, 19): return "dark"
-        if i in (24,): return "cream"
-        return "base"
+        if i < 9: return "maroon"
+        if i < 12: return "orange"
+        if i < 14: return "yellow"
+        if i < 17: return "orange"
+        if i < 20: return "maroon"
+        return "orange"
+    im = Image.new("RGB", (N, N))
     for y in range(N):
         for x in range(N):
             a, b = band(x), band(y)
-            c = base
-            if a == "red" and b == "red": c = shade(red, 0.82)
-            elif a == "red" or b == "red": c = red
-            elif a == "dark" or b == "dark": c = dark if (a == b) else shade(base, 0.62)
-            elif a == "cream" or b == "cream": c = cream
-            if (x + y) % 2 == 0: c = shade(c, 0.95)
-            im.putpixel((x, y), noisy(c, 0.04))
-    im.save(os.path.join(OUT, "plaid.png"))
-
-def denim():
-    N = 16
-    base = (60, 58, 62)
-    im = Image.new("RGB", (N, N))
-    for y in range(N):
-        for x in range(N):
-            c = noisy(base, 0.08)
-            if (x + y) % 4 == 0: c = shade(c, 1.12)
-            if R.random() < 0.05: c = shade(c, 1.35)            # faded flecks
-            im.putpixel((x, y), c)
-    im.save(os.path.join(OUT, "denim.png"))
+            if a == "maroon" and b == "maroon": c = dark
+            elif a == "maroon" or b == "maroon": c = mix(maroon, orange, 0.5) if (a == "orange" or b == "orange") else mix(maroon, yellow, 0.4)
+            elif a == "yellow" or b == "yellow": c = yellow if (a == b) else mix(yellow, orange, 0.45)
+            else: c = orange
+            if (x + y) % 2 == 0: c = shade(c, 0.96)
+            im.putpixel((x, y), noisy(c, 0.03))
+    save(im, "plaid")
 
 def head():
     W, H, S = 64, 48, 16
     im = Image.new("RGB", (W, H), (0, 0, 0))
-    skin, hair, beard = (226, 170, 134), (92, 70, 54), (92, 76, 64)
+    skin, skin_hi, skin_lo = (238, 172, 124), (248, 190, 140), (214, 146, 104)
+    hair, hair_lo = (132, 116, 104), (104, 90, 82)
+    beard = (122, 108, 98)
     def put(x, y, c): im.putpixel((x, y), c)
-    def face(ox, oy):      # fill a region with skin
+    def fill(ox, oy):
         for y in range(S):
             for x in range(S):
-                put(ox + x, oy + y, noisy(skin, 0.04))
-    for ox, oy in ((0, 16), (16, 16), (32, 16), (48, 16), (16, 0), (32, 0)): face(ox, oy)
-    # FRONT (16,16): rows 0..15, cols 0..15
+                c = skin
+                if y < 2: c = skin_lo
+                elif (x + y) % 7 == 0: c = skin_hi
+                put(ox + x, oy + y, noisy(c, 0.02))
+    for ox, oy in ((0, 16), (16, 16), (32, 16), (48, 16), (16, 0), (32, 0)): fill(ox, oy)
+    # FRONT (16,16)
     fx, fy = 16, 16
     def f(x, y, c): put(fx + x, fy + y, c)
     for x in range(16):
-        for y in range(0, 3): f(x, y, noisy(hair, 0.1))                    # fringe under the cap
-    for x in (3, 4, 5, 10, 11, 12): f(x, 5, (70, 52, 40))                  # brows
-    for x in (4, 5): f(x, 7, (40, 30, 28))                                 # eyes
-    for x in (10, 11): f(x, 7, (40, 30, 28))
-    for x in (3, 12): f(x, 8, shade(skin, 0.9))
-    for y in range(8, 10): f(7, y, shade(skin, 0.86)); f(8, y, shade(skin, 0.86))   # nose
-    for y in range(11, 16):                                                # the beard
+        for y in range(0, 2): f(x, y, shade(skin, 0.55))                     # shadow of the cap
+    for x in range(1, 6): f(x, 3, (92, 74, 66)); f(x, 4, (92, 74, 66))       # thick brows (also modelled)
+    for x in range(10, 15): f(x, 3, (92, 74, 66)); f(x, 4, (92, 74, 66))
+    for ex in (2, 11):                                                        # eyes: white with a black pupil toward the nose
+        for dx in range(3):
+            for dy in range(2): f(ex + dx, 6 + dy, (246, 240, 232))
+        for dx in ((1, 2) if ex < 8 else (0, 1)):
+            for dy in range(2): f(ex + dx, 6 + dy, (30, 24, 28))
+    for y in range(9, 12): f(7, y, shade(skin, 1.0)); f(8, y, shade(skin, 1.0))
+    for y in range(10, 16):                                                  # jaw: beard (also modelled), skin shows at cheeks above
         for x in range(16):
-            f(x, y, noisy(beard if (x + y) % 5 else shade(beard, 1.25), 0.1))
-    for x in range(4, 12): f(x, 10, noisy(shade(beard, 0.85), 0.05))       # moustache
-    for x in (7, 8): f(x, 12, (150, 84, 76))
-    for x in (3, 4, 11, 12): f(x, 11, noisy(beard, 0.1))                               # mouth
-    for x in range(6, 10): f(x, 11, shade(beard, 0.7))
-    # SIDES (0,16) right, (32,16) left: ear, sideburn, beard along the jaw
+            if y >= 12 or x < 2 or x > 13:
+                f(x, y, noisy(beard if (x * 3 + y * 5) % 7 else shade(beard, 1.12), 0.05))
+    for x in range(6, 10): f(x, 13, (60, 34, 34))                            # mouth
+    # SIDES: (0,16) = the character's right (+X before the flip), (32,16) = left
     for ox in (0, 32):
         for y in range(16):
             for x in range(16):
-                if y < 3: put(ox + x, 16 + y, noisy(hair, 0.1))
-                elif (ox == 0 and x >= 12) or (ox == 32 and x <= 3):
-                    if y < 9: put(ox + x, 16 + y, noisy(hair, 0.1))
-                    else: put(ox + x, 16 + y, noisy(beard, 0.1))
-                elif y > 10 and ((ox == 0 and x >= 8) or (ox == 32 and x <= 7)): put(ox + x, 16 + y, noisy(beard, 0.1))
-        ex = 6 if ox == 0 else 6
-        for y in range(6, 10):
-            for x in range(ex, ex + 3): put(ox + x, 16 + y, shade(skin, 0.92))        # ear
-    # BACK (48,16): hair then nape
+                near_front = (x >= 11) if ox == 0 else (x <= 4)               # the cheek side of the face
+                if y < 2: put(ox + x, 16 + y, shade(skin, 0.55))
+                elif 2 <= y < 10 and not near_front: put(ox + x, 16 + y, noisy(hair if (x + y) % 5 else hair_lo, 0.04))   # hair above and behind the ear
+                elif y >= 10 and not near_front and x in range(5, 11): put(ox + x, 16 + y, noisy(skin, 0.02))
+                elif y >= 10: put(ox + x, 16 + y, noisy(beard, 0.05))
+    # BACK: hair down to the nape
     for y in range(16):
         for x in range(16):
-            put(48 + x, 16 + y, noisy(hair, 0.12) if y < 10 else noisy(shade(skin, 0.95), 0.04))
+            put(48 + x, 16 + y, noisy(hair if (x * 7 + y * 3) % 6 else hair_lo, 0.04) if y < 12 else noisy(skin_lo, 0.02))
     for x in range(16):
         for y in range(16):
-            put(16 + x, y, noisy(hair, 0.1)); put(32 + x, y, noisy(shade(skin, 0.9), 0.04))
-    im.save(os.path.join(OUT, "head.png"))
+            put(16 + x, y, noisy(hair, 0.04)); put(32 + x, y, noisy(skin_lo, 0.03))
+    save(im, "head")
 
-plaid(); denim(); head()
-flat("skin", (226, 170, 134), amt=0.04)
-flat("cap", (72, 80, 104), amt=0.07)
-flat("boot", (150, 84, 44), amt=0.09)
-flat("sole", (60, 44, 36), amt=0.05)
-flat("strapdark", (42, 40, 46), amt=0.06)
-flat("metal", (190, 184, 170), amt=0.05)
-flat("beard", (92, 76, 64), amt=0.1)
+plaid()
+blotchy("denim", (66, 60, 62), (84, 74, 72), (52, 46, 50), cluster=4)
+blotchy("patch", (84, 76, 76), (100, 90, 86), (66, 58, 60), cluster=3)
+blotchy("strapdark", (54, 52, 60), (68, 64, 72), (42, 40, 48), cluster=3)
+blotchy("cuff", (72, 70, 84), (88, 86, 100), (58, 56, 70), cluster=3)
+blotchy("cap", (86, 88, 114), (98, 100, 126), (72, 74, 98), cluster=5, amt=0.03)
+blotchy("boot", (196, 112, 52), (220, 140, 70), (150, 82, 40), cluster=4)
+blotchy("sole", (74, 52, 42), (92, 66, 54), (56, 40, 34), cluster=3)
+blotchy("skin", (238, 172, 124), (248, 190, 140), (214, 146, 104), cluster=3, amt=0.02)
+blotchy("nose", (232, 140, 90), (244, 164, 108), (210, 118, 76), cluster=2, amt=0.02)
+blotchy("beard", (122, 108, 98), (146, 130, 118), (100, 88, 80), cluster=3)
+blotchy("hair", (132, 116, 104), (152, 136, 122), (104, 90, 82), cluster=3)
+blotchy("brow", (92, 74, 66), (110, 92, 82), (74, 58, 52), cluster=2)
+blotchy("mouth", (70, 40, 40), (150, 90, 84), (50, 28, 30), cluster=2)
+blotchy("gold", (214, 160, 56), (244, 206, 96), (168, 118, 36), cluster=2)
 print("PAINT_OK")
