@@ -21,6 +21,11 @@ class_name CashHopperView
 ##   Pivot_Flap           hinge about its local X that kicks on every sale (impact)
 
 const MODEL_PATH := "res://assets/world/WLD_QD_cash_hopper.glb"
+## The Meshy-made hopper (one textured mesh, no named parts). When it exists it is what the player SEES: the Blender model above still loads for its markers,
+## pivots and clips (so the sale sequence runs unchanged) but none of its meshes render. The Meshy mesh is fitted to the Blender model's footprint and height.
+const LOOK_PATH := "res://assets/world/WLD_QD_cash_hopper_meshy.glb"
+const LOOK_YAW := 0.0                                                     # turn (radians) so the Meshy model's front faces the hopper's front (-Z)
+var look_model: Node3D
 const MARKERS := {
 	"Attach_Body": Vector3(0, 0.0, 0), "Attach_InputFunnel": Vector3(0, 1.45, 0), "Attach_Processor": Vector3(0, 0.55, 0.0),
 	"Attach_ConveyorIn": Vector3(0, 0.55, 1.1), "Attach_RockSpawn": Vector3(0, 2.35, 0), "Attach_Audio": Vector3(0, 1.2, 0),
@@ -174,6 +179,61 @@ func setup(g, i: int) -> void:
 			if cn != null:
 				_cash_nodes.append(cn)
 		_apply_tier(game.business.cash_tier_index(index), false)
+	_use_look_model()
+
+## Show the Meshy hopper in place of the Blender cabinet (see LOOK_PATH). The Blender meshes go to render layer 0 (drawn by no camera), so code that toggles their
+## visibility during a sale still works but nothing of the old cabinet shows.
+func _use_look_model() -> void:
+	if model == null or not ResourceLoader.exists(LOOK_PATH):
+		return
+	var ps = load(LOOK_PATH)
+	if not ps is PackedScene:
+		return
+	var box := AABB()
+	var first := true
+	for vi in model.find_children("*", "GeometryInstance3D", true, false):
+		var v := vi as GeometryInstance3D
+		if v is MeshInstance3D and (v as MeshInstance3D).mesh != null and v.is_visible_in_tree():
+			var b: AABB = _rel(v) * (v as MeshInstance3D).mesh.get_aabb()
+			box = b if first else box.merge(b)
+			first = false
+		v.layers = 0
+	var src := (ps as PackedScene).instantiate() as Node3D                  # Meshy ships it skinned to an unused rig: keep only the meshes, static, in their rest pose
+	look_model = Node3D.new()
+	look_model.name = "LookModel"
+	var mb := AABB()
+	first = true
+	for mi in src.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		var t := Transform3D()
+		var cur: Node = m
+		while cur != null and cur != src and cur is Node3D:
+			t = (cur as Node3D).transform * t
+			cur = cur.get_parent()
+		var copy := MeshInstance3D.new()
+		copy.mesh = m.mesh
+		copy.transform = t
+		for si in range(m.get_surface_override_material_count()):
+			copy.set_surface_override_material(si, m.get_surface_override_material(si))
+		look_model.add_child(copy)
+		var b2: AABB = t * m.mesh.get_aabb()
+		mb = b2 if first else mb.merge(b2)
+		first = false
+	src.free()
+	if first or box.size.y <= 0.0 or mb.size.y <= 0.0:
+		look_model.free()
+		look_model = null
+		for vi in model.find_children("*", "GeometryInstance3D", true, false):
+			(vi as GeometryInstance3D).layers = 1
+		return
+	var s := minf(box.size.y / mb.size.y, maxf(box.size.x, box.size.z) / maxf(mb.size.x, mb.size.z))
+	look_model.scale = Vector3.ONE * s
+	look_model.rotation.y = LOOK_YAW
+	var c := mb.get_center() * s
+	look_model.position = Vector3(box.get_center().x - c.x, box.position.y - mb.position.y * s, box.get_center().z - c.z)
+	points["Attach_Body"].add_child(look_model)
 
 ## A marker's place in the model's own space (the view is not in the tree yet while it is being built, so global transforms are not available).
 func _rel(n: Node3D) -> Transform3D:
