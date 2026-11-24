@@ -1,0 +1,122 @@
+extends CharacterBody3D
+class_name FirstPerson
+## First-person walker: mouse look, WASD, sprint (uses stamina), and the two actions the game reacts to.
+
+signal swung
+signal interacted
+
+const WALK := 4.0
+const SPRINT := 6.5
+const GRAVITY := 20.0
+const REACH := 2.8
+
+var cam: Camera3D
+var survival: Survival
+var locked: bool = false
+var swing_cd: float = 0.0
+var pitch: float = 0.0
+var axe: Node3D
+var bob: float = 0.0
+
+func _ready() -> void:
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.75
+	cs.shape = cap
+	cs.position.y = 0.875
+	add_child(cs)
+	cam = Camera3D.new()
+	cam.position.y = 1.62
+	cam.fov = 75.0
+	cam.current = true
+	add_child(cam)
+	axe = _build_axe()
+	cam.add_child(axe)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _build_axe() -> Node3D:
+	var root := Node3D.new()
+	root.position = Vector3(0.32, -0.34, -0.55)
+	root.rotation_degrees = Vector3(0, 0, -12)
+	var handle := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.05, 0.55, 0.05)
+	handle.mesh = hm
+	handle.material_override = _flat(Color(0.45, 0.3, 0.18))
+	root.add_child(handle)
+	var head := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.2, 0.12, 0.04)
+	head.mesh = bm
+	head.position = Vector3(0.09, 0.24, 0)
+	head.material_override = _flat(Color(0.55, 0.57, 0.6))
+	root.add_child(head)
+	return root
+
+func _flat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	return m
+
+func _unhandled_input(event: InputEvent) -> void:
+	if locked:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		rotate_y(-event.relative.x * 0.0025)
+		pitch = clampf(pitch - event.relative.y * 0.0025, -1.35, 1.35)
+		cam.rotation.x = pitch
+	elif event.is_action_pressed("swing"):
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			try_swing()
+	elif event.is_action_pressed("interact"):
+		interacted.emit()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func try_swing() -> void:
+	if swing_cd > 0.0:
+		return
+	swing_cd = 0.55
+	var tw := create_tween()
+	tw.tween_property(axe, "rotation_degrees", Vector3(-70, 0, -12), 0.12)
+	tw.tween_property(axe, "rotation_degrees", Vector3(0, 0, -12), 0.25)
+	swung.emit()
+
+## What the crosshair points at: {collider, position} within reach, or an empty Dictionary.
+func look_at_thing() -> Dictionary:
+	var from := cam.global_position
+	var to := from + (-cam.global_transform.basis.z) * REACH
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.exclude = [get_rid()]
+	q.collide_with_areas = false
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func _physics_process(delta: float) -> void:
+	swing_cd = maxf(0.0, swing_cd - delta)
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	if locked:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		move_and_slide()
+		return
+	var dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var wish := (global_transform.basis * Vector3(dir.x, 0, dir.y)).normalized()
+	var speed := WALK
+	var tired := survival != null and survival.stamina < 5.0
+	if Input.is_action_pressed("sprint") and dir != Vector2.ZERO and survival != null and survival.stamina > 0.0 and not tired:
+		speed = SPRINT
+		survival.stamina = maxf(0.0, survival.stamina - 14.0 * delta)
+	if survival != null and survival.warmth < 25.0:
+		speed *= 0.8
+	velocity.x = wish.x * speed
+	velocity.z = wish.z * speed
+	move_and_slide()
+	if dir != Vector2.ZERO and is_on_floor():
+		bob += delta * speed * 1.7
+		cam.position.y = 1.62 + sin(bob) * 0.025
+	else:
+		cam.position.y = lerpf(cam.position.y, 1.62, 0.2)
