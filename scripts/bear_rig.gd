@@ -69,11 +69,18 @@ static func build() -> Node3D:
 	_level(walk, ["hips", "spine2", "spine_03", "spine_04", "chest", "neck1", "neck2", "head", "root"], 0.0)
 	_level(walk, ["clavicle.L", "clavicle.R", "frontLwr.L", "frontLwr.R", "rearUpr.L", "rearUpr.R", "rearLwr.L", "rearLwr.R"], 0.0)
 	lib.add_animation("walk", walk)
-	lib.add_animation("run", retarget(wap.get_animation("wolf_run_fight_forward"), sk, 1.0, 1.0))
+	var run := retarget(wap.get_animation("wolf_run_fight_forward"), sk, 1.0, 1.0)
+	_level(run, ["hips", "spine2", "spine_03", "spine_04", "chest"], 0.0, 0.55)
+	_level(run, ["neck1", "neck2", "head"], 0.0, 0.25)                       ## the head rides the gallop instead of diving with the spine
+	_level(run, ["clavicle.L", "clavicle.R", "frontLwr.L", "frontLwr.R", "rearUpr.L", "rearUpr.R", "rearLwr.L", "rearLwr.R"], 0.0, 0.75)
+	_level(run, ["frontFoot.L", "frontFoot.R", "frontToe.L", "frontToe.R", "rearFoot.L", "rearFoot.R", "rearToe.L", "rearToe.R"], 0.0, 0.5)
+	lib.add_animation("run", run)
 	lib.add_animation("idle", _idle())
 	lib.add_animation("rear", _rear())
 	for an in ["walk", "run", "idle", "rear"]:
 		_stance(lib.get_animation(an))
+	for an in ["walk", "run", "idle"]:
+		_ground_fit(lib.get_animation(an), sk)
 	ap.add_animation_library("", lib)
 	wolf.free()
 	return bear
@@ -125,7 +132,7 @@ static func retarget(src: Animation, sk: Skeleton3D, amp: float, drift: float) -
 
 ## Keeps the rhythm but straightens the posture: the wolf walks crouched (shoulders low, nose down); the bear should carry its body level with a low head.
 ## The average pose of the listed bones is removed from the clip (all of it for the spine, `keep` of it for the head and neck), leaving only the swaying.
-static func _level(an: Animation, bones: Array, keep: float) -> Animation:
+static func _level(an: Animation, bones: Array, keep: float, swing: float = 1.0) -> Animation:
 	for t in an.get_track_count():
 		if an.track_get_type(t) != Animation.TYPE_ROTATION_3D:
 			continue
@@ -145,7 +152,7 @@ static func _level(an: Animation, bones: Array, keep: float) -> Animation:
 		var rem := Quaternion.IDENTITY.slerp(mean, 1.0 - frac).inverse()
 		for k in n:
 			var q: Quaternion = an.track_get_key_value(t, k)
-			an.track_set_key_value(t, k, (rem * q).normalized())
+			an.track_set_key_value(t, k, Quaternion.IDENTITY.slerp((rem * q).normalized(), swing))
 	return an
 
 ## The model's bind pose is a seated bear (hind legs folded, front paws dangling). This pose, applied under every clip, puts it on four straight legs with the back level.
@@ -167,6 +174,81 @@ static func _stance(an: Animation) -> void:
 		for k in an.track_get_key_count(t):
 			var q: Quaternion = an.track_get_key_value(t, k)
 			an.track_set_key_value(t, k, sq * q)
+
+## Keeps the paws on the ground. The vertices that belong to the paws are skinned on the CPU for each frame of the clip (30 per second); the root is then raised or
+## lowered so the lowest paw vertex sits exactly on the ground (y = -FOOT_LIFT in model space): never below it, and one paw always planted.
+static func _foot_vertices(sk: Skeleton3D) -> Array:
+	var feet := {}
+	for n in ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R", "frontToe.L", "frontToe.R", "rearToe.L", "rearToe.R"]:
+		var i := sk.find_bone(n)
+		if i >= 0:
+			feet[i] = true
+	var out := []
+	for c in sk.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.skin == null:
+			continue
+		var skin := mi.skin
+		var slot_bone := PackedInt32Array()
+		var slot_bind: Array[Transform3D] = []
+		for k in skin.get_bind_count():
+			var bi := skin.get_bind_bone(k)
+			if bi < 0:
+				bi = sk.find_bone(skin.get_bind_name(k))
+			slot_bone.append(bi)
+			slot_bind.append(skin.get_bind_pose(k))
+		for si in mi.mesh.get_surface_count():
+			var arr := mi.mesh.surface_get_arrays(si)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+			var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+			if bones.is_empty():
+				continue
+			var per := bones.size() / verts.size()
+			for v in verts.size():
+				var foot_w := 0.0
+				for k in per:
+					if feet.has(slot_bone[bones[v * per + k]]):
+						foot_w += wts[v * per + k]
+				if foot_w > 0.5:
+					var infl := []
+					for k in per:
+						if wts[v * per + k] > 0.0:
+							infl.append([slot_bone[bones[v * per + k]], slot_bind[bones[v * per + k]], wts[v * per + k]])
+					out.append([mi.transform * verts[v], infl])
+	return out
+
+static func _ground_fit(an: Animation, sk: Skeleton3D) -> void:
+	var fv := _foot_vertices(sk)
+	var root := sk.find_bone("root")
+	if fv.is_empty() or root < 0:
+		return
+	var old := an.find_track(NodePath("%s:root" % SKEL), Animation.TYPE_POSITION_3D)
+	if old >= 0:
+		an.remove_track(old)                  ## removed first, so the other track indices stay valid
+	var rot_tracks: Dictionary = {}
+	for t in an.get_track_count():
+		var bone := sk.find_bone(str(an.track_get_path(t)).get_slice(":", 1))
+		if bone >= 0 and an.track_get_type(t) == Animation.TYPE_ROTATION_3D:
+			rot_tracks[bone] = t
+	var rt := an.add_track(Animation.TYPE_POSITION_3D)
+	an.track_set_path(rt, NodePath("%s:root" % SKEL))
+	an.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
+	var rest_pos := sk.get_bone_rest(root).origin
+	var steps := maxi(2, int(round(an.length * 30.0)))
+	for k in steps + 1:
+		var tm := an.length * float(k) / float(steps)
+		sk.reset_bone_poses()
+		for b in rot_tracks:
+			sk.set_bone_pose_rotation(b, an.rotation_track_interpolate(rot_tracks[b], tm))
+		var low := 1e9
+		for item in fv:
+			var p := Vector3.ZERO
+			for inf in item[1]:
+				p += float(inf[2]) * ((sk.get_bone_global_pose(int(inf[0])) * (inf[1] as Transform3D)) * (item[0] as Vector3))
+			low = minf(low, p.y)
+		an.position_track_insert_key(rt, tm, rest_pos + Vector3(0, -FOOT_LIFT - low, 0))
+	sk.reset_bone_poses()
 
 static func _q(x_deg: float, y_deg: float = 0.0, z_deg: float = 0.0) -> Quaternion:
 	return Quaternion.from_euler(Vector3(deg_to_rad(x_deg), deg_to_rad(y_deg), deg_to_rad(z_deg)))
