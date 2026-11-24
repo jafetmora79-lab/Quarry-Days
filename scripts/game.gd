@@ -275,6 +275,8 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 110.0
 	sun.shadow_blur = 1.5
+	sun.shadow_bias = 0.12                   ## no speckled self-shadowing on the tree crowns
+	sun.shadow_normal_bias = 2.5
 	add_child(sun)
 	_update_sky()
 
@@ -519,10 +521,10 @@ func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trun
 		var y := lerpf(y0, y1, f)
 		var rad := lerpf(rad0, rad1, pow(f, 0.85))
 		var apex_y := y + lerpf(3.2, 1.8, f)
-		var green := Color(0.05, 0.17, 0.1).lerp(Color(0.1, 0.27, 0.16), r.randf())
-		var tip := green.lerp(Color(0.86, 0.92, 0.94), lerpf(0.45, 0.8, f))
-		var ring := green.lerp(Color(0.86, 0.92, 0.94), 0.12)
-		var under := green.darkened(0.45)
+		var green := Color(0.05, 0.27, 0.1).lerp(Color(0.12, 0.4, 0.15), r.randf())
+		var tip := green.lerp(Color(0.9, 0.95, 0.96), lerpf(0.3, 0.62, f))
+		var ring := green.lerp(Color(0.9, 0.95, 0.96), 0.06)
+		var under := green.lightened(0.05)
 		var pts: Array[Vector3] = []
 		for i in 9:
 			var a := TAU * i / 9.0 + r.randf_range(-0.12, 0.12)
@@ -568,6 +570,7 @@ func _make_tree_meshes() -> void:
 	tree_mat.vertex_color_use_as_albedo = true
 	tree_mat.roughness = 0.95
 	tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tree_mat.disable_receive_shadows = true         ## trees cast shadows on the snow but do not speckle themselves
 
 func _forest_ok(p: Vector2) -> bool:
 	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
