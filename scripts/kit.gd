@@ -1,0 +1,422 @@
+extends RefCounted
+class_name Kit
+## Building blocks for the world: log walls, pitched snowy roofs, fences, walk-in buildings with signs, and the small props that make a place
+## look lived in (barrels, crates, log stacks, a well, a windmill, an old pickup, a bike half buried in snow). Everything is plain meshes.
+
+const LOG_R := 0.17
+
+static func mat(c: Color, rough: float = 0.9) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = rough
+	return m
+
+static func box(parent: Node, pos: Vector3, size: Vector3, col: Color, solid: bool = true, shown: bool = true) -> StaticBody3D:
+	var b := StaticBody3D.new()
+	b.position = pos
+	if shown:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = mat(col)
+		b.add_child(mi)
+	if solid:
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = size
+		cs.shape = sh
+		b.add_child(cs)
+	parent.add_child(b)
+	return b
+
+static func cyl(parent: Node, pos: Vector3, radius: float, height: float, col: Color, rot_deg: Vector3 = Vector3.ZERO, top_r: float = -1.0, segs: int = 10) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.bottom_radius = radius
+	cm.top_radius = radius if top_r < 0.0 else top_r
+	cm.height = height
+	cm.radial_segments = segs
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = mat(col)
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+static func model(parent: Node, path: String, pos: Vector3, yaw: float = 0.0, scale: float = 1.0) -> Node3D:
+	if not ResourceLoader.exists(path):
+		return null
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return null
+	var n := ps.instantiate() as Node3D
+	n.position = pos
+	n.rotation.y = yaw
+	n.scale = Vector3(scale, scale, scale)
+	parent.add_child(n)
+	return n
+
+## The first mesh found in a model file (to scatter many copies with a MultiMesh).
+static func first_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return null
+	var n := ps.instantiate()
+	var out: Mesh = null
+	for m in n.find_children("*", "MeshInstance3D", true, false):
+		out = (m as MeshInstance3D).mesh
+		break
+	n.free()
+	return out
+
+# ---- walls and roofs -------------------------------------------------------------------------------------------
+
+## Horizontal logs stacked into a wall. `along_x` walls run along x, else along z. Collision is one box.
+static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true, tint: Color = Color(0.46, 0.3, 0.17)) -> void:
+	var rows := int(ceil((height - from_y) / (LOG_R * 1.9)))
+	for i in rows:
+		var y := from_y + LOG_R + i * LOG_R * 1.9
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = LOG_R
+		cm.bottom_radius = LOG_R
+		cm.height = length + 0.25
+		cm.radial_segments = 8
+		cm.rings = 1
+		mi.mesh = cm
+		var shade := 0.88 + 0.12 * float(i % 3) / 2.0
+		mi.material_override = mat(tint * shade)
+		mi.position = Vector3(centre.x, y, centre.z)
+		if along_x:
+			mi.rotation_degrees.z = 90.0
+		else:
+			mi.rotation_degrees.x = 90.0
+		parent.add_child(mi)
+	if solid:
+		var size := Vector3(length, height - from_y, 0.34) if along_x else Vector3(0.34, height - from_y, length)
+		box(parent, Vector3(centre.x, from_y + (height - from_y) * 0.5, centre.z), size, Color.WHITE, true, false)
+
+static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3(0, 0, 1))
+	for v: Vector3 in [Vector3(-hw, 0, 0), Vector3(hw, 0, 0), Vector3(0, rise, 0)]:
+		st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := mat(col)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.position = Vector3(0, y, z)
+	parent.add_child(mi)
+
+## A pitched roof with its ridge along x: two slabs with snow on top, and gable walls at both ends.
+static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wood: Color, wall_col: Color, deg: float = 24.0) -> void:
+	var th := deg_to_rad(deg)
+	var run := depth_z * 0.5 + 0.5
+	var rise := tan(th) * run
+	var length := run / cos(th) + 0.15
+	for sgn in [-1.0, 1.0]:
+		var slab := Node3D.new()
+		slab.position = Vector3(0, base_y + rise * 0.5, sgn * run * 0.5)
+		slab.rotation.x = th if sgn > 0.0 else -th
+		parent.add_child(slab)
+		var wood_mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(width_x + 0.9, 0.16, length)
+		wood_mi.mesh = bm
+		wood_mi.material_override = mat(wood)
+		slab.add_child(wood_mi)
+		var snow_mi := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(width_x + 0.8, 0.22, length - 0.1)
+		snow_mi.mesh = sm
+		snow_mi.position.y = 0.17
+		snow_mi.material_override = mat(Color(0.95, 0.97, 1.0), 0.8)
+		slab.add_child(snow_mi)
+	gable(parent, base_y - 0.02, depth_z * 0.5 - 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
+	gable(parent, base_y - 0.02, -depth_z * 0.5 + 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
+
+static func glow(parent: Node, pos: Vector3, size: Vector2) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(size.x, size.y, 0.06)
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.2, 0.15, 0.08)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.7, 0.35)
+	m.emission_energy_multiplier = 1.4
+	mi.material_override = m
+	mi.position = pos
+	parent.add_child(mi)
+
+static func sign_text(parent: Node, text: String, pos: Vector3, size: int = 72) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = size
+	l.pixel_size = 0.012
+	l.modulate = Color(0.98, 0.93, 0.8)
+	l.outline_modulate = Color(0.12, 0.08, 0.05)
+	l.outline_size = 14
+	l.position = pos
+	parent.add_child(l)
+
+## A walk-in building built facing +z (the door side), then turned by `yaw`. opts: h, porch, awning (Color), chimney, steeple, pumps.
+static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, title: String, roof_col: Color, opts: Dictionary = {}) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var h: float = opts.get("h", 3.0)
+	var wall_tint: Color = opts.get("tint", Color(0.46, 0.3, 0.17))
+	box(root, Vector3(0, 0.05, 0), Vector3(size.x + 0.4, 0.1, size.y + 0.4), Color(0.3, 0.2, 0.12))
+	log_wall(root, Vector3(0, 0, -hz), size.x, true, h, 0.0, true, wall_tint)
+	log_wall(root, Vector3(-hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
+	log_wall(root, Vector3(hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
+	var door := 1.6
+	var seg := (size.x - door) * 0.5
+	log_wall(root, Vector3(-(door * 0.5 + seg * 0.5), 0, hz), seg, true, h, 0.0, true, wall_tint)
+	log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, hz), seg, true, h, 0.0, true, wall_tint)
+	log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
+	roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
+	glow(root, Vector3(-hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
+	glow(root, Vector3(hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
+	if title != "":
+		sign_text(root, title, Vector3(0, h + 1.35, hz + 0.3))
+	if opts.get("chimney", true):
+		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.38, 0.34, 0.32), false)
+	if opts.get("porch", false):
+		box(root, Vector3(0, 0.18, hz + 1.3), Vector3(size.x * 0.8, 0.12, 2.4), Color(0.4, 0.28, 0.18))
+		box(root, Vector3(-size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+		box(root, Vector3(size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+		box(root, Vector3(0, 2.75, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.15, 2.8), Color(0.3, 0.2, 0.12), false)
+		box(root, Vector3(0, 2.92, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.18, 2.8), Color(0.95, 0.97, 1.0), false)
+	if opts.has("awning"):
+		var ac: Color = opts["awning"]
+		for i in 8:
+			var c := ac if i % 2 == 0 else Color(0.95, 0.93, 0.88)
+			var st := box(root, Vector3(-hx * 0.7 + (i + 0.5) * (size.x * 1.4 / 8.0) * 0.5, 2.55 - 0.04, hz + 0.75), Vector3(size.x * 1.4 / 8.0 * 0.5, 0.08, 1.5), c, false)
+			st.rotation_degrees.x = 12.0
+	if opts.get("steeple", false):
+		box(root, Vector3(0, h + 2.4, -hz * 0.4), Vector3(1.6, 2.4, 1.6), Color(0.42, 0.3, 0.2), false)
+		cyl(root, Vector3(0, h + 4.9, -hz * 0.4), 1.25, 2.6, Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.0, 4)
+	if opts.get("pumps", false):
+		box(root, Vector3(0, 0.04, hz + 3.2), Vector3(size.x, 0.08, 5.5), Color(0.5, 0.5, 0.52), false)
+		for sx in [-1.2, 1.2]:
+			box(root, Vector3(sx, 0.75, hz + 3.6), Vector3(0.55, 1.5, 0.45), Color(0.7, 0.15, 0.12))
+			box(root, Vector3(sx, 1.55, hz + 3.6), Vector3(0.6, 0.12, 0.5), Color(0.95, 0.9, 0.85), false)
+	return root
+
+# ---- fences and small props -------------------------------------------------------------------------------------
+
+static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(0.4, 0.28, 0.17)) -> void:
+	var d := b - a
+	var len := d.length()
+	if len < 0.5:
+		return
+	var yaw := atan2(d.x, d.z)
+	var n := maxi(1, int(round(len / 2.4)))
+	for i in n + 1:
+		var p := a + d * (float(i) / float(n))
+		box(parent, p + Vector3(0, 0.55, 0), Vector3(0.14, 1.1, 0.14), col, false)
+		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.96, 0.98, 1.0), false)
+		snow.rotation.y = yaw
+	for hgt in [0.45, 0.85]:
+		var r := box(parent, (a + b) * 0.5 + Vector3(0, hgt, 0), Vector3(0.07, 0.09, len), col, false)
+		r.rotation.y = yaw
+	var wall := box(parent, (a + b) * 0.5 + Vector3(0, 0.55, 0), Vector3(0.12, 1.1, len), Color.WHITE, true, false)
+	wall.rotation.y = yaw
+
+## A fence around a rectangle on flat ground, with a gate gap on one side (0 none, 1 +z, 2 -z, 3 +x, 4 -x), `gate` metres wide.
+static func fence_rect(parent: Node, centre: Vector3, size: Vector2, gate_side: int = 0, gate: float = 3.0, col: Color = Color(0.4, 0.28, 0.17)) -> void:
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var c := centre
+	var corners := [Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz), Vector3(hx, 0, hz), Vector3(-hx, 0, hz)]
+	var sides := [2, 3, 1, 4]            ## north, east, south, west
+	for i in 4:
+		var a: Vector3 = corners[i]
+		var b: Vector3 = corners[(i + 1) % 4]
+		if sides[i] == gate_side:
+			var mid := (a + b) * 0.5
+			var dir := (b - a).normalized()
+			fence_line(parent, c + a, c + mid - dir * gate * 0.5, col)
+			fence_line(parent, c + mid + dir * gate * 0.5, c + b, col)
+		else:
+			fence_line(parent, c + a, c + b, col)
+
+static func snow_pile(parent: Node, pos: Vector3, radius: float, height: float) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = 10
+	sm.rings = 5
+	mi.mesh = sm
+	mi.material_override = mat(Color(0.96, 0.98, 1.0), 0.85)
+	mi.position = pos + Vector3(0, height * 0.25, 0)
+	mi.scale = Vector3(1.0, height / (radius * 2.0) * 1.6, 1.0)
+	parent.add_child(mi)
+
+static func barrel(parent: Node, pos: Vector3, col: Color = Color(0.42, 0.3, 0.2)) -> void:
+	var b := StaticBody3D.new()
+	b.position = pos
+	cyl(b, Vector3(0, 0.45, 0), 0.32, 0.9, col, Vector3.ZERO, -1.0, 10)
+	cyl(b, Vector3(0, 0.62, 0), 0.335, 0.06, Color(0.2, 0.2, 0.22))
+	cyl(b, Vector3(0, 0.28, 0), 0.335, 0.06, Color(0.2, 0.2, 0.22))
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = 0.32
+	sh.height = 0.9
+	cs.shape = sh
+	cs.position.y = 0.45
+	b.add_child(cs)
+	parent.add_child(b)
+	snow_pile(parent, pos + Vector3(0, 0.82, 0), 0.3, 0.12)
+
+static func crate(parent: Node, pos: Vector3, size: float = 0.7, yaw: float = 0.0) -> void:
+	var b := box(parent, pos + Vector3(0, size * 0.5, 0), Vector3(size, size, size), Color(0.52, 0.4, 0.24))
+	b.rotation.y = yaw
+	var top := box(parent, pos + Vector3(0, size + 0.03, 0), Vector3(size * 0.95, 0.06, size * 0.95), Color(0.95, 0.97, 1.0), false)
+	top.rotation.y = yaw
+
+## A stack of cut logs lying side by side in rows (a woodpile). Axis runs along `yaw`.
+static func log_stack(parent: Node, pos: Vector3, yaw: float, length: float, rows: int, width: int) -> void:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	for r in rows:
+		var n := width - r
+		for k in n:
+			var x := (k - (n - 1) * 0.5) * 0.36
+			cyl(root, Vector3(x, 0.17 + r * 0.31, 0), 0.17, length, Color(0.42, 0.28, 0.16) * (0.9 + 0.1 * float((k + r) % 3)), Vector3(90, 0, 0), -1.0, 7)
+	box(root, Vector3(0, rows * 0.31 + 0.13, 0), Vector3(width * 0.36, 0.1, length), Color(0.95, 0.97, 1.0), false)
+	box(root, Vector3(0, rows * 0.15, 0), Vector3(width * 0.36, rows * 0.31, length), Color.WHITE, true, false)
+
+static func trash_bag(parent: Node, pos: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.32
+	sm.height = 0.56
+	sm.radial_segments = 8
+	sm.rings = 4
+	mi.mesh = sm
+	mi.material_override = mat(Color(0.08, 0.08, 0.1), 0.5)
+	mi.position = pos + Vector3(0, 0.25, 0)
+	parent.add_child(mi)
+	snow_pile(parent, pos + Vector3(0, 0.42, 0), 0.24, 0.1)
+
+## An old bicycle lying against something, with snow drifted over most of it.
+static func bicycle(parent: Node, pos: Vector3, yaw: float) -> void:
+	var root := Node3D.new()
+	root.position = pos + Vector3(0, 0.28, 0)
+	root.rotation.y = yaw
+	root.rotation.x = deg_to_rad(68.0)       ## lying on its side, nearly flat
+	parent.add_child(root)
+	var rust := Color(0.45, 0.2, 0.12)
+	for wx in [-0.55, 0.55]:
+		var w := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.26
+		tm.outer_radius = 0.3
+		tm.rings = 14
+		tm.ring_segments = 6
+		w.mesh = tm
+		w.material_override = mat(Color(0.12, 0.12, 0.13))
+		w.position = Vector3(wx, 0, 0)
+		w.rotation_degrees.x = 90.0
+		root.add_child(w)
+	var top := box(root, Vector3(0, 0.2, 0), Vector3(1.0, 0.045, 0.045), rust, false)
+	top.rotation_degrees.z = -6.0
+	var down := box(root, Vector3(0.05, 0.0, 0), Vector3(0.75, 0.045, 0.045), rust, false)
+	down.rotation_degrees.z = 38.0
+	box(root, Vector3(-0.5, 0.12, 0), Vector3(0.045, 0.5, 0.045), rust, false).rotation_degrees.z = 20.0
+	box(root, Vector3(0.52, 0.2, 0), Vector3(0.045, 0.55, 0.045), rust, false).rotation_degrees.z = -12.0
+	box(root, Vector3(0.5, 0.48, 0), Vector3(0.05, 0.05, 0.5), Color(0.1, 0.1, 0.1), false)
+	box(root, Vector3(-0.55, 0.38, 0), Vector3(0.28, 0.06, 0.12), Color(0.1, 0.1, 0.1), false)
+	snow_pile(parent, pos + Vector3(0.0, 0.0, 0.0), 0.8, 0.5)
+	snow_pile(parent, pos + Vector3(0.45, 0.0, 0.1), 0.5, 0.35)
+
+static func pickup(parent: Node, pos: Vector3, yaw: float, col: Color) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var body := box(root, Vector3(0, 0.85, 0), Vector3(1.9, 0.8, 4.6), col)
+	box(root, Vector3(0, 1.55, 0.7), Vector3(1.8, 0.85, 1.7), col.lightened(0.05))
+	box(root, Vector3(0, 1.57, 1.57), Vector3(1.6, 0.55, 0.05), Color(0.35, 0.45, 0.55), false)
+	box(root, Vector3(0, 1.96, 0.7), Vector3(1.85, 0.1, 1.75), Color(0.95, 0.97, 1.0), false)
+	box(root, Vector3(0, 1.3, -1.5), Vector3(1.7, 0.1, 1.9), Color(0.95, 0.97, 1.0), false)
+	for sx in [-0.95, 0.95]:
+		for sz in [-1.4, 1.5]:
+			cyl(root, Vector3(sx, 0.4, sz), 0.4, 0.28, Color(0.08, 0.08, 0.09), Vector3(0, 0, 90))
+	box(root, Vector3(0, 0.75, 2.33), Vector3(1.9, 0.3, 0.1), Color(0.3, 0.3, 0.33), false)
+	body.add_to_group("pickup")
+	return root
+
+static func well(parent: Node, pos: Vector3) -> void:
+	var root := Node3D.new()
+	root.position = pos
+	parent.add_child(root)
+	for i in 10:
+		var a := TAU * i / 10.0
+		var s := box(root, Vector3(cos(a) * 1.0, 0.45, sin(a) * 1.0), Vector3(0.6, 0.9, 0.5), Color(0.45, 0.45, 0.47))
+		s.rotation.y = -a
+	cyl(root, Vector3(0, 0.6, 0), 0.85, 0.05, Color(0.04, 0.07, 0.12))
+	for sx in [-1.0, 1.0]:
+		box(root, Vector3(sx, 1.6, 0), Vector3(0.18, 1.8, 0.18), Color(0.35, 0.24, 0.15), false)
+	var r1 := box(root, Vector3(-0.55, 2.7, 0), Vector3(1.6, 0.12, 1.5), Color(0.3, 0.2, 0.12), false)
+	r1.rotation_degrees.z = 28.0
+	var r2 := box(root, Vector3(0.55, 2.7, 0), Vector3(1.6, 0.12, 1.5), Color(0.3, 0.2, 0.12), false)
+	r2.rotation_degrees.z = -28.0
+	snow_pile(root, Vector3(-0.55, 2.82, 0), 0.7, 0.22)
+
+static func lamp_post(parent: Node, pos: Vector3, with_light: bool = false) -> void:
+	var m := model(parent, "res://assets/veil/Street_Props/SP_Lamp_Commercial.glb", pos, 0.0, 1.0)
+	if m == null:
+		box(parent, pos + Vector3(0, 2.0, 0), Vector3(0.14, 4.0, 0.14), Color(0.15, 0.15, 0.17), false)
+	glow(parent, pos + Vector3(0, 3.9, 0), Vector2(0.4, 0.3))
+	if with_light:
+		var l := OmniLight3D.new()
+		l.position = pos + Vector3(0, 3.6, 0)
+		l.light_color = Color(1.0, 0.78, 0.5)
+		l.light_energy = 1.1
+		l.omni_range = 12.0
+		parent.add_child(l)
+
+static func silo(parent: Node, pos: Vector3) -> void:
+	cyl(parent, pos + Vector3(0, 4.0, 0), 1.7, 8.0, Color(0.55, 0.22, 0.17), Vector3.ZERO, -1.0, 12)
+	cyl(parent, pos + Vector3(0, 8.4, 0), 1.75, 1.0, Color(0.72, 0.74, 0.76), Vector3.ZERO, 0.0, 12)
+	var c := StaticBody3D.new()
+	c.position = pos + Vector3(0, 4.0, 0)
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = 1.7
+	sh.height = 8.0
+	cs.shape = sh
+	c.add_child(cs)
+	parent.add_child(c)
+
+## A small farm windmill whose blades turn slowly.
+static func windmill(parent: Node, pos: Vector3) -> void:
+	cyl(parent, pos + Vector3(0, 4.5, 0), 0.25, 9.0, Color(0.4, 0.28, 0.18), Vector3.ZERO, 0.6, 6)
+	cyl(parent, pos + Vector3(0, 4.5, 0), 1.2, 9.0, Color(0.38, 0.27, 0.17), Vector3.ZERO, 0.3, 4)
+	var hub := Node3D.new()
+	hub.position = pos + Vector3(0, 9.2, 0.7)
+	parent.add_child(hub)
+	for i in 6:
+		var arm := Node3D.new()
+		arm.rotation_degrees.z = i * 60.0
+		hub.add_child(arm)
+		box(arm, Vector3(0, 1.4, 0), Vector3(0.55, 2.4, 0.06), Color(0.8, 0.78, 0.7), false)
+	var tw := hub.create_tween()
+	tw.set_loops()
+	tw.tween_property(hub, "rotation_degrees:z", 360.0, 14.0).from(0.0)

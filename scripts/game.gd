@@ -1,25 +1,27 @@
 extends Node3D
-## Timberline prototype, "cozy realistic" look: a big snowy mountain valley with a log cabin (furnace, bed, food), a winding road down to a small
-## town, and a thick tall pine forest. Trees are drawn as one MultiMesh (thousands of them); only the ones near the player get a collider so they
-## can be chopped. Everything is built in code so the scene stays a single node. The numbers live in Survival.
+## Timberline prototype, "cozy realistic" look. The cabin sits high on the mountain in a fenced yard; a switchback road drops to the town of
+## Pinecrest in the valley (see TownBuilder); pines fill the slopes. Trees are drawn as a few MultiMeshes (thousands of them); only the ones near
+## the player get a collider so they can be chopped. Everything is built in code so the scene stays a single node. The numbers live in Survival.
 
-const WORLD := 600.0
+const WORLD := 800.0
 const STEP := 3.0
-const PLATEAU := 14.0
+const PLATEAU := 20.0
+const H_TOP := 48.0                      ## the cabin's height above the valley floor
 const CABIN_HALF := Vector2(3.0, 2.5)
 const CABIN_H := 2.6
 const AXE_DAMAGE := 25.0
 const AXE_COST := 8.0
 const LOG_CAP := 2
-const TREE_TRIES := 16000
-const TREE_SPACING := 5.5
+const TREE_TRIES := 30000
+const TREE_SPACING := 6.0
 const ACTIVE_NEAR := 38.0
 const ACTIVE_FAR := 52.0
-const LIMIT := 265.0
-const MAP_RADIUS := 70.0
-const TOWN := Vector2(22, 200)
-const ROAD: Array[Vector2] = [Vector2(0, 4), Vector2(0, 20), Vector2(-18, 45), Vector2(-28, 75), Vector2(-12, 105), Vector2(14, 125), Vector2(32, 150), Vector2(30, 175), Vector2(22, 198)]
-const STREET: Array[Vector2] = [Vector2(-30, 200), Vector2(75, 200)]
+const LIMIT := 365.0
+const MAP_RADIUS := 80.0
+const TOWN := Vector2(30, 225)
+const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(40, 42), Vector2(62, 64), Vector2(25, 88), Vector2(-30, 100), Vector2(-58, 124), Vector2(-25, 148), Vector2(20, 162), Vector2(44, 178), Vector2(30, 189)]
+const SOUTH: Array[Vector2] = [Vector2(30, 261), Vector2(30, 320)]
+const TOWN_HALF := Vector2(140.0, 85.0)
 
 var s: Survival = Survival.new()
 var player: FirstPerson
@@ -27,6 +29,8 @@ var hud: Hud
 var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
+var cabin_y: float = 0.0
+var cabin_root: Node3D
 var furnace: StaticBody3D
 var furnace_light: OmniLight3D
 var furnace_mat: StandardMaterial3D
@@ -38,18 +42,23 @@ var logs_carried: int = 0
 var noise: FastNoiseLite
 var noise2: FastNoiseLite
 var rng := RandomNumberGenerator.new()
-var tree_mesh: ArrayMesh
+var loop_world: Array[Vector2] = []
+var tree_meshes: Array[ArrayMesh] = []       ## 0 spruce, 1 slim pine, 2 dead snag
 var tree_mat: StandardMaterial3D
-var mm: MultiMesh
+var mms: Array[MultiMesh] = []
 var tree_pos: PackedVector3Array = PackedVector3Array()
 var tree_scale: PackedFloat32Array = PackedFloat32Array()
 var tree_yaw: PackedFloat32Array = PackedFloat32Array()
+var tree_kind: PackedByteArray = PackedByteArray()       ## 0 spruce, 1 slim, 2 young spruce, 3 snag
+var tree_slot: PackedInt32Array = PackedInt32Array()     ## which MultiMesh holds it
+var tree_idx: PackedInt32Array = PackedInt32Array()      ## its instance number in that MultiMesh
 var tree_alive: PackedByteArray = PackedByteArray()
+var slot_count: PackedInt32Array = PackedInt32Array([0, 0, 0])
 var active: Dictionary = {}             ## tree index -> its collider, for trees near the player
 var refresh_t: float = 0.0
 var mm_cam: Camera3D
 var mm_vp: SubViewport
-var shops: Array[String] = []
+var shops: Array = []
 var boundary_cd: float = 0.0
 var landmarks: Array = []
 
@@ -61,12 +70,21 @@ func _ready() -> void:
 	noise2 = FastNoiseLite.new()
 	noise2.seed = 21
 	noise2.frequency = 0.006
+	for p in TownBuilder.loop_points():
+		loop_world.append(Vector2(TOWN.x + p.x, TOWN.y + p.y))
 	_build_environment()
 	_build_terrain()
 	_build_roads()
+	cabin_y = height_at(0.0, 0.0)
 	_build_cabin()
-	_build_town()
+	_build_cabin_yard()
+	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops)
+	landmarks = [
+		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
+		{"pos": TOWN, "col": Color(0.5, 0.85, 1.0), "name": "Town"},
+	]
 	_build_forest()
+	_build_scatter()
 	_build_player()
 	_build_minimap()
 	_build_hud()
@@ -85,16 +103,21 @@ func _dist_poly(p: Vector2, pts: Array[Vector2]) -> float:
 	return best
 
 func road_distance(p: Vector2) -> float:
-	return minf(_dist_poly(p, ROAD), _dist_poly(p, STREET))
+	return minf(minf(_dist_poly(p, ROAD), _dist_poly(p, loop_world)), _dist_poly(p, SOUTH))
+
+func in_town(p: Vector2, margin: float = 0.0) -> bool:
+	return absf(p.x - TOWN.x) < TOWN_HALF.x + margin and absf(p.y - TOWN.y) < TOWN_HALF.y + margin
 
 func height_at(x: float, z: float) -> float:
 	var p := Vector2(x, z)
+	var base := H_TOP * (1.0 - smoothstep(24.0, 200.0, z)) + 70.0 * (1.0 - smoothstep(-170.0, -40.0, z))
 	var b := smoothstep(PLATEAU, PLATEAU + 26.0, p.length())
-	var bt := smoothstep(40.0, 78.0, p.distance_to(TOWN))
+	var d := Vector2(maxf(absf(x - TOWN.x) - TOWN_HALF.x, 0.0), maxf(absf(z - TOWN.y) - TOWN_HALF.y, 0.0)).length()
+	var bt := smoothstep(0.0, 40.0, d)
 	var br := smoothstep(4.0, 24.0, road_distance(p))
 	var amp := b * bt * br
-	var h := noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
-	var far := smoothstep(232.0, 292.0, maxf(absf(x), absf(z)))
+	var h := base + noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
+	var far := smoothstep(332.0, 392.0, maxf(absf(x), absf(z)))
 	h += far * far * 75.0 * (0.6 + 0.4 * noise2.get_noise_2d(x + 100.0, z))
 	return h
 
@@ -176,42 +199,45 @@ func _build_terrain() -> void:
 	body.add_child(cs)
 	add_child(body)
 
+func _road_strip(pts: Array[Vector2], w: float, mat: StandardMaterial3D) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var left: Array[Vector3] = []
+	var right: Array[Vector3] = []
+	var samples: Array[Vector2] = []
+	for i in pts.size() - 1:
+		var seg := pts[i + 1] - pts[i]
+		var cnt := maxi(1, int(seg.length() / 3.0))
+		for k in cnt:
+			samples.append(pts[i] + seg * (float(k) / float(cnt)))
+	samples.append(pts[pts.size() - 1])
+	for i in samples.size():
+		var prev := samples[maxi(i - 1, 0)]
+		var next := samples[mini(i + 1, samples.size() - 1)]
+		var dir := (next - prev).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var c := samples[i]
+		var l := c + perp * w
+		var r := c - perp * w
+		left.append(Vector3(l.x, height_at(l.x, l.y) + 0.07, l.y))
+		right.append(Vector3(r.x, height_at(r.x, r.y) + 0.07, r.y))
+	st.set_normal(Vector3.UP)
+	for i in left.size() - 1:
+		for v: Vector3 in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]]:
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	add_child(mi)
+
 func _build_roads() -> void:
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.46, 0.44, 0.45)
+	mat.albedo_color = Color(0.5, 0.46, 0.44)
 	mat.roughness = 1.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	for pts: Array[Vector2] in [ROAD, STREET]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var w := 3.2 if pts == ROAD else 4.5
-		var left: Array[Vector3] = []
-		var right: Array[Vector3] = []
-		var samples: Array[Vector2] = []
-		for i in pts.size() - 1:
-			var seg := pts[i + 1] - pts[i]
-			var cnt := maxi(1, int(seg.length() / 3.0))
-			for k in cnt:
-				samples.append(pts[i] + seg * (float(k) / float(cnt)))
-		samples.append(pts[pts.size() - 1])
-		for i in samples.size():
-			var prev := samples[maxi(i - 1, 0)]
-			var next := samples[mini(i + 1, samples.size() - 1)]
-			var dir := (next - prev).normalized()
-			var perp := Vector2(-dir.y, dir.x)
-			var c := samples[i]
-			var l := c + perp * w
-			var r := c - perp * w
-			left.append(Vector3(l.x, height_at(l.x, l.y) + 0.06, l.y))
-			right.append(Vector3(r.x, height_at(r.x, r.y) + 0.06, r.y))
-		st.set_normal(Vector3.UP)
-		for i in left.size() - 1:
-			for v: Vector3 in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]]:
-				st.add_vertex(v)
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		mi.material_override = mat
-		add_child(mi)
+	_road_strip(ROAD, 3.4, mat)
+	_road_strip(loop_world, 4.2, mat)
+	_road_strip(SOUTH, 3.4, mat)
 
 # ---- sky and light -----------------------------------------------------------------------------------------------
 
@@ -226,7 +252,7 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
 	env.fog_enabled = true
-	env.fog_density = 0.011
+	env.fog_density = 0.0075
 	env.fog_sky_affect = 0.25
 	env.glow_enabled = true
 	env.glow_intensity = 0.5
@@ -262,132 +288,30 @@ func _update_sky() -> void:
 	env.ambient_light_energy = lerpf(0.35, 1.0, k)
 	sun.light_energy = lerpf(0.05, 1.25, clampf(d * 1.6, 0.0, 1.0))
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.95, 0.88), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
-	## low winter sun: long shadows. Night: a pale moon light from the other side.
 	sun.rotation_degrees.x = -(6.0 + 34.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
 
-# ---- cabin -----------------------------------------------------------------------------------------------------------
-
-func _mat(c: Color, rough: float = 0.9) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = rough
-	return m
-
-func _box(parent: Node, pos: Vector3, size: Vector3, col: Color, solid: bool = true, shown: bool = true) -> StaticBody3D:
-	var b := StaticBody3D.new()
-	b.position = pos
-	if shown:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = size
-		mi.mesh = bm
-		mi.material_override = _mat(col)
-		b.add_child(mi)
-	if solid:
-		var cs := CollisionShape3D.new()
-		var sh := BoxShape3D.new()
-		sh.size = size
-		cs.shape = sh
-		b.add_child(cs)
-	parent.add_child(b)
-	return b
-
-## Horizontal logs stacked to make a wall. `along_x` walls run along x, else along z. Collision is one box.
-func _log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true) -> void:
-	var r := 0.17
-	var rows := int(ceil((height - from_y) / (r * 1.9)))
-	for i in rows:
-		var y := from_y + r + i * r * 1.9
-		var mi := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = r
-		cm.bottom_radius = r
-		cm.height = length + 0.25
-		cm.radial_segments = 8
-		cm.rings = 1
-		mi.mesh = cm
-		var shade := 0.88 + 0.12 * float(i % 3) / 2.0
-		mi.material_override = _mat(Color(0.46, 0.3, 0.17) * shade)
-		mi.position = Vector3(centre.x, y, centre.z)
-		if along_x:
-			mi.rotation_degrees.z = 90.0
-		else:
-			mi.rotation_degrees.x = 90.0
-		parent.add_child(mi)
-	if solid:
-		var size := Vector3(length, height - from_y, 0.34) if along_x else Vector3(0.34, height - from_y, length)
-		_box(parent, Vector3(centre.x, from_y + (height - from_y) * 0.5, centre.z), size, Color.WHITE, true, false)
-
-func _gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_normal(Vector3(0, 0, 1))
-	for v: Vector3 in [Vector3(-hw, 0, 0), Vector3(hw, 0, 0), Vector3(0, rise, 0)]:
-		st.add_vertex(v)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := _mat(col)
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = m
-	mi.position = Vector3(0, y, z)
-	parent.add_child(mi)
-
-## A pitched roof with its ridge along x: two slabs and a layer of snow on top, plus gable walls at both ends.
-func _roof(parent: Node, base_y: float, width_x: float, depth_z: float, wood: Color, wall_col: Color) -> void:
-	var th := deg_to_rad(24.0)
-	var run := depth_z * 0.5 + 0.5
-	var rise := tan(th) * run
-	var length := run / cos(th) + 0.15
-	for sgn in [-1.0, 1.0]:
-		var slab := Node3D.new()
-		slab.position = Vector3(0, base_y + rise * 0.5, sgn * run * 0.5)
-		slab.rotation.x = th if sgn > 0.0 else -th
-		parent.add_child(slab)
-		var wood_mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(width_x + 0.9, 0.16, length)
-		wood_mi.mesh = bm
-		wood_mi.material_override = _mat(wood)
-		slab.add_child(wood_mi)
-		var snow_mi := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(width_x + 0.8, 0.22, length - 0.1)
-		snow_mi.mesh = sm
-		snow_mi.position.y = 0.17
-		snow_mi.material_override = _mat(Color(0.95, 0.97, 1.0), 0.8)
-		slab.add_child(snow_mi)
-	_gable(parent, base_y - 0.02, depth_z * 0.5 - 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
-	_gable(parent, base_y - 0.02, -depth_z * 0.5 + 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
-
-func _glow(parent: Node, pos: Vector3, size: Vector2) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(size.x, size.y, 0.06)
-	mi.mesh = bm
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.2, 0.15, 0.08)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.7, 0.35)
-	m.emission_energy_multiplier = 1.4
-	mi.material_override = m
-	mi.position = pos
-	parent.add_child(mi)
+# ---- the cabin and its yard -----------------------------------------------------------------------------------------
 
 func _build_cabin() -> void:
+	cabin_root = Node3D.new()
+	cabin_root.name = "Cabin"
+	cabin_root.position = Vector3(0, cabin_y, 0)
+	add_child(cabin_root)
+	var r := cabin_root
 	var cx := CABIN_HALF.x
 	var cz := CABIN_HALF.y
-	_box(self, Vector3(0, 0.05, 0), Vector3(cx * 2 + 0.6, 0.1, cz * 2 + 0.6), Color(0.3, 0.2, 0.12))
-	_log_wall(self, Vector3(0, 0, -cz), cx * 2, true, CABIN_H)
-	_log_wall(self, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H)
-	_log_wall(self, Vector3(cx, 0, 0), cz * 2, false, CABIN_H)
+	Kit.box(r, Vector3(0, 0.05, 0), Vector3(cx * 2 + 0.6, 0.1, cz * 2 + 0.6), Color(0.3, 0.2, 0.12))
+	Kit.log_wall(r, Vector3(0, 0, -cz), cx * 2, true, CABIN_H)
+	Kit.log_wall(r, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H)
+	Kit.log_wall(r, Vector3(cx, 0, 0), cz * 2, false, CABIN_H)
 	var door := 1.3
 	var seg := (cx * 2 - door) * 0.5
-	_log_wall(self, Vector3(-(door * 0.5 + seg * 0.5), 0, cz), seg, true, CABIN_H)
-	_log_wall(self, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H)
-	_log_wall(self, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false)
-	_roof(self, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.4, 0.27, 0.16))
-	_box(self, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.35, 0.32, 0.3), false)
+	Kit.log_wall(r, Vector3(-(door * 0.5 + seg * 0.5), 0, cz), seg, true, CABIN_H)
+	Kit.log_wall(r, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H)
+	Kit.log_wall(r, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false)
+	Kit.roof(r, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.4, 0.27, 0.16))
+	Kit.box(r, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.35, 0.32, 0.3), false)
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
 	smoke.amount = 40
@@ -412,16 +336,16 @@ func _build_cabin() -> void:
 	sq.material = sm
 	smoke.mesh = sq
 	smoke.emitting = false
-	add_child(smoke)
-	_glow(self, Vector3(-2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
-	_glow(self, Vector3(2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
+	r.add_child(smoke)
+	Kit.glow(r, Vector3(-2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
+	Kit.glow(r, Vector3(2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 2.2, cz + 0.6)
 	lamp.light_color = Color(1.0, 0.75, 0.45)
 	lamp.light_energy = 1.2
 	lamp.omni_range = 7.0
-	add_child(lamp)
-	furnace = _box(self, Vector3(-2.2, 0.55, -1.7), Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18))
+	r.add_child(lamp)
+	furnace = Kit.box(r, Vector3(-2.2, 0.55, -1.7), Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18))
 	furnace.add_to_group("furnace")
 	var glow := MeshInstance3D.new()
 	var gm := BoxMesh.new()
@@ -441,85 +365,66 @@ func _build_cabin() -> void:
 	furnace_light.omni_range = 7.0
 	furnace_light.light_energy = 0.0
 	furnace.add_child(furnace_light)
-	bed = _box(self, Vector3(2.0, 0.35, -1.4), Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22))
+	bed = Kit.box(r, Vector3(2.0, 0.35, -1.4), Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22))
 	bed.add_to_group("bed")
-	food = _box(self, Vector3(2.4, 0.3, 1.5), Vector3(0.6, 0.5, 0.6), Color(0.6, 0.5, 0.3))
+	food = Kit.box(r, Vector3(2.4, 0.3, 1.5), Vector3(0.6, 0.5, 0.6), Color(0.6, 0.5, 0.3))
 	food.add_to_group("food")
-	_box(self, Vector3(-1.9, 0.45, 1.3), Vector3(1.0, 0.07, 0.7), Color(0.3, 0.2, 0.12))
-	_box(self, Vector3(-1.9, 0.22, 1.3), Vector3(0.9, 0.4, 0.6), Color(0.3, 0.2, 0.12), false)
+	Kit.box(r, Vector3(-1.9, 0.45, 1.3), Vector3(1.0, 0.07, 0.7), Color(0.3, 0.2, 0.12))
+	Kit.box(r, Vector3(-1.9, 0.22, 1.3), Vector3(0.9, 0.4, 0.6), Color(0.3, 0.2, 0.12), false)
 
-# ---- town ------------------------------------------------------------------------------------------------------------
-
-func _sign(parent: Node, text: String, pos: Vector3, facing_pos_z: bool) -> void:
-	var l := Label3D.new()
-	l.text = text
-	l.font_size = 72
-	l.pixel_size = 0.012
-	l.modulate = Color(0.98, 0.93, 0.8)
-	l.outline_modulate = Color(0.12, 0.08, 0.05)
-	l.outline_size = 14
-	l.position = pos
-	l.rotation_degrees.y = 0.0 if facing_pos_z else 180.0
-	parent.add_child(l)
-
-## A walk-in building: log walls, a door gap on the street side, a pitched snowy roof and a sign. `door_south` is the +z side.
-func _building(center: Vector2, size: Vector2, door_south: bool, title: String, roof_col: Color) -> void:
-	var root := Node3D.new()
-	var gy := height_at(center.x, center.y)
-	root.position = Vector3(center.x, gy, center.y)
-	add_child(root)
-	var hx := size.x * 0.5
-	var hz := size.y * 0.5
-	var h := 3.0
-	var sgn := 1.0 if door_south else -1.0
-	_box(root, Vector3(0, 0.05, 0), Vector3(size.x + 0.4, 0.1, size.y + 0.4), Color(0.3, 0.2, 0.12))
-	_log_wall(root, Vector3(0, 0, -sgn * hz), size.x, true, h)
-	_log_wall(root, Vector3(-hx, 0, 0), size.y, false, h)
-	_log_wall(root, Vector3(hx, 0, 0), size.y, false, h)
-	var door := 1.6
-	var seg := (size.x - door) * 0.5
-	_log_wall(root, Vector3(-(door * 0.5 + seg * 0.5), 0, sgn * hz), seg, true, h)
-	_log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, sgn * hz), seg, true, h)
-	_log_wall(root, Vector3(0, 0, sgn * hz), door, true, h, 2.2, false)
-	_roof(root, h, size.x, size.y, roof_col.darkened(0.3), Color(0.4, 0.27, 0.16))
-	_glow(root, Vector3(-hx * 0.55, 1.6, sgn * (hz + 0.12)), Vector2(1.0, 0.8))
-	_glow(root, Vector3(hx * 0.55, 1.6, sgn * (hz + 0.12)), Vector2(1.0, 0.8))
-	if title != "":
-		_sign(root, title, Vector3(0, h + 1.35, sgn * (hz + 0.3)), door_south)
-		shops.append(title)
-	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(0, 2.4, sgn * (hz + 0.8))
-	lamp.light_color = Color(1.0, 0.75, 0.45)
-	lamp.light_energy = 0.9
-	lamp.omni_range = 8.0
-	root.add_child(lamp)
-
-func _build_town() -> void:
-	_building(Vector2(2, 190), Vector2(11, 8), true, "DINER", Color(0.7, 0.25, 0.2))
-	_building(Vector2(16, 190), Vector2(8, 7), true, "TOOLS & SAWS", Color(0.3, 0.38, 0.5))
-	_building(Vector2(28, 190), Vector2(8, 7), true, "CLOTHING", Color(0.5, 0.3, 0.45))
-	_building(Vector2(40, 190), Vector2(9, 7), true, "FURNITURE", Color(0.62, 0.45, 0.2))
-	_building(Vector2(6, 211), Vector2(7, 6), false, "", Color(0.4, 0.45, 0.35))
-	_building(Vector2(20, 211), Vector2(7, 6), false, "", Color(0.5, 0.4, 0.35))
-	_building(Vector2(34, 211), Vector2(7, 6), false, "", Color(0.35, 0.4, 0.5))
-	_building(Vector2(48, 211), Vector2(7, 6), false, "", Color(0.45, 0.35, 0.3))
-	landmarks = [
-		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
-		{"pos": TOWN, "col": Color(0.5, 0.85, 1.0), "name": "Town"},
-	]
+## The fenced yard around the cabin: a driveway, a woodpile, stumps and logs from the chopped trees, trash, an old bicycle under the snow.
+func _build_cabin_yard() -> void:
+	var r := cabin_root
+	Kit.fence_rect(r, Vector3(0, 0, 0), Vector2(26, 24), 1, 4.5)
+	Kit.box(r, Vector3(0, 0.075, 7.6), Vector3(4.6, 0.04, 9.6), Color(0.5, 0.48, 0.48), false)
+	# woodpile along the back fence and by the cabin wall
+	Kit.log_stack(r, Vector3(0, 0, -10.3), PI * 0.5, 9.0, 4, 6)
+	Kit.log_stack(r, Vector3(-8.2, 0, -7.6), 0.0, 3.6, 3, 4)
+	Kit.log_stack(r, Vector3(5.0, 0, -4.6), 0.0, 2.6, 2, 3)
+	# stumps of trees already cut, a chopping block, logs on the ground
+	for p in [Vector3(-8.5, 0, 0.5), Vector3(-9.8, 0, 6.0), Vector3(8.5, 0, -7.5), Vector3(10.2, 0, 2.5), Vector3(-4.5, 0, 9.0), Vector3(6.5, 0, 8.5)]:
+		Kit.model(r, "res://assets/world/WLD_QD_stump.glb", p, p.x * 0.7, 1.3)
+	Kit.model(r, "res://assets/world/WLD_QD_stump.glb", Vector3(-5.0, 0, 3.8), 0.0, 1.0)
+	for p in [Vector3(-8.0, 0, 3.2), Vector3(9.0, 0, 5.5), Vector3(-2.5, 0, 9.8)]:
+		Kit.model(r, "res://assets/world/WLD_QD_log.glb", p, p.z * 0.8, 1.6)
+	# trash, bins and the bicycle
+	Kit.model(r, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", Vector3(10.2, 0, 9.4), 0.4)
+	Kit.model(r, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", Vector3(11.4, 0, 8.4), 0.9)
+	Kit.trash_bag(r, Vector3(9.4, 0, 10.4))
+	Kit.trash_bag(r, Vector3(8.7, 0, 9.7))
+	Kit.crate(r, Vector3(-10.8, 0, -4.6), 0.8, 0.2)
+	Kit.barrel(r, Vector3(5.4, 0, 2.2))
+	Kit.barrel(r, Vector3(6.2, 0, 1.4), Color(0.2, 0.2, 0.24))
+	Kit.bicycle(r, Vector3(-11.3, 0, 8.0), 1.5)
+	# snow drifted against the walls
+	for p in [Vector3(-3.6, 0, 2.2), Vector3(3.6, 0, 3.0), Vector3(-3.6, 0, -2.8), Vector3(3.8, 0, -3.4), Vector3(0, 0, -3.5)]:
+		Kit.snow_pile(r, p, 1.1, 0.6)
+	# a yard light by the gate and a mailbox
+	Kit.lamp_post(r, Vector3(3.2, 0, 11.3), false)
+	Kit.box(r, Vector3(-3.2, 0.6, 12.6), Vector3(0.12, 1.2, 0.12), Color(0.3, 0.2, 0.12), false)
+	Kit.box(r, Vector3(-3.2, 1.3, 12.6), Vector3(0.4, 0.3, 0.55), Color(0.2, 0.3, 0.45), false)
 
 # ---- forest ------------------------------------------------------------------------------------------------------------
 
-func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color, outward: bool = true) -> void:
 	var n := (b - a).cross(c - a)
-	var mid := (a + b + c) / 3.0
-	if n.dot(Vector3(mid.x, 0.0, mid.z)) < 0.0:
-		var t := b
+	if outward:
+		var mid := (a + b + c) / 3.0
+		if n.dot(Vector3(mid.x, 0.0, mid.z)) < 0.0:
+			var t := b
+			b = c
+			c = t
+			var tc := cb
+			cb = cc
+			cc = tc
+			n = -n
+	elif n.y > 0.0:
+		var t2 := b
 		b = c
-		c = t
-		var tc := cb
+		c = t2
+		var tc2 := cb
 		cb = cc
-		cc = tc
+		cc = tc2
 		n = -n
 	n = n.normalized()
 	st.set_normal(n)
@@ -530,11 +435,12 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Co
 	st.set_color(cc)
 	st.add_vertex(c)
 
-func _make_tree_mesh() -> void:
+## A conifer: a tapering trunk and tiers of drooping branches, each closed underneath so the crown is never hollow from below.
+func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trunk_h: float, seed_v: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r := RandomNumberGenerator.new()
-	r.seed = 5
+	r.seed = seed_v
 	var bark_a := Color(0.28, 0.19, 0.12)
 	var bark_b := Color(0.2, 0.13, 0.09)
 	var sides := 7
@@ -543,37 +449,76 @@ func _make_tree_mesh() -> void:
 		var a1 := TAU * (i + 1) / sides
 		var p0 := Vector3(cos(a0), 0, sin(a0))
 		var p1 := Vector3(cos(a1), 0, sin(a1))
-		var y0 := -0.4
-		var y1 := 13.6
-		var r0 := 0.42
-		var r1 := 0.1
-		_tri(st, p0 * r0 + Vector3(0, y0, 0), p1 * r0 + Vector3(0, y0, 0), p0 * r1 + Vector3(0, y1, 0), bark_b, bark_b, bark_a)
-		_tri(st, p1 * r0 + Vector3(0, y0, 0), p1 * r1 + Vector3(0, y1, 0), p0 * r1 + Vector3(0, y1, 0), bark_b, bark_a, bark_a)
-	var tiers := 8
+		var ya := -0.4
+		var yb := trunk_h
+		var ra := 0.42
+		var rb := 0.1
+		_tri(st, p0 * ra + Vector3(0, ya, 0), p1 * ra + Vector3(0, ya, 0), p0 * rb + Vector3(0, yb, 0), bark_b, bark_b, bark_a)
+		_tri(st, p1 * ra + Vector3(0, ya, 0), p1 * rb + Vector3(0, yb, 0), p0 * rb + Vector3(0, yb, 0), bark_b, bark_a, bark_a)
 	for k in tiers:
 		var f := float(k) / float(tiers - 1)
-		var y := 3.2 + f * 9.3
-		var rad := lerpf(3.0, 0.7, pow(f, 0.85))
+		var y := lerpf(y0, y1, f)
+		var rad := lerpf(rad0, rad1, pow(f, 0.85))
 		var apex_y := y + lerpf(3.2, 1.8, f)
 		var green := Color(0.05, 0.17, 0.1).lerp(Color(0.1, 0.27, 0.16), r.randf())
 		var tip := green.lerp(Color(0.86, 0.92, 0.94), lerpf(0.45, 0.8, f))
 		var ring := green.lerp(Color(0.86, 0.92, 0.94), 0.12)
+		var under := green.darkened(0.45)
 		var pts: Array[Vector3] = []
 		for i in 9:
 			var a := TAU * i / 9.0 + r.randf_range(-0.12, 0.12)
 			var rr := rad * r.randf_range(0.78, 1.15)
 			pts.append(Vector3(cos(a) * rr, y - rad * 0.28 + r.randf_range(-0.2, 0.15), sin(a) * rr))
 		var apex := Vector3(0, apex_y, 0)
+		var belly := Vector3(0, y - rad * 0.28 + 0.5, 0)
 		for i in 9:
 			_tri(st, pts[i], pts[(i + 1) % 9], apex, ring, ring, tip)
-	tree_mesh = st.commit()
+			_tri(st, pts[i], pts[(i + 1) % 9], belly, under, under, under.darkened(0.2), false)
+	var mesh := st.commit()
+	return mesh
+
+func _make_snag() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark_a := Color(0.34, 0.27, 0.2)
+	var bark_b := Color(0.22, 0.17, 0.13)
+	var sides := 6
+	for i in sides:
+		var a0 := TAU * i / sides
+		var a1 := TAU * (i + 1) / sides
+		var p0 := Vector3(cos(a0), 0, sin(a0))
+		var p1 := Vector3(cos(a1), 0, sin(a1))
+		_tri(st, p0 * 0.4 + Vector3(0, -0.4, 0), p1 * 0.4 + Vector3(0, -0.4, 0), p0 * 0.12 + Vector3(0, 11.5, 0), bark_b, bark_b, bark_a)
+		_tri(st, p1 * 0.4 + Vector3(0, -0.4, 0), p1 * 0.12 + Vector3(0, 11.5, 0), p0 * 0.12 + Vector3(0, 11.5, 0), bark_b, bark_a, bark_a)
+	for k in 6:
+		var y := 3.0 + k * 1.4
+		var a := k * 2.4
+		var dir := Vector3(cos(a), 0.5, sin(a)).normalized()
+		var base := Vector3(0, y, 0)
+		var tip := base + dir * (1.8 - k * 0.15)
+		var side := dir.cross(Vector3.UP).normalized() * 0.1
+		_tri(st, base + side, base - side, tip, bark_b, bark_b, bark_a)
+		_tri(st, base + Vector3(0, 0.1, 0), base - Vector3(0, 0.1, 0), tip, bark_b, bark_b, bark_a)
+	return st.commit()
+
+func _make_tree_meshes() -> void:
+	tree_meshes.append(_make_pine(8, 3.0, 0.7, 3.2, 12.5, 13.6, 5))
+	tree_meshes.append(_make_pine(10, 1.9, 0.5, 4.0, 15.5, 16.5, 9))
+	tree_meshes.append(_make_snag())
 	tree_mat = StandardMaterial3D.new()
 	tree_mat.vertex_color_use_as_albedo = true
 	tree_mat.roughness = 0.95
 	tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
+func _forest_ok(p: Vector2) -> bool:
+	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
+		return false
+	if in_town(p, 8.0):
+		return false
+	return road_distance(p) > 7.0
+
 func _build_forest() -> void:
-	_make_tree_mesh()
+	_make_tree_meshes()
 	var grid := {}
 	var cell := TREE_SPACING
 	var limit := WORLD * 0.5 - 12.0
@@ -581,7 +526,7 @@ func _build_forest() -> void:
 		var x := rng.randf_range(-limit, limit)
 		var z := rng.randf_range(-limit, limit)
 		var p := Vector2(x, z)
-		if p.length() < 17.0 or p.distance_to(TOWN) < 44.0 or road_distance(p) < 6.0:
+		if not _forest_ok(p):
 			continue
 		var gx := int(floor(x / cell))
 		var gz := int(floor(z / cell))
@@ -605,26 +550,95 @@ func _build_forest() -> void:
 			grid[kk] = []
 		(grid[kk] as Array).append(p)
 		var h := height_at(x, z)
-		if h > 42.0:
+		if h > 150.0:
 			continue
+		var roll := rng.randf()
+		var kind := 0
+		var sc := rng.randf_range(0.85, 1.35)
+		if roll > 0.92:
+			kind = 3
+			sc = rng.randf_range(0.9, 1.3)
+		elif roll > 0.8:
+			kind = 2
+			sc = rng.randf_range(0.35, 0.6)
+		elif roll > 0.55:
+			kind = 1
+			sc = rng.randf_range(0.85, 1.3)
+		var slot := 0
+		if kind == 1:
+			slot = 1
+		elif kind == 3:
+			slot = 2
 		tree_pos.append(Vector3(x, h, z))
-		tree_scale.append(rng.randf_range(0.8, 1.35))
+		tree_scale.append(sc)
 		tree_yaw.append(rng.randf() * TAU)
+		tree_kind.append(kind)
+		tree_slot.append(slot)
+		tree_idx.append(slot_count[slot])
+		slot_count[slot] += 1
 		tree_alive.append(1)
-	mm = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = tree_mesh
-	mm.instance_count = tree_pos.size()
+	for slot in 3:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = tree_meshes[slot]
+		mm.instance_count = slot_count[slot]
+		mms.append(mm)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = tree_mat
+		add_child(mmi)
 	for i in tree_pos.size():
-		mm.set_instance_transform(i, _tree_xform(i))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = tree_mat
-	add_child(mmi)
+		mms[tree_slot[i]].set_instance_transform(tree_idx[i], _tree_xform(i))
 
 func _tree_xform(i: int) -> Transform3D:
 	var sc := tree_scale[i]
 	return Transform3D(Basis(Vector3.UP, tree_yaw[i]).scaled(Vector3(sc, sc, sc)), tree_pos[i])
+
+func _set_tree(i: int, t: Transform3D) -> void:
+	mms[tree_slot[i]].set_instance_transform(tree_idx[i], t)
+
+## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
+func _build_scatter() -> void:
+	var specs := [
+		["res://assets/world/WLD_QD_bush.glb", 260, 1.0, 1.7],
+		["res://assets/world/WLD_QD_fern.glb", 160, 0.9, 1.4],
+		["res://assets/world/WLD_QD_grass.glb", 320, 0.9, 1.5],
+		["res://assets/world/WLD_QD_mossy_stone.glb", 180, 1.2, 2.6],
+		["res://assets/world/WLD_QD_field_stone.glb", 140, 1.2, 2.4],
+		["res://assets/world/WLD_QD_stump.glb", 90, 1.0, 1.6],
+		["res://assets/world/WLD_QD_log.glb", 60, 1.2, 1.8],
+	]
+	var limit := WORLD * 0.5 - 20.0
+	for spec: Array in specs:
+		var mesh := Kit.first_mesh(spec[0])
+		if mesh == null:
+			continue
+		var count: int = spec[1]
+		var xs: Array[Transform3D] = []
+		var tries := 0
+		while xs.size() < count and tries < count * 12:
+			tries += 1
+			var x := rng.randf_range(-limit, limit)
+			var z := rng.randf_range(-limit, limit)
+			var p := Vector2(x, z)
+			if not _forest_ok(p):
+				continue
+			var h := height_at(x, z)
+			if h > 120.0:
+				continue
+			var sc := rng.randf_range(float(spec[2]), float(spec[3]))
+			xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, h - 0.05, z)))
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = xs.size()
+		for i in xs.size():
+			mm.set_instance_transform(i, xs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.visibility_range_end = 130.0
+		mmi.visibility_range_end_margin = 20.0
+		add_child(mmi)
 
 ## Gives trees close to the player a collider (so the crosshair can hit them) and drops the ones left behind.
 func _refresh_trees() -> void:
@@ -636,7 +650,21 @@ func _refresh_trees() -> void:
 		var d := p2.distance_to(Vector2(tree_pos[i].x, tree_pos[i].z))
 		if d < ACTIVE_NEAR and not active.has(i):
 			var t := ChoppableTree.new()
-			t.setup(i, tree_scale[i])
+			var kind := tree_kind[i]
+			var sc := tree_scale[i]
+			var ht := 12.0 * sc
+			var hp := 110.0 * sc
+			var lg := 3 if sc < 1.0 else 4
+			if kind == 1:
+				ht = 16.0 * sc
+			elif kind == 2:
+				hp = 70.0 * sc
+				lg = 1
+			elif kind == 3:
+				ht = 11.0 * sc
+				hp = 80.0 * sc
+				lg = 2
+			t.setup(i, ht, hp, lg)
 			t.position = tree_pos[i]
 			t.felled.connect(_on_felled)
 			t.hit.connect(_on_tree_hit)
@@ -656,10 +684,10 @@ func _on_tree_hit(tree: ChoppableTree, from: Vector3) -> void:
 	var tw := create_tween()
 	tw.tween_method(func(t: float) -> void:
 		if tree_alive[i] == 1:
-			mm.set_instance_transform(i, Transform3D(Basis(axis, sin(t * TAU * 3.0) * 0.025 * (1.0 - t)) * base.basis, base.origin)), 0.0, 1.0, 0.3)
+			_set_tree(i, Transform3D(Basis(axis, sin(t * TAU * 3.0) * 0.025 * (1.0 - t)) * base.basis, base.origin)), 0.0, 1.0, 0.3)
 	tw.tween_callback(func() -> void:
 		if tree_alive[i] == 1:
-			mm.set_instance_transform(i, base))
+			_set_tree(i, base))
 
 func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	var i := tree.index
@@ -669,11 +697,11 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	away.y = 0.0
 	away = away.normalized()
 	var base := _tree_xform(i)
-	mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), base.origin))
-	var count := 3 if tree_scale[i] < 1.0 else 4
+	_set_tree(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), base.origin))
+	var count := tree.log_count
 	tree.queue_free()
 	var fall := MeshInstance3D.new()
-	fall.mesh = tree_mesh
+	fall.mesh = tree_meshes[tree_slot[i]]
 	fall.material_override = tree_mat
 	fall.transform = base
 	add_child(fall)
@@ -701,7 +729,7 @@ func spawn_log(pos: Vector3) -> RigidBody3D:
 	cm.height = 1.2
 	cm.radial_segments = 8
 	mi.mesh = cm
-	mi.material_override = _mat(Color(0.45, 0.3, 0.18))
+	mi.material_override = Kit.mat(Color(0.45, 0.3, 0.18))
 	mi.rotation_degrees.z = 90.0
 	rb.add_child(mi)
 	var cs := CollisionShape3D.new()
@@ -718,7 +746,7 @@ func spawn_log(pos: Vector3) -> RigidBody3D:
 
 func _build_player() -> void:
 	player = FirstPerson.new()
-	player.position = Vector3(0, 0.3, 7.5)
+	player.position = Vector3(0, cabin_y + 0.4, 9.0)
 	player.survival = s
 	add_child(player)
 	player.swung.connect(func() -> void: apply_swing(_target()))
@@ -773,7 +801,7 @@ func _build_minimap() -> void:
 
 func _update_minimap() -> void:
 	var p := player.global_position
-	mm_cam.global_position = Vector3(p.x, 400.0, p.z)
+	mm_cam.global_position = Vector3(p.x, 500.0, p.z)
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -786,7 +814,7 @@ func _build_hud() -> void:
 	hud.landmarks = landmarks
 	hud.player = player
 	layer.add_child(hud)
-	hud.say("Day 1. Chop trees, haul logs to the furnace, keep warm. The town is down the road.")
+	hud.say("Day 1. Chop trees, haul logs to the furnace, keep warm. Pinecrest is down the road.")
 
 # ---- interaction -----------------------------------------------------------------------------------------------------
 
@@ -863,7 +891,7 @@ func is_warm() -> bool:
 	if not s.furnace_burning():
 		return false
 	var p := player.global_position
-	var inside := absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and p.y < 3.0
+	var inside := absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and absf(p.y - cabin_y) < 3.0
 	return inside or p.distance_to(furnace.global_position) < 3.5
 
 # ---- loop ---------------------------------------------------------------------------------------------------------------
@@ -872,7 +900,7 @@ func _physics_process(delta: float) -> void:
 	s.step(delta, is_warm())
 	if s.warmth <= 0.0:
 		s.collapse()
-		player.global_position = Vector3(0.6, 0.3, 0.0)
+		player.global_position = Vector3(0.6, cabin_y + 0.3, 0.0)
 		hud.say("You collapsed from the cold, and woke up by the bed hours later.")
 	var on := s.furnace_burning()
 	furnace_mat.emission_energy_multiplier = (1.6 + sin(Time.get_ticks_msec() * 0.02) * 0.2) if on else 0.0

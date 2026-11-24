@@ -1,0 +1,137 @@
+extends RefCounted
+class_name TownBuilder
+## Pinecrest: a loop road around a plaza with a well, shops and homes in fenced snowy plots around it, a sawmill with a log yard, a garage with
+## pumps, a chapel, a farm with a barn, silo and windmill, a frozen lake with a dock, and a creek with a bridge. Local coordinates are
+## (u east, v south) from the town centre; the loop road itself is drawn by the game from the polylines it shares with this file.
+
+const LOOP_HALF := Vector2(62.0, 36.0)
+
+## The closed loop around the plaza, in local (u, v), with cut corners.
+static func loop_points() -> Array[Vector2]:
+	return [Vector2(-52, -36), Vector2(52, -36), Vector2(62, -26), Vector2(62, 26), Vector2(52, 36), Vector2(-52, 36), Vector2(-62, 26), Vector2(-62, -26), Vector2(-52, -36)]
+
+static func _at(t: Vector2, u: float, v: float, h: Callable) -> Vector3:
+	return Vector3(t.x + u, h.call(t.x + u, t.y + v), t.y + v)
+
+## Facing yaw for a door that looks toward: 0 = +z (south), 1 = -z (north), 2 = +x (east), 3 = -x (west).
+static func _yaw(d: int) -> float:
+	match d:
+		1:
+			return PI
+		2:
+			return PI * 0.5
+		3:
+			return -PI * 0.5
+	return 0.0
+
+static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array) -> void:
+	var root := Node3D.new()
+	root.name = "Town"
+	parent.add_child(root)
+	var shop := func(u: float, v: float, size: Vector2, door: int, title: String, roof: Color, opts: Dictionary, plot: Vector2, gate: int) -> void:
+		var p := _at(t, u, v, h)
+		Kit.building(root, p, size, _yaw(door), title, roof, opts)
+		if plot != Vector2.ZERO:
+			Kit.fence_rect(root, Vector3(p.x, p.y, p.z), plot, gate)
+		if title != "":
+			shops.append(title)
+	# --- north row (doors face the loop road to the south)
+	shop.call(-32, -52, Vector2(16, 10), 0, "DINER", Color(0.7, 0.25, 0.2), {"porch": true, "h": 3.4}, Vector2(26, 20), 1)
+	shop.call(30, -52, Vector2(18, 10), 0, "SAWMILL", Color(0.4, 0.34, 0.3), {"h": 3.6, "tint": Color(0.5, 0.36, 0.22)}, Vector2.ZERO, 0)
+	# --- south row (doors face north)
+	shop.call(-38, 52, Vector2(9, 7), 1, "CLOTHING", Color(0.5, 0.3, 0.45), {"awning": Color(0.78, 0.2, 0.2)}, Vector2(18, 16), 2)
+	shop.call(2, 52, Vector2(10, 8), 1, "FURNITURE", Color(0.62, 0.45, 0.2), {"awning": Color(0.3, 0.55, 0.35)}, Vector2(18, 16), 2)
+	shop.call(42, 52, Vector2(7, 6), 1, "", Color(0.4, 0.45, 0.35), {}, Vector2(14, 14), 2)
+	# --- west and east edges
+	shop.call(-86, 0, Vector2(12, 10), 2, "TOOLS & SAWS", Color(0.3, 0.38, 0.5), {"pumps": true, "h": 3.4, "tint": Color(0.42, 0.34, 0.26)}, Vector2.ZERO, 0)
+	shop.call(86, 0, Vector2(8, 10), 3, "", Color(0.35, 0.35, 0.4), {"steeple": true, "h": 3.4}, Vector2(20, 22), 3)
+	# --- homes inside the loop, facing the plaza
+	shop.call(-47, 0, Vector2(8, 8), 2, "", Color(0.45, 0.35, 0.3), {}, Vector2(14, 16), 2)
+	shop.call(47, 0, Vector2(8, 8), 3, "", Color(0.35, 0.4, 0.5), {}, Vector2(14, 16), 3)
+	# --- a lakeside cabin
+	shop.call(-100, -30, Vector2(8, 7), 2, "", Color(0.4, 0.45, 0.35), {}, Vector2(14, 14), 2)
+	# --- the farm in the north east
+	var barn := _at(t, 106, -66, h)
+	Kit.building(root, barn, Vector2(14, 10), 0.0, "", Color(0.45, 0.18, 0.14), {"h": 4.6, "tint": Color(0.5, 0.2, 0.15), "chimney": false})
+	Kit.silo(root, _at(t, 120, -66, h))
+	Kit.windmill(root, _at(t, 92, -76, h))
+	Kit.fence_rect(root, _at(t, 108, -62, h), Vector2(52, 36), 1, 5.0)
+	for i in 4:
+		Kit.crate(root, _at(t, 96 + i * 1.1, -50, h), 0.9, 0.2 * i)
+	# --- plaza: paving, well, lamps, benches
+	var plaza := _at(t, 0, 0, h)
+	Kit.box(root, plaza + Vector3(0, 0.06, 0), Vector3(36, 0.12, 22), Color(0.58, 0.58, 0.6), false)
+	Kit.box(root, plaza + Vector3(0, 0.14, 0), Vector3(34.4, 0.05, 20.4), Color(0.88, 0.9, 0.95), false)
+	Kit.well(root, plaza)
+	for sx in [-16.0, 16.0]:
+		for sz in [-9.0, 9.0]:
+			Kit.lamp_post(root, plaza + Vector3(sx, 0.1, sz), sx > 0.0 and sz < 0.0)
+	Kit.model(root, "res://assets/veil/Street_Props/SP_Bench_Wood.glb", plaza + Vector3(-7, 0.1, 8.5), PI)
+	Kit.model(root, "res://assets/veil/Street_Props/SP_Bench_Wood.glb", plaza + Vector3(7, 0.1, -8.5), 0.0)
+	Kit.model(root, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", plaza + Vector3(12, 0.1, 8.5), 0.0)
+	# --- the sawmill yard: stacked logs, a chopping block, barrels
+	var sy := _at(t, 56, -52, h)
+	Kit.log_stack(root, sy + Vector3(0, 0, -3), PI * 0.5, 5.5, 4, 5)
+	Kit.log_stack(root, sy + Vector3(0, 0, 3), PI * 0.5, 5.5, 3, 4)
+	Kit.log_stack(root, _at(t, 30, -62, h), 0.0, 6.0, 4, 6)
+	Kit.fence_rect(root, _at(t, 49, -52, h), Vector2(34, 28), 1, 6.0)
+	for i in 3:
+		Kit.barrel(root, _at(t, 42 + i * 0.8, -45, h))
+	Kit.model(root, "res://assets/world/WLD_QD_stump.glb", _at(t, 62, -45, h), 0.5, 1.4)
+	# --- diner: parked pickup, log pile, a bin, barrels
+	Kit.pickup(root, _at(t, -14, -43, h), PI * 0.5, Color(0.55, 0.2, 0.15))
+	Kit.log_stack(root, _at(t, -46, -52, h), PI * 0.5, 2.8, 3, 4)
+	Kit.barrel(root, _at(t, -22, -45, h))
+	Kit.model(root, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", _at(t, -40, -45, h), 0.3)
+	# --- garage: another truck by the pumps
+	Kit.pickup(root, _at(t, -72, 6, h), 0.0, Color(0.2, 0.3, 0.45))
+	Kit.barrel(root, _at(t, -93, 7, h), Color(0.2, 0.2, 0.24))
+	Kit.barrel(root, _at(t, -93, -7, h), Color(0.5, 0.15, 0.12))
+	# --- street trash and old things
+	Kit.trash_bag(root, _at(t, -54, 44, h))
+	Kit.trash_bag(root, _at(t, -53, 44.8, h))
+	Kit.bicycle(root, _at(t, 20, 44, h), 0.6)
+	Kit.crate(root, _at(t, 12, 44, h), 0.8, 0.3)
+	Kit.barrel(root, _at(t, 34, 44, h))
+	Kit.crate(root, _at(t, 70, -4, h), 0.8)
+		# --- lamp posts along the loop and at the entry
+	for p in [Vector2(-40, -31), Vector2(40, -31), Vector2(-40, 31), Vector2(40, 31)]:
+		Kit.lamp_post(root, _at(t, p.x, p.y, h), false)
+	# --- sign at the entry road (comes in from the north)
+	var sp := _at(t, -6, -42, h)
+	Kit.box(root, sp + Vector3(-2.2, 1.3, 0), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+	Kit.box(root, sp + Vector3(2.2, 1.3, 0), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+	Kit.box(root, sp + Vector3(0, 2.1, 0), Vector3(5.0, 1.0, 0.15), Color(0.3, 0.2, 0.12), false)
+	var lbl := Node3D.new()
+	lbl.position = sp + Vector3(0, 2.1, -0.12)
+	lbl.rotation.y = PI
+	root.add_child(lbl)
+	Kit.sign_text(lbl, "PINECREST", Vector3.ZERO, 80)
+	# --- frozen lake with a dock, a rowboat and rocks
+	var lake := _at(t, -128, -66, h)
+	Kit.cyl(root, lake + Vector3(0, 0.05, 0), 30.0, 0.1, Color(0.62, 0.76, 0.86), Vector3.ZERO, -1.0, 28)
+	Kit.cyl(root, lake + Vector3(0, 0.11, 0), 20.0, 0.1, Color(0.16, 0.28, 0.4), Vector3.ZERO, -1.0, 24)
+	for i in 18:
+		var a := TAU * i / 18.0
+		var rp := _at(t, -128 + cos(a) * 31.0, -66 + sin(a) * 31.0, h)
+		Kit.model(root, "res://assets/world/WLD_QD_field_stone.glb", rp, a * 3.0, 1.5 + 0.8 * float(i % 3))
+	var dock := _at(t, -100, -66, h)
+	Kit.box(root, dock + Vector3(-5, 0.35, 0), Vector3(11, 0.15, 2.2), Color(0.42, 0.3, 0.2), false)
+	for i in 4:
+		Kit.box(root, dock + Vector3(-9 + i * 2.6, 0.17, 1.0), Vector3(0.22, 0.4, 0.22), Color(0.3, 0.2, 0.13), false)
+		Kit.box(root, dock + Vector3(-9 + i * 2.6, 0.17, -1.0), Vector3(0.22, 0.4, 0.22), Color(0.3, 0.2, 0.13), false)
+	var boat := Kit.box(root, _at(t, -108, -71, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)
+	boat.rotation.y = 0.4
+	Kit.snow_pile(root, _at(t, -108, -71, h) + Vector3(0, 0.4, 0), 1.0, 0.25)
+	# --- creek and a bridge on the south road
+	var creek := _at(t, 0, 80, h)
+	Kit.box(root, creek + Vector3(0, 0.05, 0), Vector3(240, 0.1, 7.0), Color(0.15, 0.27, 0.38), false)
+	Kit.box(root, creek + Vector3(0, 0.12, 0), Vector3(240, 0.06, 4.6), Color(0.45, 0.6, 0.72), false)
+	var br := _at(t, 0, 80, h)
+	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 9.0), Color(0.42, 0.3, 0.2))
+	for sx in [-2.5, 2.5]:
+		Kit.box(root, br + Vector3(sx, 0.95, 0), Vector3(0.14, 0.9, 9.0), Color(0.34, 0.23, 0.15), false)
+		Kit.box(root, br + Vector3(sx, 0.6, 0), Vector3(0.1, 0.1, 9.0), Color(0.34, 0.23, 0.15), false)
+	# --- piles of snow against walls and street corners
+	for p in [Vector2(-30, -45), Vector2(-44, 44), Vector2(8, 44), Vector2(46, 45), Vector2(-52, 4), Vector2(52, -4), Vector2(26, -45), Vector2(60, -45)]:
+		Kit.snow_pile(root, _at(t, p.x, p.y, h), 1.4, 0.7)
