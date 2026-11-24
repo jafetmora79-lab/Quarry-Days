@@ -11,6 +11,9 @@ const DRAG := 1.4
 const STEER_RATE := 0.95
 const ROAD_LIMIT := 4.3
 const GRAVITY := 25.0
+const TANK := 40.0                         ## litres
+const FUEL_PER_M := 0.006                  ## litres per metre driven under throttle
+const BED_CAP := 24                        ## logs the bed holds
 
 var game: Node3D
 var v: float = 0.0                         ## forward speed, m/s (negative: reversing)
@@ -21,6 +24,11 @@ var model: Node3D
 var wheels: Array[Node3D] = []
 var lights: Array[SpotLight3D] = []
 var glow_mat: StandardMaterial3D
+var fuel: float = 25.0
+var out_of_fuel: bool = false
+var speed_mult: float = 1.0                ## storms slow it
+var bed_logs: int = 0
+var bed_vis: Node3D
 
 func _ready() -> void:
 	add_to_group("truck")
@@ -80,6 +88,11 @@ func _build_model() -> void:
 		_pm(model, Vector3(sx, 1.3, 1.65), Vector3(0.08, 0.5, 1.9), paint)
 	_pm(model, Vector3(0, 1.3, 0.72), Vector3(1.84, 0.5, 0.08), paint)
 	_pm(model, Vector3(0, 1.3, 2.6), Vector3(1.84, 0.5, 0.08), paint)
+	bed_vis = Node3D.new()
+	bed_vis.position = Vector3(0, 1.05, 1.65)
+	bed_vis.visible = false
+	model.add_child(bed_vis)
+	_pm(bed_vis, Vector3(0, 0.25, 0), Vector3(1.6, 0.5, 1.7), Color(0.42, 0.28, 0.16))
 	_pm(model, Vector3(0, 0.55, -2.45), Vector3(2.0, 0.2, 0.2), Color(0.55, 0.55, 0.58))
 	_pm(model, Vector3(0, 0.55, 2.7), Vector3(2.0, 0.2, 0.2), Color(0.55, 0.55, 0.58))
 	_pq(model, Vector3(0, 2.05, -0.3), Vector2(1.9, 1.7), snow, Vector3(-90, 0, 0), 0.9)
@@ -137,6 +150,12 @@ func _build_model() -> void:
 	wheel.rotation_degrees.x = 65.0
 	model.add_child(wheel)
 
+## The logs in the bed: the pile in the back grows with them.
+func set_bed(n: int) -> void:
+	bed_logs = clampi(n, 0, BED_CAP)
+	bed_vis.visible = bed_logs > 0
+	bed_vis.scale = Vector3(1.0, maxf(0.2, float(bed_logs) / float(BED_CAP)), 1.0)
+
 func set_lights(on: bool) -> void:
 	for l in lights:
 		l.light_energy = 3.0 if on else 0.0
@@ -160,11 +179,19 @@ func _physics_process(delta: float) -> void:
 
 ## One step of driving. throttle -1..1, steer -1 (right)..1 (left), brake on/off.
 func drive(dt: float, th: float, st: float, br: bool) -> void:
+	if fuel <= 0.0 and th > 0.05:
+		th = 0.0
+		out_of_fuel = true                   ## the engine coughs and dies
+	elif fuel > 0.0:
+		out_of_fuel = false
+	var cap := MAX_SPEED * speed_mult
+	if v > cap:
+		v = move_toward(v, cap, 3.0 * dt)
 	if th > 0.05:
 		if v < -0.2:
 			v = move_toward(v, 0.0, BRAKE * dt)
 		else:
-			v = minf(v + ACCEL * th * dt, MAX_SPEED)
+			v = minf(v + ACCEL * th * dt, cap)
 	elif th < -0.05:
 		if v > 0.2:
 			v = move_toward(v, 0.0, BRAKE * dt)
@@ -187,6 +214,8 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 	var real := get_real_velocity()
 	if absf(v) > 1.0 and Vector2(real.x, real.z).length() < absf(v) * 0.45:
 		v = move_toward(v, 0.0, 30.0 * dt)      ## ran into something
+	if th > 0.05:
+		fuel = maxf(0.0, fuel - absf(v) * dt * FUEL_PER_M)
 	_clamp_to_road()
 	_tilt(dt)
 	for w in wheels:

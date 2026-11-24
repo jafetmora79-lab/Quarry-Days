@@ -23,7 +23,7 @@ const ACTIVE_FAR := 52.0
 const LIMIT := 565.0
 const MAP_RADIUS := 80.0
 const TOWN := Vector2(30, 425)
-const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(40, 42), Vector2(62, 64), Vector2(25, 88), Vector2(-30, 100), Vector2(-58, 124), Vector2(-25, 148), Vector2(20, 162), Vector2(44, 178), Vector2(30, 189), Vector2(60, 215), Vector2(20, 250), Vector2(-10, 285), Vector2(35, 320), Vector2(60, 352), Vector2(30, 389)]
+const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(60, 34), Vector2(120, 40), Vector2(135, 50), Vector2(130, 62), Vector2(60, 72), Vector2(-40, 70), Vector2(-110, 76), Vector2(-125, 88), Vector2(-118, 100), Vector2(-40, 104), Vector2(50, 100), Vector2(115, 108), Vector2(128, 120), Vector2(120, 132), Vector2(50, 136), Vector2(-40, 132), Vector2(-105, 140), Vector2(-118, 152), Vector2(-108, 164), Vector2(-30, 168), Vector2(60, 164), Vector2(110, 172), Vector2(122, 184), Vector2(100, 198), Vector2(70, 214), Vector2(20, 250), Vector2(-10, 285), Vector2(35, 320), Vector2(60, 352), Vector2(30, 389)]
 const SOUTH: Array[Vector2] = [Vector2(30, 461), Vector2(30, 520)]
 const TOWN_HALF := Vector2(182.0, 106.0)
 
@@ -51,6 +51,12 @@ var save_path: String = "user://timberline_save.json"
 var fresh: bool = false                  ## set TIMBERLINE_FRESH=1 to ignore and never write saves (tests, screenshots)
 var autosave_t: float = 0.0
 var rescue_t: float = 0.0
+var storm: float = 0.0                   ## how stormy it is now, 0..1, eased
+var weather_kind: String = "clear"
+var warned_day: int = -1
+var warned_fuel_t: float = 0.0
+var storm_snow: CPUParticles3D
+var aim_pos: Vector3 = Vector3.INF       ## where the crosshair hits
 var truck: Truck
 var driving: bool = false
 var look_yaw: float = 0.0
@@ -143,21 +149,43 @@ func _dist_poly(p: Vector2, pts: Array[Vector2]) -> float:
 		best = minf(best, p.distance_to(a + ab * t))
 	return best
 
+## (distance to the nearest road, x and z of that nearest point).
+func _road_probe(p: Vector2) -> Vector3:
+	var best := Vector3(1e9, 0.0, 0.0)
+	for pts: Array[Vector2] in [ROAD, loop_world, SOUTH]:
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var ab := pts[i + 1] - a
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+			var q := a + ab * t
+			var d := p.distance_to(q)
+			if d < best.x:
+				best = Vector3(d, q.x, q.y)
+	return best
+
 func road_distance(p: Vector2) -> float:
-	return minf(minf(_dist_poly(p, ROAD), _dist_poly(p, loop_world)), _dist_poly(p, SOUTH))
+	return _road_probe(p).x
 
 func in_town(p: Vector2, margin: float = 0.0) -> bool:
 	return absf(p.x - TOWN.x) < TOWN_HALF.x + margin and absf(p.y - TOWN.y) < TOWN_HALF.y + margin
 
+## The big shape of the land: the mountain behind the cabin, the long slope down, the flat valley with the town. Flat inside the town.
+func _base_h(x: float, z: float) -> float:
+	var base := H_TOP * (1.0 - smoothstep(24.0, 200.0, z)) + 70.0 * (1.0 - smoothstep(-170.0, -40.0, z))
+	var d := Vector2(maxf(absf(x - TOWN.x) - TOWN_HALF.x, 0.0), maxf(absf(z - TOWN.y) - TOWN_HALF.y, 0.0)).length()
+	return base * smoothstep(0.0, 40.0, d)
+
 func height_at(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	var base := H_TOP * (1.0 - smoothstep(24.0, 200.0, z)) + 70.0 * (1.0 - smoothstep(-170.0, -40.0, z))
 	var b := smoothstep(PLATEAU, PLATEAU + 26.0, p.length())
 	var d := Vector2(maxf(absf(x - TOWN.x) - TOWN_HALF.x, 0.0), maxf(absf(z - TOWN.y) - TOWN_HALF.y, 0.0)).length()
 	var bt := smoothstep(0.0, 40.0, d)
-	var br := smoothstep(4.0, 24.0, road_distance(p))
+	var probe := _road_probe(p)
+	var br := smoothstep(4.0, 24.0, probe.x)
 	var amp := b * bt * br
-	var h := base * bt + noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
+	var h := _base_h(x, z) + noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
+	## the road bed is cut into the hillside: level across, following the slope along its line
+	h = lerpf(h, _base_h(probe.y, probe.z), 1.0 - smoothstep(5.0, 18.0, probe.x))
 	var far := smoothstep(WORLD * 0.5 - 68.0, WORLD * 0.5 - 8.0, maxf(absf(x), absf(z)))
 	h += far * far * 75.0 * (0.6 + 0.4 * noise2.get_noise_2d(x + 100.0, z))
 	return h
@@ -314,7 +342,7 @@ func _build_environment() -> void:
 func _update_sky() -> void:
 	var d := s.daylight()
 	var t := s.time_of_day()
-	var dusk := maxf(1.0 - clampf(absf(t - Survival.SUNRISE) / 80.0, 0.0, 1.0), 1.0 - clampf(absf(t - Survival.SUNSET) / 80.0, 0.0, 1.0))
+	var dusk := maxf(1.0 - clampf(absf(t - s.sunrise()) / 80.0, 0.0, 1.0), 1.0 - clampf(absf(t - s.sunset()) / 80.0, 0.0, 1.0))
 	var day_top := Color(0.32, 0.5, 0.78)
 	var day_hor := Color(0.78, 0.85, 0.93)
 	var night_top := Color(0.015, 0.025, 0.06)
@@ -322,6 +350,8 @@ func _update_sky() -> void:
 	var k := clampf(d * 2.0, 0.0, 1.0)
 	var top := night_top.lerp(day_top, k)
 	var hor := night_hor.lerp(day_hor, k).lerp(Color(0.95, 0.6, 0.42), dusk * 0.5)
+	top = top.lerp(Color(0.5, 0.52, 0.56) * (0.25 + 0.75 * k), storm * 0.7)
+	hor = hor.lerp(Color(0.62, 0.64, 0.68) * (0.2 + 0.8 * k), storm * 0.85)
 	sky_mat.sky_top_color = top
 	sky_mat.sky_horizon_color = hor
 	sky_mat.ground_horizon_color = hor
@@ -329,7 +359,7 @@ func _update_sky() -> void:
 	sky_mat.sun_angle_max = 18.0
 	env.fog_light_color = hor
 	env.ambient_light_energy = lerpf(0.35, 1.0, k)
-	sun.light_energy = lerpf(0.05, 1.25, clampf(d * 1.6, 0.0, 1.0))
+	sun.light_energy = lerpf(0.05, 1.25, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.95, 0.88), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 34.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
@@ -971,6 +1001,29 @@ func _build_player() -> void:
 	qm.material = sm
 	snow.mesh = qm
 	player.add_child(snow)
+	storm_snow = CPUParticles3D.new()
+	storm_snow.amount = 2400
+	storm_snow.lifetime = 2.2
+	storm_snow.local_coords = false
+	storm_snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	storm_snow.emission_box_extents = Vector3(10, 6, 10)
+	storm_snow.position = Vector3(-6, 3, 0)
+	storm_snow.direction = Vector3(1.0, -0.25, 0.25)
+	storm_snow.spread = 10.0
+	storm_snow.initial_velocity_min = 10.0
+	storm_snow.initial_velocity_max = 15.0
+	storm_snow.gravity = Vector3.ZERO
+	storm_snow.layers = 2
+	storm_snow.emitting = false
+	var sq := QuadMesh.new()
+	sq.size = Vector2(0.045, 0.045)
+	var sqm := StandardMaterial3D.new()
+	sqm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sqm.albedo_color = Color(1, 1, 1, 0.85)
+	sqm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sq.material = sqm
+	storm_snow.mesh = sq
+	player.add_child(storm_snow)
 
 ## The corner map is a real picture from above: an orthographic camera follows the player (north up) into a small viewport.
 func _build_minimap() -> void:
@@ -1029,13 +1082,21 @@ func _build_hud() -> void:
 func _target() -> Object:
 	var hit := player.look_at_thing()
 	if hit.is_empty():
+		aim_pos = Vector3.INF
 		return null
+	aim_pos = hit["position"]
 	return hit["collider"]
 
 func prompt_for(o: Object) -> String:
 	if o == null:
 		return ""
 	if o.is_in_group("truck"):
+		if truck_zone() == "bed":
+			if logs_carried > 0:
+				return "E: load logs into the bed (%d / %d)" % [truck.bed_logs, Truck.BED_CAP]
+			if truck.bed_logs > 0:
+				return "E: take logs from the bed (%d)" % truck.bed_logs
+			return "The truck bed is empty"
 		return "E: get in the truck"
 	if o.is_in_group("blockage"):
 		var bb := o as RoadBlock
@@ -1106,6 +1167,8 @@ func apply_interact(o: Object) -> String:
 	if o == null:
 		return "none"
 	if o.is_in_group("truck"):
+		if truck_zone() == "bed":
+			return _bed_logs()
 		enter_truck()
 		return "truck"
 	if o.is_in_group("log"):
@@ -1206,13 +1269,31 @@ func _on_menu_closed() -> void:
 ## What happens when a button in a shop window is pressed. Returns the message to show.
 func shop_action(shop: String, action: String) -> String:
 	var day := s.day()
+	if shop == "tools" and action == "fuel_fill":
+		if not truck_at_pumps():
+			return "Bring the truck to the pumps outside first."
+		var liters := int(Truck.TANK - truck.fuel)
+		if liters <= 0:
+			return "The tank is already full."
+		liters = mini(liters, econ.money / Economy.FUEL_PRICE)
+		if liters <= 0:
+			return "You can't afford fuel right now."
+		econ.money -= liters * Economy.FUEL_PRICE
+		truck.fuel += liters
+		return "Filled %d litres for $%d. The tank has %d L." % [liters, liters * Economy.FUEL_PRICE, int(truck.fuel)]
+	if shop == "tools" and action == "jerry":
+		if econ.money < Economy.JERRY_PRICE:
+			return "You can't afford that yet."
+		econ.money -= Economy.JERRY_PRICE
+		econ.jerry += 1
+		return "A jerry can of fuel. Press R next to the truck to pour it in. You have %d." % econ.jerry
 	if shop == "sawmill" and action == "saw_logs":
-		if logs_carried <= 0:
+		var n := mill_logs()
+		if n <= 0:
 			return "You've no logs to saw."
-		var n := logs_carried
+		_take_mill_logs(n)
 		econ.planks += n * 2
-		logs_carried = 0
-		hud.logs = 0
+		hud.logs = logs_carried
 		return "Sawed %d logs into %d planks. Your stock at the mill: %d planks." % [n, n * 2, econ.planks]
 	if shop == "sawmill":
 		var lp := econ.log_price(day)
@@ -1220,9 +1301,10 @@ func shop_action(shop: String, action: String) -> String:
 		var earned := 0
 		var sold := 0
 		if action == "sell_logs" or action == "sell_all":
-			earned += econ.mill_pay(logs_carried, lp, day)
-			sold += logs_carried
-			logs_carried = 0
+			var nl := mill_logs()
+			earned += econ.mill_pay(nl, lp, day)
+			sold += nl
+			_take_mill_logs(nl)
 		if action == "sell_pieces" or action == "sell_all":
 			earned += econ.mill_pay(firewood, pp, day)
 			sold += firewood
@@ -1382,7 +1464,7 @@ func save_game() -> bool:
 		"felled": felled,
 		"fog": fog.to_base64(),
 		"cleared": cleared_ids,
-		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y},
+		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y, "fuel": truck.fuel, "bed": truck.bed_logs},
 	}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f == null:
@@ -1429,6 +1511,8 @@ func load_game() -> bool:
 		truck.global_position = Vector3(float(tr["x"]), float(tr["y"]) + 0.3, float(tr["z"]))
 		truck.rotation.y = float(tr.get("yaw", 0.0))
 		truck.v = 0.0
+		truck.fuel = float(tr.get("fuel", truck.fuel))
+		truck.set_bed(int(tr.get("bed", 0)))
 	fog.from_base64(String(d.get("fog", "")))
 	var pl: Dictionary = d.get("player", {})
 	if pl.has("x"):
@@ -1467,6 +1551,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		open_pause()
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("refuel") and not driving and not menu_open:
+		pour_jerry()
+		return
 	if driving and not menu_open:
 		if event.is_action_pressed("interact"):
 			exit_truck()
@@ -1483,7 +1570,10 @@ func on_own_land(pos: Vector3) -> bool:
 
 func _build_property_sign() -> void:
 	var pts: Array[Vector2] = ROAD
-	var p := Vector2(-54.0, 126.0)
+	var s_at := 0.0
+	while float((road_point(s_at)["pos"] as Vector2).y) < PROPERTY_Z and s_at < 1500.0:
+		s_at += 2.0
+	var p: Vector2 = (road_point(s_at)["pos"] as Vector2) + Vector2(-6.0, 0.0)
 	var y := height_at(p.x, p.y)
 	var root := Node3D.new()
 	root.position = Vector3(p.x, y, p.y)
@@ -1514,7 +1604,7 @@ func rescue_logs() -> void:
 # ---- the truck and the storm-blocked road ----------------------------------------------------------------------------
 
 ## What the overnight storm left on the road: [id, metres down the road, kind].
-const BLOCKS := [["d1", 70.0, "drift"], ["t1", 120.0, "tree"], ["d2", 170.0, "drift"], ["d3", 260.0, "drift"], ["t2", 330.0, "tree"], ["d4", 390.0, "drift"], ["t3", 470.0, "tree"], ["d5", 520.0, "drift"], ["d6", 560.0, "drift"], ["t4", 600.0, "tree"]]
+const BLOCKS := [["d1", 100.0, "drift"], ["t1", 200.0, "tree"], ["d2", 290.0, "drift"], ["d3", 380.0, "drift"], ["t2", 480.0, "tree"], ["d4", 565.0, "drift"], ["t3", 820.0, "tree"], ["d5", 1000.0, "drift"], ["d6", 1090.0, "drift"], ["t4", 1390.0, "tree"]]
 
 ## The point `dist` metres down the cabin road, and which way the road runs there.
 func road_point(dist: float) -> Dictionary:
@@ -1544,6 +1634,19 @@ func road_nearest(p: Vector2) -> Vector2:
 				bd = d
 				best = q
 	return best
+
+func road_length() -> float:
+	var total := 0.0
+	for i in ROAD.size() - 1:
+		total += ROAD[i].distance_to(ROAD[i + 1])
+	return total
+
+## How far down the cabin road a block lies, in metres.
+func block_s(id: String) -> float:
+	for spec in BLOCKS:
+		if spec[0] == id:
+			return float(spec[1])
+	return -1.0
 
 func in_yard(p: Vector2) -> bool:
 	return absf(p.x) < 12.4 and p.y > -11.4 and p.y < 12.6
@@ -1633,6 +1736,91 @@ func sync_driver() -> void:
 	player.cam.rotation.x = look_pitch
 	player.cam.position.y = 1.62
 
+# ---- weather, fuel and the truck bed -------------------------------------------------------------------------------
+
+## Weather for the day, eased into the sky, the fog, the wind-blown snow and the cold. A blizzard warns you before it hits.
+func _update_weather(delta: float) -> void:
+	var day := s.day()
+	var minute := s.time_of_day()
+	weather_kind = Weather.kind_for_day(day)
+	var target := Weather.intensity(weather_kind, minute, day)
+	storm = move_toward(storm, target, delta * 0.12)
+	s.outside_cold = s.base_cold() * Weather.cold_factor(weather_kind, storm)
+	env.fog_density = 0.0075 + 0.06 * storm * storm
+	storm_snow.emitting = storm > 0.5
+	truck.speed_mult = 1.0 - 0.4 * clampf((storm - 0.3) / 0.7, 0.0, 1.0)
+	if Weather.is_warning(weather_kind, minute, day) and warned_day != day:
+		warned_day = day
+		hud.say("The wind is rising and the sky is darkening. A blizzard is coming. Get to shelter: the cabin or the truck.")
+	var label: String = Weather.NAMES[weather_kind]
+	if Weather.in_blizzard(weather_kind, minute, day):
+		label = "BLIZZARD"
+	elif Weather.is_warning(weather_kind, minute, day):
+		label = "Storm coming"
+	hud.weather_text = label
+	hud.forecast_text = ("Tomorrow: %s" % Weather.NAMES[Weather.forecast(day + 1)]) if econ.has("radio") else ""
+
+func mill_logs() -> int:
+	return logs_carried + (truck.bed_logs if _truck_near(25.0) else 0)
+
+## Logs for the mill come from your hands first, then from the truck's bed.
+func _take_mill_logs(n: int) -> void:
+	var from_hand := mini(n, logs_carried)
+	logs_carried -= from_hand
+	var rest := n - from_hand
+	if rest > 0:
+		truck.set_bed(truck.bed_logs - rest)
+	hud.logs = logs_carried
+
+func _truck_near(dist: float) -> bool:
+	return truck.global_position.distance_to(player.global_position) < dist
+
+func truck_zone() -> String:
+	if aim_pos == Vector3.INF:
+		return "cab"
+	var local := truck.to_local(aim_pos)
+	return "bed" if local.z > 0.7 and absf(local.x) < 1.3 else "cab"
+
+func _bed_logs() -> String:
+	if logs_carried > 0:
+		var room := Truck.BED_CAP - truck.bed_logs
+		var n := mini(room, logs_carried)
+		if n <= 0:
+			hud.say("The bed is full.")
+			return "full"
+		logs_carried -= n
+		truck.set_bed(truck.bed_logs + n)
+		hud.logs = logs_carried
+		return "loaded"
+	if truck.bed_logs > 0:
+		var take := mini(truck.bed_logs, econ.log_cap() - logs_carried)
+		if take <= 0:
+			hud.say("Your hands are full.")
+			return "full"
+		truck.set_bed(truck.bed_logs - take)
+		logs_carried += take
+		hud.logs = logs_carried
+		return "unloaded"
+	return "empty"
+
+func truck_at_pumps() -> bool:
+	return truck.global_position.distance_to(Vector3(TOWN.x - 76.0, truck.global_position.y, TOWN.y)) < 22.0
+
+## R next to the truck: pour in a jerry can (8 litres).
+func pour_jerry() -> String:
+	if econ.jerry <= 0:
+		hud.say("You have no jerry can. The pumps in Pinecrest sell them.")
+		return "none"
+	if not _truck_near(5.0):
+		return "far"
+	if truck.fuel > Truck.TANK - 1.0:
+		hud.say("The tank is already full.")
+		return "full"
+	econ.jerry -= 1
+	truck.fuel = minf(Truck.TANK, truck.fuel + 8.0)
+	hud.say("Poured in a can. The tank has %d L." % int(truck.fuel))
+	return "poured"
+
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
@@ -1662,9 +1850,14 @@ func _physics_process(delta: float) -> void:
 			boundary_cd = 4.0
 
 func _process(delta: float) -> void:
+	_update_weather(delta)
 	_update_sky()
 	truck.set_lights(s.daylight() < 0.2)
-	hud.drive_text = ("%d km/h" % int(absf(truck.v) * 3.6)) if driving else ""
+	hud.drive_text = ("%d km/h    Fuel %d L" % [int(absf(truck.v) * 3.6), int(round(truck.fuel))]) if driving else ""
+	if driving and truck.out_of_fuel and warned_fuel_t <= 0.0:
+		warned_fuel_t = 6.0
+		hud.say("Out of fuel. The engine died. Walk to the pumps in Pinecrest for a jerry can.")
+	warned_fuel_t = maxf(0.0, warned_fuel_t - delta)
 	fog_t -= delta
 	if fog_t <= 0.0:
 		fog_t = 0.4

@@ -34,16 +34,37 @@ func day() -> int:
 func time_of_day() -> float:
 	return fposmod(minutes, DAY_MIN)
 
+## How deep into winter it is, 0 on day 0 to 1 on day 30, then it stays there (the cold deepens, then plateaus).
+func winter() -> float:
+	return minf(1.0, day() / 30.0)
+
+## The days shorten: sunrise slips from 07:00 to 08:00 and sunset from 18:00 to 16:00 over the first thirty days.
+func sunrise_for_day(d: int) -> float:
+	return SUNRISE + 60.0 * minf(1.0, d / 30.0)
+
+func sunset_for_day(d: int) -> float:
+	return SUNSET - 120.0 * minf(1.0, d / 30.0)
+
+func sunrise() -> float:
+	return sunrise_for_day(day())
+
+func sunset() -> float:
+	return sunset_for_day(day())
+
+## The plain outdoor cold of the season: 1.0 early on, 1.8 from day 30. Weather multiplies it.
+func base_cold() -> float:
+	return 1.0 + 0.8 * winter()
+
 func is_night() -> bool:
 	var t := time_of_day()
-	return t < SUNRISE or t > SUNSET
+	return t < sunrise() or t > sunset()
 
-## 0 at midnight, 1 at noon, shaped for the sky.
+## 0 at night, 1 at noon, shaped for the sky.
 func daylight() -> float:
 	var t := time_of_day()
-	if t < SUNRISE or t > SUNSET:
+	if t < sunrise() or t > sunset():
 		return 0.0
-	return sin(PI * (t - SUNRISE) / (SUNSET - SUNRISE))
+	return sin(PI * (t - sunrise()) / (sunset() - sunrise()))
 
 func clock_text() -> String:
 	var t := int(time_of_day())
@@ -101,8 +122,6 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 			drain *= 1.4
 		warmth = maxf(0.0, warmth - drain)
 
-const EVENING := 1020.0                ## 17:00: you may go to bed from here
-
 var last_night_cold: bool = false      ## the fire died in the night and you woke freezing
 
 ## "" when you may sleep now, else why not: "cold" (warm up first) or "early" (not tired yet).
@@ -110,7 +129,7 @@ func can_sleep() -> String:
 	if warmth < 50.0:
 		return "cold"
 	var t := time_of_day()
-	if t >= EVENING or t < SUNRISE:
+	if t >= sunset() - 60.0 or t < sunrise():
 		return ""
 	if stamina < 30.0:
 		return ""                            ## worn out: a nap
@@ -122,10 +141,10 @@ func sleep() -> bool:
 	if can_sleep() != "":
 		return false
 	var t := time_of_day()
-	var night := t >= EVENING or t < SUNRISE
+	var night := t >= sunset() - 60.0 or t < sunrise()
 	var span := 180.0
 	if night:
-		span = (SUNRISE - t) if t < SUNRISE else DAY_MIN - t + SUNRISE
+		span = (sunrise() - t) if t < sunrise() else DAY_MIN - t + sunrise_for_day(day() + 1)
 	var left := span
 	while left > 0.0:
 		var step := minf(10.0, left)
@@ -155,7 +174,7 @@ func sleep() -> bool:
 ## Returns the minutes that passed.
 func collapse() -> float:
 	var t := time_of_day()
-	var span := (SUNRISE - t) if t < SUNRISE else DAY_MIN - t + SUNRISE
+	var span := (sunrise() - t) if t < sunrise() else DAY_MIN - t + sunrise_for_day(day() + 1)
 	if span < 360.0:
 		span += DAY_MIN
 	minutes += span

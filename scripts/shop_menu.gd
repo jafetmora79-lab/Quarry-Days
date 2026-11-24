@@ -134,7 +134,7 @@ func _refresh() -> void:
 		var day: int = game.s.day()
 		var lp := econ.log_price(day)
 		var pp := econ.piece_price(day)
-		var logs: int = game.logs_carried
+		var logs: int = game.mill_logs()
 		var pieces: int = game.firewood
 		var left := econ.mill_left(day)
 		var note := Label.new()
@@ -152,6 +152,13 @@ func _refresh() -> void:
 		var free := econ.money < Economy.BREAKFAST_PRICE
 		_row("Breakfast   $%d" % Economy.BREAKFAST_PRICE if not free else "Breakfast   (on the house today)", "Eggs, bacon, toast and coffee. Fills your belly, and keeps you warm for hours.", true, "breakfast")
 	else:
+		if shop == "tools":
+			_header("FUEL")
+			var near: bool = game.truck_at_pumps()
+			var liters: int = int(Truck.TANK - game.truck.fuel)
+			_row("Fill the truck's tank   (%d L, $%d)" % [liters, liters * Economy.FUEL_PRICE], "Park the truck by the pumps outside first." if not near else "The tank holds %d L; it has %d L." % [int(Truck.TANK), int(game.truck.fuel)], near and liters > 0 and econ.money >= Economy.FUEL_PRICE, "fuel_fill")
+			_row("Jerry can   (8 L)   $%d" % Economy.JERRY_PRICE, "Carry it and press R next to the truck to pour it in.   You have %d." % econ.jerry, econ.money >= Economy.JERRY_PRICE, "jerry")
+			_header("TOOLS")
 		var items := econ.listing(shop)
 		if items.is_empty():
 			var l := Label.new()

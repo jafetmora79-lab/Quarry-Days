@@ -17,6 +17,8 @@ var firewood: int = 0
 var firewood_cap: int = 8
 var prompt: String = ""
 var drive_text: String = ""
+var weather_text: String = ""
+var forecast_text: String = ""
 var toast: String = ""
 var toast_t: float = 0.0
 
@@ -67,7 +69,7 @@ func _draw() -> void:
 	draw_circle(ctr, RING_R + 10.0, Color(0.06, 0.06, 0.08, 0.88))
 	draw_arc(ctr, MAP_R + 1.0, 0.0, TAU, 64, Color(0.3, 0.3, 0.34), 2.0)
 	draw_arc(ctr, RING_R, 0.0, TAU, 96, NIGHT_COL, 8.0)
-	draw_arc(ctr, RING_R, _angle(Survival.SUNRISE), _angle(Survival.SUNSET), 64, DAY_COL, 8.0)
+	draw_arc(ctr, RING_R, _angle(survival.sunrise()), _angle(survival.sunset()), 64, DAY_COL, 8.0)
 	var now := _angle(survival.time_of_day())
 	var mark := ctr + Vector2(cos(now), sin(now)) * RING_R
 	var night := survival.is_night()
@@ -91,6 +93,10 @@ func _draw() -> void:
 	draw_string(font, Vector2(size.x - 210, 78), "Firewood %d / %d" % [firewood, firewood_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.95, 0.75, 0.45))
 	draw_string(font, Vector2(size.x - 210, 100), "$ %d" % money, HORIZONTAL_ALIGNMENT_RIGHT, 190, 18, Color(0.7, 0.95, 0.6))
 	draw_string(font, Vector2(size.x - 210, 120), "Planks at the mill %d" % planks, HORIZONTAL_ALIGNMENT_RIGHT, 190, 13, Color(0.85, 0.75, 0.55))
+	if weather_text != "":
+		draw_string(font, Vector2(size.x - 230, 146), weather_text, HORIZONTAL_ALIGNMENT_RIGHT, 210, 16, Color(0.8, 0.9, 1.0))
+	if forecast_text != "":
+		draw_string(font, Vector2(size.x - 230, 164), forecast_text, HORIZONTAL_ALIGNMENT_RIGHT, 210, 13, Color(0.7, 0.8, 0.9))
 	if drive_text != "":
 		draw_rect(Rect2(Vector2(c.x - 90, size.y - 74), Vector2(180, 44)), Color(0.05, 0.05, 0.07, 0.6))
 		draw_string(font, Vector2(c.x - 90, size.y - 42), drive_text, HORIZONTAL_ALIGNMENT_CENTER, 180, 26, Color(1.0, 0.9, 0.6))

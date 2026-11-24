@@ -283,7 +283,7 @@ func run() -> void:
 	g._physics_process(0.016)
 	ok(e.money < 500 and e.money >= 350, "collapsing costs some money (%d left)" % e.money)
 	ok(g.logs_carried == 1 and g.firewood == 2, "and half of what you carried")
-	ok(absf(s.time_of_day() - Survival.SUNRISE) < 1.0, "you wake at dawn: a day passed")
+	ok(absf(s.time_of_day() - s.sunrise_for_day(s.day())) < 1.0, "you wake at dawn: a day passed")
 	s.minutes = 12.0 * 60.0
 	# the shop window
 	g.open_shop("tools")
@@ -305,7 +305,7 @@ func run() -> void:
 	s.minutes = 22.0 * 60.0
 	var d0 := s.day()
 	ok(g.apply_interact(g.bed) == "slept", "sleep")
-	ok(s.day() == d0 + 1 and absf(s.time_of_day() - Survival.SUNRISE) < 1.0, "wake at sunrise the next day")
+	ok(s.day() == d0 + 1 and absf(s.time_of_day() - s.sunrise_for_day(s.day())) < 1.0, "wake at sunrise the next day")
 	# stamina limits chopping
 	s.stamina = 3.0
 	var other: ChoppableTree = null
@@ -381,7 +381,7 @@ func run() -> void:
 	ok(tpos.distance_to(road0) > 15.0, "the truck drives (%.0f m)" % tpos.distance_to(road0))
 	ok(g.road_distance(tpos) < Truck.ROAD_LIMIT + 0.5, "and stays on the road (%.2f m off the line)" % g.road_distance(tpos))
 	# leaving the road: it just slides along the edge
-	var rpt2: Dictionary = g.road_point(200.0)
+	var rpt2: Dictionary = g.road_point(250.0)
 	var road2: Vector2 = rpt2["pos"]
 	var dir2: Vector2 = rpt2["tan"]
 	g.truck.global_position = Vector3(road2.x, g.height_at(road2.x, road2.y) + 0.3, road2.y)
@@ -393,7 +393,7 @@ func run() -> void:
 	var off2: float = g.road_distance(Vector2(g.truck.global_position.x, g.truck.global_position.z))
 	ok(off2 <= Truck.ROAD_LIMIT + 0.5, "driving at the forest only slides along the road edge (%.2f)" % off2)
 	# a drift_b stops it
-	var rpt3: Dictionary = g.road_point(156.0)
+	var rpt3: Dictionary = g.road_point(g.block_s("d2") - 14.0)
 	var road3: Vector2 = rpt3["pos"]
 	var dir3: Vector2 = rpt3["tan"]
 	g.truck.global_position = Vector3(road3.x, g.height_at(road3.x, road3.y) + 0.3, road3.y)
@@ -408,6 +408,96 @@ func run() -> void:
 	g.truck.v = 0.0
 	g.exit_truck()
 	ok(not g.driving and not g.player.locked and not g.player.body_shape.disabled and not g.player.frozen, "getting out gives you your legs back")
+	# --- seasons, weather and the long road
+	ok(s.sunrise_for_day(30) - s.sunrise_for_day(0) == 60.0 and s.sunset_for_day(0) - s.sunset_for_day(30) == 120.0, "the days shorten over the first month")
+	ok(s.sunrise_for_day(300) == s.sunrise_for_day(30), "and then stop shortening")
+	s.minutes = 40.0 * 1440.0
+	ok(absf(s.base_cold() - 1.8) < 0.001, "the cold deepens to a plateau (%.2f)" % s.base_cold())
+	s.minutes = 12.0 * 60.0
+	var nb := 0
+	var first_bliz := -1
+	for wday in range(0, 300):
+		if Weather.kind_for_day(wday) == "blizzard":
+			nb += 1
+			if first_bliz < 0:
+				first_bliz = wday
+	ok(first_bliz >= 3, "no blizzard in the first three days (first on day %d)" % first_bliz)
+	ok(nb > 15 and nb < 90, "blizzards are occasional (%d in 300 days)" % nb)
+	var win := Weather.blizzard_window(first_bliz)
+	ok(Weather.intensity("blizzard", win.x - 40.0, first_bliz) < 0.2 and Weather.intensity("blizzard", win.x - 5.0, first_bliz) > 0.5 and Weather.intensity("blizzard", win.x + 30.0, first_bliz) == 1.0, "a blizzard builds for 25 minutes, then hits")
+	ok(Weather.is_warning("blizzard", win.x - 10.0, first_bliz) and not Weather.is_warning("blizzard", win.x + 10.0, first_bliz), "there is a warning before it")
+	ok(Weather.cold_factor("blizzard", 1.0) > 2.0 and Weather.cold_factor("clear", 0.0) == 1.0, "a blizzard roughly doubles the cold")
+	ok(Weather.kind_for_day(7) == Weather.kind_for_day(7), "the same day has the same weather")
+	g.s.minutes = first_bliz * 1440.0 + win.x + 30.0
+	g._update_weather(5.0)
+	g._update_weather(5.0)
+	ok(g.s.outside_cold > 2.0 * g.s.base_cold() * 0.9 and g.storm > 0.3, "in a blizzard the game is colder and stormier (cold %.2f)" % g.s.outside_cold)
+	ok(g.hud.weather_text == "BLIZZARD", "the screen says so")
+	g.econ.owned["radio"] = true
+	g._update_weather(0.1)
+	ok(g.hud.forecast_text.begins_with("Tomorrow:"), "the radio gives a forecast")
+	g.econ.owned.erase("radio")
+	g.s.minutes = 12.0 * 60.0
+	g.storm = 0.0
+	g._update_weather(60.0)
+	# the long road
+	ok(g.road_length() > 1400.0 and g.road_length() < 1700.0, "the road is long (%.0f m)" % g.road_length())
+	var worst_tilt := 0.0
+	for sd in [150.0, 300.0, 700.0, 900.0, 1100.0]:
+		var rpx: Dictionary = g.road_point(sd)
+		var pp: Vector2 = rpx["pos"]
+		var tt: Vector2 = rpx["tan"]
+		var sidev := Vector2(-tt.y, tt.x) * 3.0
+		var hc: float = g.height_at(pp.x, pp.y)
+		worst_tilt = maxf(worst_tilt, maxf(absf(g.height_at(pp.x + sidev.x, pp.y + sidev.y) - hc), absf(g.height_at(pp.x - sidev.x, pp.y - sidev.y) - hc)))
+	ok(worst_tilt < 0.3, "the road is cut level across the slope (worst %.2f m over 3 m)" % worst_tilt)
+	# --- the truck: fuel and bed
+	g.truck.fuel = 10.0
+	var fuel0: float = g.truck.fuel
+	g.truck.use_ext = true
+	g.truck.v = 0.0
+	var rpf: Dictionary = g.road_point(20.0)
+	var pf: Vector2 = rpf["pos"]
+	var tf: Vector2 = rpf["tan"]
+	g.truck.global_position = Vector3(pf.x, g.height_at(pf.x, pf.y) + 0.3, pf.y)
+	g.truck.rotation.y = atan2(-tf.x, -tf.y)
+	g.truck.ext = Vector3(1, 0, 0)
+	for i in 180:
+		await physics_frame
+	ok(g.truck.fuel < fuel0 - 0.05, "driving burns fuel (%.2f L used)" % (fuel0 - g.truck.fuel))
+	g.truck.fuel = 0.0
+	g.truck.v = 0.0
+	for i in 60:
+		await physics_frame
+	ok(g.truck.v < 0.5 and g.truck.out_of_fuel, "no fuel, no driving")
+	g.truck.use_ext = false
+	g.truck.v = 0.0
+	g.econ.jerry = 1
+	g.player.global_position = g.truck.global_position + Vector3(2.5, 0.5, 0.0)
+	ok(g.pour_jerry() == "poured" and absf(g.truck.fuel - 8.0) < 0.01 and g.econ.jerry == 0, "a jerry can adds eight litres")
+	g.econ.money = 500
+	g.truck.global_position = Vector3(g.TOWN.x - 76.0, g.height_at(g.TOWN.x - 76.0, g.TOWN.y) + 0.3, g.TOWN.y)
+	ok(g.truck_at_pumps(), "the truck is at the pumps")
+	ok(g.shop_action("tools", "fuel_fill").begins_with("Filled") and absf(g.truck.fuel - Truck.TANK) < 0.01, "the pumps fill the tank")
+	ok(g.econ.money < 500 and g.econ.money > 500 - 40 * Economy.FUEL_PRICE - 1, "and cost money")
+	ok(g.shop_action("tools", "jerry").begins_with("A jerry can") and g.econ.jerry == 1, "a jerry can is for sale")
+	g.econ.jerry = 0
+	# the bed hauls logs, and the mill takes them from it
+	g.player.global_position = g.truck.global_position + Vector3(3.0, 0.5, 0.0)
+	g.logs_carried = 3
+	g.aim_pos = g.truck.to_global(Vector3(0, 1.2, 2.2))
+	ok(g.truck_zone() == "bed" and g.prompt_for(g.truck).begins_with("E: load logs"), "aim at the back of the truck: load logs")
+	ok(g.apply_interact(g.truck) == "loaded" and g.truck.bed_logs == 3 and g.logs_carried == 0 and g.truck.bed_vis.visible, "three logs go in the bed")
+	g.aim_pos = g.truck.to_global(Vector3(0, 1.2, -0.3))
+	ok(g.truck_zone() == "cab" and g.prompt_for(g.truck) == "E: get in the truck", "aim at the cab: get in")
+	g.aim_pos = Vector3.INF
+	g.truck.set_bed(10)
+	ok(g.mill_logs() == 10, "at the mill the bed counts (%d logs)" % g.mill_logs())
+	ok(g.shop_action("sawmill", "saw_logs").begins_with("Sawed 10 logs") and g.truck.bed_logs == 0, "the mill saws what is in the bed")
+	g.truck.set_bed(0)
+	g.truck.global_position = Vector3(2.5, g.cabin_y + 0.3, 6.5)
+	g.truck.rotation.y = 2.65
+	g.player.global_position = Vector3(0, g.cabin_y + 0.4, 9.0)
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")
