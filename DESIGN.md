@@ -41,6 +41,10 @@ Low-poly, snowy, warm interior light against cold exterior. Reuse Quarry Days' a
 - First person.
 - A gentle story: warm and personal, not wild. A reason you came home, the town's people,
   and something about the land's past that you uncover slowly while you rebuild.
+- Character: ~40, worked hard for years, then quit his job, took his savings and bought the land because
+  living up here was always his dream. No tragedy behind it: this is a man doing what he always wanted.
+- After the story ends the game continues as a sandbox: keep working the land, earn money, and buy home
+  decor and comforts (clocks, rugs, lamps, a radio, a bigger bed, trophies) plus further upgrades.
 - Long-lived: many hours of play. Progress is paced by upgrades, so chopping and hauling stays satisfying.
 
 ## Progression (long game)
@@ -55,15 +59,20 @@ Low-poly, snowy, warm interior light against cold exterior. Reuse Quarry Days' a
 ## Wildlife events (rare, random, only ~3 kinds)
 1. Wolves: a pack is around; chopping is unsafe, you must wait, hold them off with fire/flares, or go home.
 2. Bear: shows up while you're chopping; run to the cabin/truck or scare it with gear.
-3. Third event (to pick): a whiteout blizzard that traps you out, or a stranded traveller in need of help.
+3. Blizzard: a whiteout rolls in while you're out; visibility drops, the cold bites fast, you must reach shelter (cabin, truck, a lean-to) or burn through gear to survive.
 Rules: telegraphed (tracks, howls, noises), never unfair, and better gear makes them easier to handle.
 
+## Name ideas (pick later)
+- Character: Walt Harlan, Jack Reyes, Tom Brandt, Eli Corbin.
+- Town: Pinecrest, Hollow Creek, Elk Ridge, Stillwater.
+- Mountain: Mount Alder, Iron Crown, Cold Spur, Whitepine Peak.
+- Game title: Timberline, High Pines, Winter Hearth, Own Two Feet.
+
 ## Open questions
-- Ending: is there a final goal (the finished lodge), or does it stay open after the story?
-- What is the third random event: blizzard or stranded traveller?
-- Name of the character, the town and the mountain.
+- Which names do we pick?
 - How big is the land, and is it one hand-made map or generated?
-- Story seed: why did the character come home, and what is the secret of the land?
+- Story seed: what is the gentle secret of the land (an old homestead, a lost letter, a former owner's journal)?
+- Does the story have a final milestone (the lodge completed, a winter survived)?
 
 ## First prototype (when we start for real)
 One snowy slope, one ruined shack, a few choppable trees, an axe, a furnace with fuel and a
