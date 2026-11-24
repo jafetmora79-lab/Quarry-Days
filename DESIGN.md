@@ -62,6 +62,31 @@ Low-poly, snowy, warm interior light against cold exterior. Reuse Quarry Days' a
 3. Blizzard: a whiteout rolls in while you're out; visibility drops, the cold bites fast, you must reach shelter (cabin, truck, a lean-to) or burn through gear to survive.
 Rules: telegraphed (tracks, howls, noises), never unfair, and better gear makes them easier to handle.
 
+## World and map
+- One big hand-laid map, covered in forest, with mountains stretching to the horizon in every direction.
+- Free roam: wide forest to chop in, explore and get a little lost in. Past a soft limit the game warns
+  you ("too far, you could get lost out here") and turns you back instead of using an invisible wall.
+- Layout: your land and cabin high on the mountain -> a winding switchback road down -> the town in the valley.
+- Getting to town: walk, or drive the truck. The drive is part of the cozy feeling.
+- The road: zigzag switchbacks through snowy forest. Random encounters on it, e.g. a deer standing in the
+  road that you wait out or steer around; later maybe fallen branches or drifts.
+
+## Opening arc: build the road first
+1. Day one: no usable road. You walk down to town (on foot, longer and colder).
+2. In town you buy the tools to clear the road (saw, shovel, axe, maybe a winch or gravel).
+3. You clear and fix the trail up the mountain, bit by bit.
+4. Once the road is open, the truck can make the trip. From then on the drive is a daily ritual.
+The truck, the road and the town trip are the first big progression goal.
+
+## The town
+- Small snowy mountain town you can walk or drive around and explore, not just menus.
+- Diner: you actually sit down and have breakfast (buff for the day); a choice at the table, then heading out.
+- Tool shop: axes, saws, shovels, chainsaws and other tools (no weapon shop as such).
+- Clothing store: coats, boots, gloves, hats, thermal gear.
+- Furniture store: furniture and decor for the cabin (later clocks, rugs, lamps, radio).
+- A few NPCs and ordinary houses you can walk into and look around, for town atmosphere only.
+- Exact layout to be decided when we build it.
+
 ## Name ideas (pick later)
 - Character: Walt Harlan, Jack Reyes, Tom Brandt, Eli Corbin.
 - Town: Pinecrest, Hollow Creek, Elk Ridge, Stillwater.
@@ -70,7 +95,7 @@ Rules: telegraphed (tracks, howls, noises), never unfair, and better gear makes 
 
 ## Open questions
 - Which names do we pick?
-- How big is the land, and is it one hand-made map or generated?
+- How big is the map and how long is the road (minutes of driving)?
 - Story seed: what is the gentle secret of the land (an old homestead, a lost letter, a former owner's journal)?
 - Does the story have a final milestone (the lodge completed, a winter survived)?
 
