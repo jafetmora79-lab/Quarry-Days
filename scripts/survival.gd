@@ -101,24 +101,67 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 			drain *= 1.4
 		warmth = maxf(0.0, warmth - drain)
 
-## Sleep until 07:00; the furnace burns at half rate. Returns false when the player is too cold or it is not allowed.
-func sleep() -> bool:
+const EVENING := 1020.0                ## 17:00: you may go to bed from here
+
+var last_night_cold: bool = false      ## the fire died in the night and you woke freezing
+
+## "" when you may sleep now, else why not: "cold" (warm up first) or "early" (not tired yet).
+func can_sleep() -> String:
 	if warmth < 50.0:
+		return "cold"
+	var t := time_of_day()
+	if t >= EVENING or t < SUNRISE:
+		return ""
+	if stamina < 30.0:
+		return ""                            ## worn out: a nap
+	return "early"
+
+## Sleep through the night (from 17:00 to 07:00) or, if worn out in the day, a three hour nap. The night is played out in steps: the furnace burns
+## at half rate, you get hungry, you stay warm as long as there is fire and slowly freeze when there is not.
+func sleep() -> bool:
+	if can_sleep() != "":
 		return false
 	var t := time_of_day()
-	var to_morning := SUNRISE - t if t < SUNRISE else DAY_MIN - t + SUNRISE
-	minutes += to_morning
-	buff = maxf(0.0, buff - to_morning)
-	if sleep_buff > 0.0:
-		buff = maxf(buff, sleep_buff)
-	fuel = maxf(0.0, fuel - to_morning * 0.5 * fuel_rate)
-	hunger = maxf(0.0, hunger - to_morning * HUNGER_DRAIN * 0.5)
-	stamina = 100.0
+	var night := t >= EVENING or t < SUNRISE
+	var span := 180.0
+	if night:
+		span = (SUNRISE - t) if t < SUNRISE else DAY_MIN - t + SUNRISE
+	var left := span
+	while left > 0.0:
+		var step := minf(10.0, left)
+		left -= step
+		minutes += step
+		fuel = maxf(0.0, fuel - step * 0.5 * fuel_rate)
+		hunger = maxf(0.0, hunger - step * HUNGER_DRAIN * 0.5)
+		if fuel > 0.0:
+			warmth = minf(100.0, warmth + WARM_GAIN * warm_mult * step * 0.5)
+		else:
+			warmth = maxf(0.0, warmth - COLD_DRAIN * 1.4 * cold_mult * 0.8 * step)
+	buff = maxf(0.0, buff - span)
+	last_night_cold = warmth < 30.0
+	if last_night_cold:
+		warmth = maxf(warmth, 8.0)
+		stamina = minf(stamina, 45.0)
+	elif night:
+		stamina = 100.0
+		hunger = minf(hunger, 30.0)         ## you wake up hungry: breakfast in town is the morning ritual
+		if sleep_buff > 0.0:
+			buff = maxf(buff, sleep_buff)
+	else:
+		stamina = minf(100.0, stamina + 40.0)
 	return true
 
-## The player collapsed: some hours pass and you wake at the bed, cold but safe.
-func collapse() -> void:
-	minutes += 360.0
+## The player collapsed from the cold: a day passes (to the next dawn, at least six hours), the furnace burns down, and you wake by the bed, cold.
+## Returns the minutes that passed.
+func collapse() -> float:
+	var t := time_of_day()
+	var span := (SUNRISE - t) if t < SUNRISE else DAY_MIN - t + SUNRISE
+	if span < 360.0:
+		span += DAY_MIN
+	minutes += span
+	fuel = maxf(0.0, fuel - span * 0.5 * fuel_rate)
+	hunger = maxf(0.0, hunger - 20.0)
+	buff = 0.0
 	warmth = 40.0
-	stamina = 60.0
-	hunger = maxf(0.0, hunger - 15.0)
+	stamina = 50.0
+	return span

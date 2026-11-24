@@ -112,6 +112,7 @@ func run() -> void:
 	ok(logs.size() < 2 or g.apply_interact(logs[1]) == "full", "hands full at the carry limit of three")
 	g.logs_carried = 0
 	# --- money, shops, breakfast
+	g.s.minutes = 12.0 * 60.0
 	g.logs_carried = 0
 	g.firewood = 0
 	var e: Economy = g.econ
@@ -148,11 +149,19 @@ func run() -> void:
 	g.shop_action("tools", "felling_axe")
 	g.shop_action("tools", "carrier")
 	ok(e.axe_damage() == 35.0 and e.log_cap() == 6 and g.hud.log_cap == 6, "axe and carrier change the numbers")
-	# the house is the real goal
+	# the house is the real goal: it needs money AND planks from your own logs
 	e.money = 200000
+	e.planks = 0
+	ok(g.shop_action("furniture", "seal").begins_with("You need 8 planks") and e.money == 200000, "a project needs planks as well as money")
+	g.logs_carried = 3
+	ok(g.shop_action("sawmill", "saw_logs").begins_with("Sawed 3 logs into 6 planks") and e.planks == 6 and g.logs_carried == 0, "the mill saws your logs into planks")
+	ok(g.shop_action("furniture", "seal").begins_with("You need 8 planks"), "six planks are not enough")
+	e.planks = 3000
 	ok(g.shop_action("furniture", "insul").begins_with("You'll need"), "insulation needs the sealed cabin first")
 	var rate0 := s.fuel_rate
+	var planks0 := e.planks
 	g.shop_action("furniture", "seal")
+	ok(e.planks == planks0 - 8, "the project used up its planks")
 	ok(absf(s.fuel_rate - 0.85) < 0.001 and s.fuel_rate < rate0, "sealing the cabin: the furnace burns less")
 	g.shop_action("furniture", "insul")
 	ok(absf(s.fuel_rate - 0.7) < 0.001, "insulation: less again")
@@ -170,7 +179,7 @@ func run() -> void:
 	ok(g.shop_action("tools", "maul").begins_with("Bought") and e.split_cost() == 4.0, "now the maul can be bought")
 	var cans0: int = g.cans
 	g.shop_action("furniture", "cellar")
-	ok(g.cans == cans0 + 6, "root cellar: more food to fall back on")
+	ok(g.cans == cans0 + 3, "root cellar: more food to fall back on")
 	g.shop_action("furniture", "bedroom")
 	ok(s.sleep_buff == 300.0, "bedroom: you wake rested")
 	ok(g.shop_action("furniture", "lodge").begins_with("Bought") and g.placed.has("lodge"), "finish the lodge")
@@ -207,7 +216,7 @@ func run() -> void:
 	e.money = 30
 	s.hunger = 10.0
 	var msg: String = g.shop_action("diner", "breakfast")
-	ok(s.hunger >= 79.0 and s.buff > 200.0 and e.money == 24 and e.trust >= 1, "breakfast: fed, warm, paid, trust grows")
+	ok(s.hunger >= 79.0 and s.buff > 200.0 and e.money == 18 and e.trust >= 1, "breakfast: fed, warm, paid, trust grows")
 	ok(msg.length() > 20, "the owner says something")
 	e.money = 3
 	s.hunger = 5.0
@@ -237,6 +246,45 @@ func run() -> void:
 	g.rescue_logs()
 	ok(lg.global_position.y > g.height_at(12.0, 14.0) - 0.5, "a log buried in the snow is rescued")
 	lg.queue_free()
+	# --- sleeping has rules now
+	s.minutes = 8.0 * 60.0
+	s.warmth = 90.0
+	s.stamina = 100.0
+	ok(g.apply_interact(g.bed) == "early", "you cannot sleep through the morning")
+	s.stamina = 20.0
+	ok(s.can_sleep() == "", "but a worn-out man can nap")
+	s.minutes = 22.0 * 60.0
+	s.stamina = 100.0
+	s.warmth = 90.0
+	s.fuel = 400.0
+	s.hunger = 80.0
+	ok(g.apply_interact(g.bed) == "slept" and not s.last_night_cold, "a night with a fire is a good night")
+	ok(s.hunger <= 30.0 and s.stamina == 100.0, "you wake up hungry and rested")
+	s.minutes = 18.0 * 60.0
+	s.warmth = 90.0
+	s.fuel = 0.0
+	s.stamina = 100.0
+	var w_before := s.warmth
+	ok(g.apply_interact(g.bed) == "slept" and s.last_night_cold and s.warmth < w_before - 30.0 and s.stamina <= 45.0, "a dead furnace means you wake up freezing and worn out")
+	# --- shops keep hours
+	s.minutes = 3.0 * 60.0
+	g.hud.toast_t = 0.0
+	g.open_shop("sawmill")
+	ok(not g.menu_open and g.hud.toast_t > 0.0, "the sawmill is closed at 03:00")
+	ok(e.is_open("sawmill", 12.0 * 60.0) and not e.is_open("sawmill", 18.0 * 60.0), "open at noon, closed at six")
+	ok(e.is_open("diner", 7.0 * 60.0) and not e.is_open("diner", 13.0 * 60.0), "breakfast is a morning thing")
+	s.minutes = 12.0 * 60.0
+	# --- collapsing costs something
+	e.money = 500
+	g.logs_carried = 3
+	g.firewood = 4
+	s.minutes = 14.0 * 60.0
+	s.warmth = 0.0
+	g._physics_process(0.016)
+	ok(e.money < 500 and e.money >= 350, "collapsing costs some money (%d left)" % e.money)
+	ok(g.logs_carried == 1 and g.firewood == 2, "and half of what you carried")
+	ok(absf(s.time_of_day() - Survival.SUNRISE) < 1.0, "you wake at dawn: a day passed")
+	s.minutes = 12.0 * 60.0
 	# the shop window
 	g.open_shop("tools")
 	await process_frame
@@ -249,7 +297,7 @@ func run() -> void:
 	s.hunger = 20.0
 	g.cans = 3
 	g.apply_interact(g.food)
-	ok(s.hunger > 45.0 and g.cans == 2, "canned food fills hunger (%.1f)" % s.hunger)
+	ok(s.hunger > 35.0 and g.cans == 2, "canned food fills hunger (%.1f)" % s.hunger)
 	# sleeping needs warmth and skips to morning
 	s.warmth = 30.0
 	ok(g.apply_interact(g.bed) == "cold", "too cold to sleep")

@@ -190,6 +190,8 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	glow(root, Vector3(hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
 	if title != "":
 		sign_text(root, title, Vector3(0, h + 1.35, hz + 0.3))
+	if opts.has("hours"):
+		sign_text(root, "OPEN " + String(opts["hours"]), Vector3(0, 2.55, hz + 0.2), 30)
 	if opts.get("chimney", true):
 		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.38, 0.34, 0.32), false)
 	if opts.get("porch", false):

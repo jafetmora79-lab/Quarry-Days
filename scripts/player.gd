@@ -132,6 +132,8 @@ func _physics_process(delta: float) -> void:
 		survival.stamina = maxf(0.0, survival.stamina - 14.0 * delta)
 	if survival != null and survival.warmth < 25.0:
 		speed *= 0.8
+	if survival != null and survival.hunger <= 0.0:
+		speed *= 0.75                      ## weak with hunger: you never starve, but you are slow until you eat
 	velocity.x = wish.x * speed
 	velocity.z = wish.z * speed
 	move_and_slide()

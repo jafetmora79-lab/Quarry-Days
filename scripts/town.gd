@@ -34,6 +34,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 		var o := opts.duplicate()
 		if SHOP_IDS.has(title):
 			o["shop"] = SHOP_IDS[title]
+			o["hours"] = Economy.new().hours_text(SHOP_IDS[title])
 		Kit.building(root, p, size, _yaw(door), title, roof, o)
 		var ext := Vector2(size.y, size.x) if (door == 2 or door == 3) else size
 		fps.append(Rect2(p.x - ext.x * 0.5, p.z - ext.y * 0.5, ext.x, ext.y))

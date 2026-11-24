@@ -5,7 +5,7 @@ class_name Economy
 
 const LOG_PRICE := 8
 const PIECE_PRICE := 5                   ## a split piece sells for a bit more than half a log: splitting pays
-const BREAKFAST_PRICE := 6
+const BREAKFAST_PRICE := 12
 const OVER_QUOTA := 0.3                  ## what the mill pays past its daily limit
 
 var money: int = 25
@@ -14,6 +14,10 @@ var trust: int = 0                       ## diner visits, one per day at most
 var last_visit_day: int = -1
 var sold_today: int = 0
 var sold_day: int = -1
+var planks: int = 0                      ## planks sawn from your logs, kept at the sawmill; projects use them up
+
+## When each shop is open, in minutes from midnight: [from, until).
+const HOURS := {"diner": [360, 720], "sawmill": [480, 1020], "tools": [480, 1020], "clothing": [540, 1020], "furniture": [540, 1020]}
 
 ## shop id -> items. `requires` is an item id (or a list of them) that must be owned first. kind: "project" (the house) or "item".
 const CATALOG := {
@@ -29,15 +33,15 @@ const CATALOG := {
 		{"id": "arctic", "name": "Arctic gear", "price": 1700, "desc": "Lose warmth 75% slower.", "requires": "parka"},
 	],
 	"furniture": [
-		{"id": "seal", "kind": "project", "name": "Seal the cabin", "price": 450, "desc": "Chink the gaps between the logs. The furnace burns 15% less wood."},
-		{"id": "insul", "kind": "project", "name": "Insulate the walls", "price": 1100, "desc": "Real insulation. The furnace burns 30% less wood.", "requires": "seal"},
-		{"id": "windows", "kind": "project", "name": "Double-glazed windows", "price": 1400, "desc": "Furnace burns 40% less, and the room warms you faster.", "requires": "insul"},
+		{"id": "seal", "kind": "project", "planks": 8, "name": "Seal the cabin", "price": 450, "desc": "Chink the gaps between the logs. The furnace burns 15% less wood."},
+		{"id": "insul", "kind": "project", "planks": 12, "name": "Insulate the walls", "price": 1100, "desc": "Real insulation. The furnace burns 30% less wood.", "requires": "seal"},
+		{"id": "windows", "kind": "project", "planks": 10, "name": "Double-glazed windows", "price": 1400, "desc": "Furnace burns 40% less, and the room warms you faster.", "requires": "insul"},
 		{"id": "furnace2", "kind": "project", "name": "Cast-iron furnace", "price": 1900, "desc": "Holds sixteen hours of firewood instead of eight.", "requires": "seal"},
-		{"id": "porch", "kind": "project", "name": "Porch and woodshed", "price": 900, "desc": "A covered porch and a woodshed. Carry twelve pieces of firewood instead of eight."},
-		{"id": "workshop", "kind": "project", "name": "Workshop bench", "price": 2400, "desc": "A proper bench and a vise: every log splits into three pieces. Also unlocks the splitting maul.", "requires": "porch"},
-		{"id": "cellar", "kind": "project", "name": "Root cellar", "price": 2800, "desc": "Cold storage under the yard. Six more cans of food to fall back on.", "requires": "seal"},
-		{"id": "bedroom", "kind": "project", "name": "Bedroom extension", "price": 3600, "desc": "A real bed in a warm room. You wake rested: warm and quick for hours.", "requires": "insul"},
-		{"id": "lodge", "kind": "project", "name": "The lodge", "price": 6500, "desc": "Finish the whole house: stone chimney, string lights and a name on the door.", "requires": ["bedroom", "workshop", "windows", "cellar"]},
+		{"id": "porch", "kind": "project", "planks": 24, "name": "Porch and woodshed", "price": 900, "desc": "A covered porch and a woodshed. Carry twelve pieces of firewood instead of eight."},
+		{"id": "workshop", "kind": "project", "planks": 16, "name": "Workshop bench", "price": 2400, "desc": "A proper bench and a vise: every log splits into three pieces. Also unlocks the splitting maul.", "requires": "porch"},
+		{"id": "cellar", "kind": "project", "planks": 20, "name": "Root cellar", "price": 2800, "desc": "Cold storage under the yard. Three more cans of food to fall back on.", "requires": "seal"},
+		{"id": "bedroom", "kind": "project", "planks": 40, "name": "Bedroom extension", "price": 3600, "desc": "A real bed in a warm room. You wake rested: warm and quick for hours.", "requires": "insul"},
+		{"id": "lodge", "kind": "project", "planks": 60, "name": "The lodge", "price": 6500, "desc": "Finish the whole house: stone chimney, string lights and a name on the door.", "requires": ["bedroom", "workshop", "windows", "cellar"]},
 		{"id": "clock", "name": "Wall clock", "price": 90, "desc": "A clock on the cabin wall, so you always know the hour."},
 		{"id": "rug", "name": "Wool rug", "price": 140, "desc": "A rug for the floor. Warm underfoot."},
 		{"id": "lamp", "name": "Table lamp", "price": 160, "desc": "A warm lamp on the table."},
@@ -125,6 +129,18 @@ func warm_mult() -> float:
 func sleep_buff() -> float:
 	return 300.0 if has("bedroom") else 0.0
 
+func is_open(shop: String, minute_of_day: float) -> bool:
+	if not HOURS.has(shop):
+		return true
+	var h: Array = HOURS[shop]
+	return minute_of_day >= float(h[0]) and minute_of_day < float(h[1])
+
+func hours_text(shop: String) -> String:
+	if not HOURS.has(shop):
+		return ""
+	var h: Array = HOURS[shop]
+	return "%d:00 - %d:00" % [int(h[0]) / 60, int(h[1]) / 60]
+
 func find(id: String) -> Dictionary:
 	for shop in CATALOG:
 		for it: Dictionary in CATALOG[shop]:
@@ -166,14 +182,18 @@ func buy(id: String) -> String:
 	if not missing(it).is_empty():
 		return "locked"
 	var price: int = it["price"]
+	var need_planks: int = it.get("planks", 0)
 	if money < price:
 		return "poor"
+	if planks < need_planks:
+		return "planks"
 	money -= price
+	planks -= need_planks
 	owned[id] = true
 	return "ok"
 
 func to_dict() -> Dictionary:
-	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day}
+	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day, "planks": planks}
 
 func from_dict(d: Dictionary) -> void:
 	money = int(d.get("money", 25))
@@ -184,6 +204,7 @@ func from_dict(d: Dictionary) -> void:
 	last_visit_day = int(d.get("last_visit_day", -1))
 	sold_today = int(d.get("sold_today", 0))
 	sold_day = int(d.get("sold_day", -1))
+	planks = int(d.get("planks", 0))
 
 ## What the diner owner says as you become a regular. He knew the land's first owner as a boy.
 const OWNER_LINES: Array[String] = [

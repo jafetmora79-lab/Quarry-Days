@@ -41,7 +41,7 @@ var furnace_mat: StandardMaterial3D
 var smoke: CPUParticles3D
 var bed: StaticBody3D
 var food: StaticBody3D
-var cans: int = 3
+var cans: int = 2
 var econ: Economy = Economy.new()
 var shop_menu: ShopMenu
 var menu_open: bool = false
@@ -1146,14 +1146,20 @@ func apply_interact(o: Object) -> String:
 			hud.say("Nothing left. You'll need breakfast in town.")
 			return "empty"
 		cans -= 1
-		s.eat(30.0)
+		s.eat(20.0)
 		hud.say("Cold beans. Better than nothing.")
 		return "ate"
 	if o.is_in_group("bed"):
 		if not s.sleep():
+			if s.can_sleep() == "early":
+				hud.say("You're not tired yet. There's work to do. Evening is the time for bed.")
+				return "early"
 			hud.say("Too cold to sleep. Warm up first.")
 			return "cold"
-		hud.say("You slept. Day %d." % (s.day() + 1))
+		if s.last_night_cold:
+			hud.say("The fire went out in the night. You wake up freezing and worn out.")
+		else:
+			hud.say("You slept. Day %d. You wake up hungry: breakfast in Pinecrest." % (s.day() + 1))
 		_update_sky()
 		autosave()
 		return "slept"
@@ -1178,6 +1184,9 @@ const GREETINGS := {
 }
 
 func open_shop(shop: String) -> void:
+	if not econ.is_open(shop, s.time_of_day()):
+		hud.say("%s is closed. Open %s." % [ShopMenu.TITLES.get(shop, shop).capitalize(), econ.hours_text(shop)])
+		return
 	var greeting: String = GREETINGS.get(shop, "")
 	if shop == "diner":
 		greeting = econ.owner_line() if econ.trust > 0 else Economy.OWNER_LINES[0]
@@ -1197,6 +1206,14 @@ func _on_menu_closed() -> void:
 ## What happens when a button in a shop window is pressed. Returns the message to show.
 func shop_action(shop: String, action: String) -> String:
 	var day := s.day()
+	if shop == "sawmill" and action == "saw_logs":
+		if logs_carried <= 0:
+			return "You've no logs to saw."
+		var n := logs_carried
+		econ.planks += n * 2
+		logs_carried = 0
+		hud.logs = 0
+		return "Sawed %d logs into %d planks. Your stock at the mill: %d planks." % [n, n * 2, econ.planks]
 	if shop == "sawmill":
 		var lp := econ.log_price(day)
 		var pp := econ.piece_price(day)
@@ -1235,12 +1252,14 @@ func shop_action(shop: String, action: String) -> String:
 	match r:
 		"ok":
 			if action == "cellar":
-				cans += 6
+				cans += 3
 			_apply_gear()
 			_apply_furniture()
 			return "Bought: %s." % item.get("name", action)
 		"poor":
 			return "You can't afford that yet."
+		"planks":
+			return "You need %d planks for that (you have %d). Saw your logs into planks at the sawmill." % [int(item.get("planks", 0)), econ.planks]
 		"locked":
 			return "You'll need the earlier one first."
 		"owned":
@@ -1336,7 +1355,7 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(9.5, 0.08, -3.5), Vector3(1.6, 0.14, 1.2), Color(0.38, 0.27, 0.17), false)
 				Kit.box(n, Vector3(9.5, 0.2, -3.2), Vector3(0.5, 0.06, 0.08), Color(0.2, 0.2, 0.22), false)
 			"lodge":
-				Kit.sign_text(n, "HARLAN LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
+				Kit.sign_text(n, "TIMBERLINE LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
 				Kit.box(n, Vector3(-2.2, CABIN_H + 0.7, -1.7), Vector3(0.95, 1.5, 0.95), Color(0.5, 0.5, 0.52), false)
 				for li in 9:
 					Kit.glow(n, Vector3(-3.6 + li * 0.9, 2.6, CABIN_HALF.y + 3.05), Vector2(0.16, 0.16))
@@ -1625,7 +1644,11 @@ func _physics_process(delta: float) -> void:
 	if s.warmth <= 0.0:
 		s.collapse()
 		player.global_position = Vector3(0.6, cabin_y + 0.3, 0.0)
-		hud.say("You collapsed from the cold, and woke up by the bed hours later.")
+		var lost := mini(econ.money, clampi(int(econ.money * 0.1), 5, 150))
+		econ.money -= lost
+		logs_carried -= (logs_carried + 1) / 2
+		firewood -= (firewood + 1) / 2
+		hud.say("You collapsed from the cold. You woke by the bed at dawn, $%d short and with half the wood you carried gone." % lost)
 	var on := s.furnace_burning()
 	furnace_mat.emission_energy_multiplier = (1.6 + sin(Time.get_ticks_msec() * 0.02) * 0.2) if on else 0.0
 	furnace_light.light_energy = (1.4 + sin(Time.get_ticks_msec() * 0.017) * 0.15) if on else 0.0
@@ -1660,3 +1683,4 @@ func _process(delta: float) -> void:
 	hud.logs = logs_carried
 	hud.firewood = firewood
 	hud.money = econ.money
+	hud.planks = econ.planks

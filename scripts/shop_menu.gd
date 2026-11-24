@@ -11,6 +11,7 @@ var title_label: Label
 var money_label: Label
 var message_label: Label
 var list_box: VBoxContainer
+var scroll: ScrollContainer
 var message: String = ""
 
 const TITLES := {
@@ -62,9 +63,14 @@ func _ready() -> void:
 	message_label.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
 	vb.add_child(message_label)
 	vb.add_child(HSeparator.new())
+	scroll = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(0, 300)
+	vb.add_child(scroll)
 	list_box = VBoxContainer.new()
 	list_box.add_theme_constant_override("separation", 6)
-	vb.add_child(list_box)
+	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list_box)
 	vb.add_child(HSeparator.new())
 	var close := Button.new()
 	close.text = "Leave (Esc)"
@@ -120,6 +126,8 @@ func _refresh() -> void:
 		c.queue_free()
 	title_label.text = TITLES.get(shop, shop.to_upper())
 	var econ: Economy = game.econ
+	scroll.custom_minimum_size = Vector2(0, 400 if shop == "furniture" else 300)
+	scroll.scroll_vertical = 0
 	money_label.text = "Money: $%d" % econ.money
 	message_label.text = message
 	if shop == "sawmill":
@@ -136,6 +144,7 @@ func _refresh() -> void:
 		note.add_theme_font_size_override("font_size", 13)
 		note.add_theme_color_override("font_color", Color(0.85, 0.8, 0.6))
 		list_box.add_child(note)
+		_row("Saw logs into planks  (%d logs make %d planks)" % [logs, logs * 2], "Planks stay at the mill. You use them up on cabin projects at the furniture store.   Stock: %d planks." % econ.planks, logs > 0, "saw_logs")
 		_row("Sell logs  (%d)   $%d each" % [logs, lp], "", logs > 0, "sell_logs")
 		_row("Sell firewood  (%d)   $%d each" % [pieces, pp], "Split firewood sells for more per log than whole logs.", pieces > 0, "sell_pieces")
 		_row("Sell everything", "", logs + pieces > 0, "sell_all")
@@ -157,11 +166,14 @@ func _refresh() -> void:
 			for it: Dictionary in group:
 				var locked: bool = it["locked"]
 				var price: int = it["price"]
+				var pl: int = it.get("planks", 0)
 				var txt := "%s   $%d" % [it["name"], price]
+				if pl > 0:
+					txt += " + %d planks" % pl
 				var sub: String = it["desc"]
 				if locked:
 					var names: Array = []
 					for id in econ.missing(it):
 						names.append(String(econ.find(id).get("name", id)))
 					sub = "Needs: %s.  %s" % [", ".join(names), sub]
-				_row(txt, sub, not locked and econ.money >= price, it["id"])
+				_row(txt, sub, not locked and econ.money >= price and econ.planks >= pl, it["id"])

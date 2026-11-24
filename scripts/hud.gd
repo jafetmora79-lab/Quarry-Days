@@ -12,6 +12,7 @@ var landmarks: Array = []
 var logs: int = 0
 var log_cap: int = 3
 var money: int = 0
+var planks: int = 0
 var firewood: int = 0
 var firewood_cap: int = 8
 var prompt: String = ""
@@ -89,6 +90,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(size.x - 210, 56), "Logs %d / %d" % [logs, log_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.9, 0.85, 0.7))
 	draw_string(font, Vector2(size.x - 210, 78), "Firewood %d / %d" % [firewood, firewood_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.95, 0.75, 0.45))
 	draw_string(font, Vector2(size.x - 210, 100), "$ %d" % money, HORIZONTAL_ALIGNMENT_RIGHT, 190, 18, Color(0.7, 0.95, 0.6))
+	draw_string(font, Vector2(size.x - 210, 120), "Planks at the mill %d" % planks, HORIZONTAL_ALIGNMENT_RIGHT, 190, 13, Color(0.85, 0.75, 0.55))
 	if drive_text != "":
 		draw_rect(Rect2(Vector2(c.x - 90, size.y - 74), Vector2(180, 44)), Color(0.05, 0.05, 0.07, 0.6))
 		draw_string(font, Vector2(c.x - 90, size.y - 42), drive_text, HORIZONTAL_ALIGNMENT_CENTER, 180, 26, Color(1.0, 0.9, 0.6))
