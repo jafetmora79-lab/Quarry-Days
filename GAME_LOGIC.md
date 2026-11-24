@@ -107,6 +107,9 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
   light and heat, storage, and then the generator.
 - Generator (mid game): a big goal. Find or buy parts, repair a rusted generator, and keep it fuelled. Once running,
   the bunker has power for lights, radio, a heater and a workshop, and it works as a second shelter in blizzards.
+- No day limit and no deadline. Everything is player-paced: a player can spend several days just chopping and selling
+  wood to save money, and the story only moves when they do the things that move it (visit the diner, find the bunker,
+  restore the generator). The winter deepens with time, but progress never expires or fails.
 - The story reaches a gentle conclusion (the bunker's story told), then the game keeps running as a sandbox.
 
 ## 11b. Map and clock HUD (same style as Quarry Days)
@@ -115,8 +118,11 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Around the circle runs a thin clock bar showing the time of day: the ring is a 24-hour dial (or the sunrise to sunset arc),
   with a marker for the current time. It shows day and night at a glance: warm colour for day, dark blue for night,
   and a small sun/moon marker. A shorter bar or tick marks the furnace's remaining fuel can be added later.
-- The map shows only places the player has discovered; the road segments appear as they are cleared. A paper map of the
-  region can be bought in town to reveal landmarks.
+- The map is drawn as the player explores (fog of war, like GTA): unexplored ground is dark or blank, and the area
+  within a radius of the player is revealed as they walk, drive or chop through it. Explored areas stay on the map.
+- Landmarks (cabin, town, bunker, the road) appear the first time they are seen. Cleared road segments are drawn as
+  they open. Only the minimap and the full map screen use this; no paper map to buy.
+- The revealed area is saved with the game.
 
 ## 12. Save and difficulty
 - Autosave on sleep and at the diner. Manual save at any time in safe areas.
@@ -134,5 +140,4 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Walks to town are about 8 minutes, not 25.
 
 ## Open questions
-- How many in-game days until the story's conclusion?
-- Is the paper map worth buying or is discovery on the minimap enough?
+- How cold does deep winter get if the player takes a very long time (does it plateau)?
