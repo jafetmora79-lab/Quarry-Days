@@ -115,6 +115,43 @@ static func model(parent: Node, path: String, pos: Vector3, yaw: float = 0.0, sc
 	parent.add_child(n)
 	return n
 
+## Every part of a model file merged into one mesh, each part where it sits in the model, with its own materials. (Scatter MultiMeshes need one mesh; taking
+## only the first part left bush flowers and moss patches floating on their own.)
+static func merged_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return null
+	var root := ps.instantiate()
+	var out := ArrayMesh.new()
+	_merge_into(root, Transform3D.IDENTITY, out)
+	root.free()
+	return out if out.get_surface_count() > 0 else null
+
+static func _merge_into(n: Node, parent_xf: Transform3D, out: ArrayMesh) -> void:
+	var xf := parent_xf
+	if n is Node3D:
+		xf = parent_xf * (n as Node3D).transform
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		var m := (n as MeshInstance3D).mesh
+		for si in m.get_surface_count():
+			var arr := m.surface_get_arrays(si)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			for i in verts.size():
+				verts[i] = xf * verts[i]
+			arr[Mesh.ARRAY_VERTEX] = verts
+			if arr[Mesh.ARRAY_NORMAL] != null:
+				var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+				for i in norms.size():
+					norms[i] = (xf.basis * norms[i]).normalized()
+				arr[Mesh.ARRAY_NORMAL] = norms
+			arr[Mesh.ARRAY_TANGENT] = null
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			out.surface_set_material(out.get_surface_count() - 1, m.surface_get_material(si))
+	for c in n.get_children():
+		_merge_into(c, xf, out)
+
 ## The first mesh found in a model file (to scatter many copies with a MultiMesh).
 static func first_mesh(path: String) -> Mesh:
 	if not ResourceLoader.exists(path):

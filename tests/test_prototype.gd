@@ -599,6 +599,41 @@ func run() -> void:
 	Kit.set_halo(0.0)
 	ok(Kit.halo_material.albedo_color.a == 0.0, "and not by day")
 	ok(g.breath != null and g.sparks != null and g.truck.sprays.size() == 2, "breath, chimney sparks and wheel spray exist")
+	# --- ground clutter is whole models (no loose floating pieces), and weather you can see
+	var bush_m: Mesh = Kit.merged_mesh("res://assets/world/WLD_QD_bush.glb")
+	var moss_m: Mesh = Kit.merged_mesh("res://assets/world/WLD_QD_mossy_stone.glb")
+	var first_moss: Mesh = Kit.first_mesh("res://assets/world/WLD_QD_mossy_stone.glb")
+	ok(bush_m.get_surface_count() == 3 and bush_m.get_aabb().position.y < 0.1, "a bush keeps all its parts (%d), standing on the ground" % bush_m.get_surface_count())
+	ok(moss_m.get_surface_count() == 3 and moss_m.get_aabb().position.y < 0.05 and first_moss.get_aabb().position.y > 0.3, "a mossy stone is the stone with its moss, not the moss alone")
+	g.s.minutes = 12.0 * 60.0
+	g.storm = 0.0
+	g._update_weather(60.0)
+	var clear_day := -1
+	var heavy_day := -1
+	var wind_day := -1
+	for wd in range(3, 200):
+		var wk := Weather.kind_for_day(wd)
+		if wk == "clear" and clear_day < 0:
+			clear_day = wd
+		elif wk == "heavy" and heavy_day < 0:
+			heavy_day = wd
+		elif wk == "wind" and wind_day < 0:
+			wind_day = wd
+	g.s.minutes = clear_day * 1440.0 + 12.0 * 60.0
+	g._update_weather(60.0)
+	ok(not g.snow_node.emitting, "no snow falls on a clear day")
+	g.s.minutes = heavy_day * 1440.0 + 12.0 * 60.0
+	for i in 4:
+		g._update_weather(60.0)
+	ok(g.snow_node.emitting and g.storm_snow.emitting and g.storm_snow.direction.y < -0.8, "heavy snow falls hard and straight")
+	g.s.minutes = wind_day * 1440.0 + 12.0 * 60.0
+	for i in 4:
+		g._update_weather(60.0)
+	ok(g.snow_node.emitting and g.snow_node.direction.x > 0.6 and not g.storm_snow.emitting, "a windy day blows the snow sideways")
+	g.s.minutes = 12.0 * 60.0
+	g.storm = 0.0
+	g._update_weather(60.0)
+	ok(g.breath.local_coords, "your breath rides with your face")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

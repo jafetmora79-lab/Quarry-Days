@@ -58,6 +58,7 @@ var warned_fuel_t: float = 0.0
 var storm_snow: CPUParticles3D
 var aim_pos: Vector3 = Vector3.INF
 var wildlife: Wildlife
+var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
 var terrain_n: int = 0
 var breath: CPUParticles3D
@@ -823,7 +824,7 @@ func _build_scatter() -> void:
 	]
 	var limit := WORLD * 0.5 - 20.0
 	for spec: Array in specs:
-		var mesh := Kit.first_mesh(spec[0])
+		var mesh := Kit.merged_mesh(spec[0])
 		if mesh == null:
 			continue
 		var count: int = spec[1]
@@ -913,7 +914,7 @@ func _build_town_vegetation() -> void:
 			mesh = tree_meshes[2]
 			material = tree_mat
 		else:
-			mesh = Kit.first_mesh(String((specs[kind] as Array)[0]))
+			mesh = Kit.merged_mesh(String((specs[kind] as Array)[0]))
 		if mesh == null:
 			continue
 		var mm := MultiMesh.new()
@@ -1063,6 +1064,7 @@ func _build_player() -> void:
 	snow.initial_velocity_max = 1.6
 	snow.gravity = Vector3.ZERO
 	snow.layers = 2
+	snow_node = snow
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.035, 0.035)
 	var sm := StandardMaterial3D.new()
@@ -1073,11 +1075,11 @@ func _build_player() -> void:
 	snow.mesh = qm
 	player.add_child(snow)
 	storm_snow = CPUParticles3D.new()
-	storm_snow.amount = 2400
+	storm_snow.amount = 5000
 	storm_snow.lifetime = 2.2
 	storm_snow.local_coords = false
 	storm_snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	storm_snow.emission_box_extents = Vector3(10, 6, 10)
+	storm_snow.emission_box_extents = Vector3(9, 5, 9)
 	storm_snow.position = Vector3(-6, 3, 0)
 	storm_snow.direction = Vector3(1.0, -0.25, 0.25)
 	storm_snow.spread = 10.0
@@ -1087,7 +1089,7 @@ func _build_player() -> void:
 	storm_snow.layers = 2
 	storm_snow.emitting = false
 	var sq := QuadMesh.new()
-	sq.size = Vector2(0.045, 0.045)
+	sq.size = Vector2(0.05, 0.05)
 	var sqm := StandardMaterial3D.new()
 	sqm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sqm.albedo_color = Color(1, 1, 1, 0.85)
@@ -1101,7 +1103,7 @@ func _build_player() -> void:
 	breath.amount = 8
 	breath.lifetime = 1.5
 	breath.explosiveness = 1.0
-	breath.local_coords = false
+	breath.local_coords = true                   ## the puff travels with the face: it does not stay where you breathed it out
 	breath.position = Vector3(0, -0.2, -0.4)
 	breath.direction = Vector3(0, 0.12, -1)
 	breath.spread = 22.0
@@ -1848,7 +1850,17 @@ func _update_weather(delta: float) -> void:
 	storm = move_toward(storm, target, delta * 0.12)
 	s.outside_cold = s.base_cold() * Weather.cold_factor(weather_kind, storm)
 	env.fog_density = 0.0075 + 0.06 * storm * storm
-	storm_snow.emitting = storm > 0.5
+	storm_snow.emitting = storm > 0.45
+	## what you can see of the weather: no flakes at all on a clear day, a light fall, a heavy straight fall, a gusting wind, a wind-driven white-out
+	var blizz := clampf((storm - 0.55) / 0.45, 0.0, 1.0)
+	var gust := 0.7 if weather_kind == "wind" else blizz
+	snow_node.emitting = weather_kind != "clear"
+	snow_node.direction = Vector3(0.15 + 0.9 * gust, -1.0, 0.05 + 0.25 * gust)
+	snow_node.initial_velocity_min = 1.0 + 2.2 * gust
+	snow_node.initial_velocity_max = 1.6 + 3.0 * gust
+	storm_snow.direction = Vector3(lerpf(0.08, 1.0, blizz), lerpf(-1.0, -0.25, blizz), 0.2)
+	storm_snow.initial_velocity_min = lerpf(4.0, 10.0, blizz)
+	storm_snow.initial_velocity_max = lerpf(6.0, 15.0, blizz)
 	truck.speed_mult = 1.0 - 0.4 * clampf((storm - 0.3) / 0.7, 0.0, 1.0)
 	if Weather.is_warning(weather_kind, minute, day) and warned_day != day:
 		warned_day = day
