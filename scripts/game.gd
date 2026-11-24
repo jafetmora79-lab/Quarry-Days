@@ -51,6 +51,12 @@ var save_path: String = "user://timberline_save.json"
 var fresh: bool = false                  ## set TIMBERLINE_FRESH=1 to ignore and never write saves (tests, screenshots)
 var autosave_t: float = 0.0
 var rescue_t: float = 0.0
+var truck: Truck
+var driving: bool = false
+var look_yaw: float = 0.0
+var look_pitch: float = 0.0
+var blocks: Dictionary = {}              ## id -> RoadBlock: what the storm left on the road
+var cleared_ids: Array[String] = []
 var fog_t: float = 0.0
 var placed: Dictionary = {}              ## furniture id -> its node in the cabin
 var logs_carried: int = 0
@@ -101,6 +107,7 @@ func _ready() -> void:
 	_build_cabin()
 	_build_cabin_yard()
 	_build_property_sign()
+	_build_truck()
 	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops, footprints)
 	landmarks = [
 		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
@@ -109,6 +116,7 @@ func _ready() -> void:
 	_build_forest()
 	_build_scatter()
 	_build_town_vegetation()
+	_build_road_blocks()
 	_build_player()
 	_build_minimap()
 	_build_hud()
@@ -117,8 +125,11 @@ func _ready() -> void:
 	_apply_furniture()
 	fog.reveal(player.global_position.x, player.global_position.z, 60.0)
 	fog.flush()
+	var loaded := false
 	if not fresh and FileAccess.file_exists(save_path):
-		load_game()
+		loaded = load_game()
+	if not loaded:
+		hud.say("A storm buried the road overnight. Get a shovel in Pinecrest, clear the road, and the truck will get you there.")
 
 # ---- terrain ---------------------------------------------------------------------------------------------------
 
@@ -1024,6 +1035,13 @@ func _target() -> Object:
 func prompt_for(o: Object) -> String:
 	if o == null:
 		return ""
+	if o.is_in_group("truck"):
+		return "E: get in the truck"
+	if o.is_in_group("blockage"):
+		var bb := o as RoadBlock
+		if bb.kind == "drift":
+			return "Left click: dig out the snow" if econ.has("shovel") else "Packed snow. You need a shovel."
+		return "Left click: chop up the fallen tree"
 	if o.is_in_group("tree"):
 		return "Left click: chop" if on_own_land((o as Node3D).global_position) else "Not your land"
 	if o.is_in_group("counter"):
@@ -1046,6 +1064,20 @@ func prompt_for(o: Object) -> String:
 
 ## Axe swing at whatever the crosshair is on (null = air). Returns a short result word for tests.
 func apply_swing(o: Object) -> String:
+	if o != null and o.is_in_group("blockage"):
+		var bk := o as RoadBlock
+		if bk.kind == "drift":
+			if not econ.has("shovel"):
+				hud.say("It's packed solid. You'd need a shovel to dig this out. Pinecrest's tool shop has them.")
+				return "needs_shovel"
+			if not s.spend_stamina(5.0):
+				hud.say("Too tired to dig. Catch your breath.")
+				return "tired"
+			return "cleared" if bk.hit(20.0) else "dug"
+		if not s.spend_stamina(econ.axe_cost()):
+			hud.say("Too tired to swing. Catch your breath.")
+			return "tired"
+		return "cleared" if bk.hit(econ.axe_damage()) else "hit"
 	if o != null and o.is_in_group("block"):
 		if not block_loaded:
 			return "empty"
@@ -1073,6 +1105,9 @@ func apply_swing(o: Object) -> String:
 func apply_interact(o: Object) -> String:
 	if o == null:
 		return "none"
+	if o.is_in_group("truck"):
+		enter_truck()
+		return "truck"
 	if o.is_in_group("log"):
 		if logs_carried >= econ.log_cap():
 			hud.say("Your hands are full.")
@@ -1125,6 +1160,8 @@ func apply_interact(o: Object) -> String:
 	return "none"
 
 func is_warm() -> bool:
+	if driving:
+		return true                           ## the cab heater
 	if not s.furnace_burning():
 		return false
 	var p := player.global_position
@@ -1325,6 +1362,8 @@ func save_game() -> bool:
 		"player": {"x": player.global_position.x, "y": player.global_position.y, "z": player.global_position.z, "yaw": player.rotation.y, "pitch": player.pitch},
 		"felled": felled,
 		"fog": fog.to_base64(),
+		"cleared": cleared_ids,
+		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y},
 	}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f == null:
@@ -1360,6 +1399,17 @@ func load_game() -> bool:
 			if active.has(i):
 				(active[i] as ChoppableTree).queue_free()
 				active.erase(i)
+	for bid_v in d.get("cleared", []):
+		var bid := str(bid_v)
+		if blocks.has(bid):
+			_remove_block(blocks[bid])
+		if not cleared_ids.has(bid):
+			cleared_ids.append(bid)
+	var tr: Dictionary = d.get("truck", {})
+	if tr.has("x"):
+		truck.global_position = Vector3(float(tr["x"]), float(tr["y"]) + 0.3, float(tr["z"]))
+		truck.rotation.y = float(tr.get("yaw", 0.0))
+		truck.v = 0.0
 	fog.from_base64(String(d.get("fog", "")))
 	var pl: Dictionary = d.get("player", {})
 	if pl.has("x"):
@@ -1397,6 +1447,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and not menu_open:
 		open_pause()
 		get_viewport().set_input_as_handled()
+		return
+	if driving and not menu_open:
+		if event.is_action_pressed("interact"):
+			exit_truck()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			look_yaw = clampf(look_yaw - event.relative.x * 0.0025, -2.4, 2.4)
+			look_pitch = clampf(look_pitch - event.relative.y * 0.0025, -1.0, 0.8)
 
 # ---- land, signs, rescue -----------------------------------------------------------------------------------------------
 
@@ -1434,6 +1492,128 @@ func rescue_logs() -> void:
 			rb.linear_velocity = Vector3.ZERO
 			rb.angular_velocity = Vector3.ZERO
 
+# ---- the truck and the storm-blocked road ----------------------------------------------------------------------------
+
+## What the overnight storm left on the road: [id, metres down the road, kind].
+const BLOCKS := [["d1", 70.0, "drift"], ["t1", 120.0, "tree"], ["d2", 170.0, "drift"], ["d3", 260.0, "drift"], ["t2", 330.0, "tree"], ["d4", 390.0, "drift"], ["t3", 470.0, "tree"], ["d5", 520.0, "drift"], ["d6", 560.0, "drift"], ["t4", 600.0, "tree"]]
+
+## The point `dist` metres down the cabin road, and which way the road runs there.
+func road_point(dist: float) -> Dictionary:
+	var left := dist
+	for i in ROAD.size() - 1:
+		var a := ROAD[i]
+		var b := ROAD[i + 1]
+		var seg := a.distance_to(b)
+		if left <= seg:
+			return {"pos": a.lerp(b, left / seg), "tan": (b - a).normalized()}
+		left -= seg
+	var n := ROAD.size()
+	return {"pos": ROAD[n - 1], "tan": (ROAD[n - 1] - ROAD[n - 2]).normalized()}
+
+## The closest point on any road to p.
+func road_nearest(p: Vector2) -> Vector2:
+	var best := Vector2.ZERO
+	var bd := 1e9
+	for pts: Array[Vector2] in [ROAD, loop_world, SOUTH]:
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var ab := pts[i + 1] - a
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+			var q := a + ab * t
+			var d := p.distance_to(q)
+			if d < bd:
+				bd = d
+				best = q
+	return best
+
+func in_yard(p: Vector2) -> bool:
+	return absf(p.x) < 12.4 and p.y > -11.4 and p.y < 12.6
+
+func _build_truck() -> void:
+	truck = Truck.new()
+	truck.game = self
+	add_child(truck)
+	truck.global_position = Vector3(2.5, cabin_y + 0.3, 6.5)
+	truck.rotation.y = 2.65
+
+func _build_road_blocks() -> void:
+	for spec in BLOCKS:
+		var rp := road_point(float(spec[1]))
+		var pos: Vector2 = rp["pos"]
+		var tg: Vector2 = rp["tan"]
+		var b := RoadBlock.new()
+		b.setup(String(spec[0]), String(spec[2]), tree_meshes[0], tree_mat)
+		add_child(b)
+		b.position = Vector3(pos.x, height_at(pos.x, pos.y), pos.y)
+		b.rotation.y = atan2(-tg.x, -tg.y)
+		b.cleared.connect(_on_block_cleared)
+		blocks[b.id] = b
+
+func _remove_block(b: RoadBlock) -> void:
+	blocks.erase(b.id)
+	b.queue_free()
+
+func _on_block_cleared(b: RoadBlock) -> void:
+	var pos := b.global_position
+	var kind := b.kind
+	if not cleared_ids.has(b.id):
+		cleared_ids.append(b.id)
+	_remove_block(b)
+	if kind == "tree":
+		for k in 3:
+			var lp := pos + Vector3((k - 1) * 1.8, 0.0, (k - 1) * 0.6)
+			spawn_log(Vector3(lp.x, height_at(lp.x, lp.z) + 0.9, lp.z))
+	if blocks.is_empty():
+		hud.say("The road is clear all the way to Pinecrest. The truck can make it now.")
+	else:
+		hud.say("Cleared. %d more on the road." % blocks.size())
+
+func enter_truck() -> void:
+	if driving or truck == null:
+		return
+	driving = true
+	look_yaw = 0.0
+	look_pitch = 0.0
+	truck.active = true
+	player.locked = true
+	player.frozen = true
+	player.body_shape.disabled = true
+	player.axe.visible = false
+	hud.say("Engine on. W and S drive, A and D steer, Space brakes, E gets you out." if blocks.is_empty() else "The road is still blocked. Clear the drifts and fallen trees first.")
+	sync_driver()
+
+func exit_truck() -> void:
+	if not driving:
+		return
+	if absf(truck.v) > 3.0:
+		hud.say("Stop the truck first.")
+		return
+	driving = false
+	truck.active = false
+	truck.v = 0.0
+	var side := truck.to_global(Vector3(-2.4, 0.0, -0.2))
+	player.global_position = Vector3(side.x, height_at(side.x, side.z) + 0.3, side.z)
+	player.rotation.y = truck.rotation.y
+	player.pitch = 0.0
+	player.cam.rotation.x = 0.0
+	player.cam.position.y = 1.62
+	player.velocity = Vector3.ZERO
+	player.body_shape.disabled = false
+	player.axe.visible = true
+	player.frozen = false
+	player.locked = false
+
+## While driving, the player's eyes sit in the driver's seat.
+func sync_driver() -> void:
+	if not driving:
+		return
+	var seat := truck.to_global(Vector3(-0.45, 1.55, -0.12))
+	player.global_position = seat - Vector3(0, 1.62, 0)
+	player.rotation.y = truck.rotation.y + look_yaw
+	player.pitch = look_pitch
+	player.cam.rotation.x = look_pitch
+	player.cam.position.y = 1.62
+
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
@@ -1460,6 +1640,8 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_sky()
+	truck.set_lights(s.daylight() < 0.2)
+	hud.drive_text = ("%d km/h" % int(absf(truck.v) * 3.6)) if driving else ""
 	fog_t -= delta
 	if fog_t <= 0.0:
 		fog_t = 0.4
@@ -1474,7 +1656,7 @@ func _process(delta: float) -> void:
 	if refresh_t <= 0.0:
 		refresh_t = 0.4
 		_refresh_trees()
-	hud.prompt = prompt_for(_target())
+	hud.prompt = "E: get out of the truck" if driving else prompt_for(_target())
 	hud.logs = logs_carried
 	hud.firewood = firewood
 	hud.money = econ.money

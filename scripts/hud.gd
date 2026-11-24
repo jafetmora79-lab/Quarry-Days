@@ -15,6 +15,7 @@ var money: int = 0
 var firewood: int = 0
 var firewood_cap: int = 8
 var prompt: String = ""
+var drive_text: String = ""
 var toast: String = ""
 var toast_t: float = 0.0
 
@@ -88,6 +89,9 @@ func _draw() -> void:
 	draw_string(font, Vector2(size.x - 210, 56), "Logs %d / %d" % [logs, log_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.9, 0.85, 0.7))
 	draw_string(font, Vector2(size.x - 210, 78), "Firewood %d / %d" % [firewood, firewood_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.95, 0.75, 0.45))
 	draw_string(font, Vector2(size.x - 210, 100), "$ %d" % money, HORIZONTAL_ALIGNMENT_RIGHT, 190, 18, Color(0.7, 0.95, 0.6))
+	if drive_text != "":
+		draw_rect(Rect2(Vector2(c.x - 90, size.y - 74), Vector2(180, 44)), Color(0.05, 0.05, 0.07, 0.6))
+		draw_string(font, Vector2(c.x - 90, size.y - 42), drive_text, HORIZONTAL_ALIGNMENT_CENTER, 180, 26, Color(1.0, 0.9, 0.6))
 	if prompt != "":
 		draw_rect(Rect2(Vector2(c.x - 170, c.y + 28), Vector2(340, 28)), Color(0.05, 0.05, 0.07, 0.55))
 		draw_string(font, Vector2(c.x - 170, c.y + 48), prompt, HORIZONTAL_ALIGNMENT_CENTER, 340, 18, Color(1, 1, 1))

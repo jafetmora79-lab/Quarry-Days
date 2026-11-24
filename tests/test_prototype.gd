@@ -277,6 +277,89 @@ func run() -> void:
 	ok(s.daylight() > 0.9 and not s.is_night(), "noon is bright")
 	s.minutes = 2.0 * 60.0
 	ok(s.is_night() and s.daylight() == 0.0, "02:00 is night")
+	# --- the truck and the storm-blocked road
+	ok(g.blocks.size() >= 9, "the storm left %d things on the road" % g.blocks.size())
+	var nd := 0
+	var nt := 0
+	var offmax := 0.0
+	for bid in g.blocks.keys():
+		var rb: RoadBlock = g.blocks[bid]
+		if rb.kind == "drift":
+			nd += 1
+		else:
+			nt += 1
+		offmax = maxf(offmax, g.road_distance(Vector2(rb.global_position.x, rb.global_position.z)))
+	ok(nd >= 5 and nt >= 3 and offmax < 1.5, "drifts (%d) and fallen trees (%d), all on the road (%.2f)" % [nd, nt, offmax])
+	var drift_b: RoadBlock = g.blocks["d1"]
+	g.econ.owned.erase("shovel")
+	ok(g.apply_swing(drift_b) == "needs_shovel", "a drift needs a shovel")
+	g.econ.owned["shovel"] = true
+	var dug := ""
+	var strokes := 0
+	while dug != "cleared" and strokes < 12:
+		g.s.stamina = 100.0
+		dug = g.apply_swing(drift_b)
+		strokes += 1
+	ok(dug == "cleared" and strokes >= 4 and strokes <= 7, "digging a drift out takes a few strokes (%d)" % strokes)
+	await process_frame
+	ok(not g.blocks.has("d1") and g.cleared_ids.has("d1"), "the drift is gone and remembered")
+	var fallen_b: RoadBlock = g.blocks["t1"]
+	var logs_before := get_nodes_in_group("log").size()
+	var chops := 0
+	var chopres := ""
+	while chopres != "cleared" and chops < 12:
+		g.s.stamina = 100.0
+		chopres = g.apply_swing(fallen_b)
+		chops += 1
+	ok(chopres == "cleared" and chops <= 8, "a fallen tree takes some chopping (%d)" % chops)
+	await process_frame
+	ok(not g.blocks.has("t1") and get_nodes_in_group("log").size() >= logs_before + 3, "it is gone, and leaves logs")
+	var trk_yard := Vector2(g.truck.global_position.x, g.truck.global_position.z)
+	ok(g.in_yard(trk_yard) and absf(g.truck.global_position.y - g.cabin_y) < 2.0, "the truck is parked in the yard")
+	ok(g.prompt_for(g.truck) == "E: get in the truck", "the prompt says how to get in")
+	g.enter_truck()
+	ok(g.driving and g.player.locked and g.is_warm(), "in the cab: you cannot walk, and the heater is on")
+	g.truck.use_ext = true
+	g.truck.v = 0.0
+	var rpt0: Dictionary = g.road_point(20.0)
+	var road0: Vector2 = rpt0["pos"]
+	var dir0: Vector2 = rpt0["tan"]
+	g.truck.global_position = Vector3(road0.x, g.height_at(road0.x, road0.y) + 0.3, road0.y)
+	g.truck.rotation.y = atan2(-dir0.x, -dir0.y)
+	g.truck.ext = Vector3(1, 0, 0)
+	for i in 240:
+		await physics_frame
+	var tpos := Vector2(g.truck.global_position.x, g.truck.global_position.z)
+	ok(tpos.distance_to(road0) > 15.0, "the truck drives (%.0f m)" % tpos.distance_to(road0))
+	ok(g.road_distance(tpos) < Truck.ROAD_LIMIT + 0.5, "and stays on the road (%.2f m off the line)" % g.road_distance(tpos))
+	# leaving the road: it just slides along the edge
+	var rpt2: Dictionary = g.road_point(200.0)
+	var road2: Vector2 = rpt2["pos"]
+	var dir2: Vector2 = rpt2["tan"]
+	g.truck.global_position = Vector3(road2.x, g.height_at(road2.x, road2.y) + 0.3, road2.y)
+	g.truck.rotation.y = atan2(dir2.y, -dir2.x)
+	g.truck.v = 8.0
+	g.truck.ext = Vector3(1, 0, 0)
+	for i in 180:
+		await physics_frame
+	var off2: float = g.road_distance(Vector2(g.truck.global_position.x, g.truck.global_position.z))
+	ok(off2 <= Truck.ROAD_LIMIT + 0.5, "driving at the forest only slides along the road edge (%.2f)" % off2)
+	# a drift_b stops it
+	var rpt3: Dictionary = g.road_point(156.0)
+	var road3: Vector2 = rpt3["pos"]
+	var dir3: Vector2 = rpt3["tan"]
+	g.truck.global_position = Vector3(road3.x, g.height_at(road3.x, road3.y) + 0.3, road3.y)
+	g.truck.rotation.y = atan2(-dir3.x, -dir3.y)
+	g.truck.v = 0.0
+	g.truck.ext = Vector3(1, 0, 0)
+	for i in 330:
+		await physics_frame
+	var dd: float = g.truck.global_position.distance_to((g.blocks["d2"] as RoadBlock).global_position)
+	ok(dd > 1.8 and dd < 11.0, "a drift stops the truck (%.1f m from it)" % dd)
+	g.truck.use_ext = false
+	g.truck.v = 0.0
+	g.exit_truck()
+	ok(not g.driving and not g.player.locked and not g.player.body_shape.disabled and not g.player.frozen, "getting out gives you your legs back")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

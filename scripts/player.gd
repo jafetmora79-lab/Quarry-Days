@@ -14,13 +14,16 @@ const REACH := 2.8
 var cam: Camera3D
 var survival: Survival
 var locked: bool = false
+var frozen: bool = false                 ## true while driving: the truck moves the player
+var body_shape: CollisionShape3D
 var swing_cd: float = 0.0
 var pitch: float = 0.0
 var axe: Node3D
 var bob: float = 0.0
 
 func _ready() -> void:
-	var cs := CollisionShape3D.new()
+	body_shape = CollisionShape3D.new()
+	var cs := body_shape
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.35
 	cap.height = 1.75
@@ -109,6 +112,8 @@ func look_at_thing() -> Dictionary:
 
 func _physics_process(delta: float) -> void:
 	swing_cd = maxf(0.0, swing_cd - delta)
+	if frozen:
+		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	if locked:

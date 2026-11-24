@@ -18,6 +18,7 @@ var sold_day: int = -1
 ## shop id -> items. `requires` is an item id (or a list of them) that must be owned first. kind: "project" (the house) or "item".
 const CATALOG := {
 	"tools": [
+		{"id": "shovel", "name": "Snow shovel", "price": 30, "desc": "For digging out the road. The storm buried it overnight."},
 		{"id": "carrier", "name": "Log carrier", "price": 180, "desc": "Straps for hauling: carry six logs instead of three."},
 		{"id": "felling_axe", "name": "Felling axe", "price": 320, "desc": "Bites deeper: trees fall in fewer swings and each swing tires you less."},
 		{"id": "maul", "name": "Splitting maul", "price": 260, "desc": "Splits firewood with half the effort.", "requires": "workshop"},

@@ -1,0 +1,223 @@
+extends CharacterBody3D
+class_name Truck
+## The player's old pickup. Arcade driving: W/S throttle, A/D steer, Space brake. It can only go where there is road (or the yard): leave the
+## tarmac and it slides along the edge. Drifts and fallen trees stop it. The front of the truck is -Z.
+
+const MAX_SPEED := 11.0
+const REVERSE_SPEED := 4.0
+const ACCEL := 5.0
+const BRAKE := 11.0
+const DRAG := 1.4
+const STEER_RATE := 0.95
+const ROAD_LIMIT := 4.3
+const GRAVITY := 25.0
+
+var game: Node3D
+var v: float = 0.0                         ## forward speed, m/s (negative: reversing)
+var active: bool = false                   ## someone is driving it
+var use_ext: bool = false                  ## tests drive it with `ext` = (throttle, steer, brake)
+var ext: Vector3 = Vector3.ZERO
+var model: Node3D
+var wheels: Array[Node3D] = []
+var lights: Array[SpotLight3D] = []
+var glow_mat: StandardMaterial3D
+
+func _ready() -> void:
+	add_to_group("truck")
+	collision_layer = 1
+	collision_mask = 3                     ## the world, and the drifts and trees on the road
+	floor_snap_length = 1.0
+	floor_max_angle = deg_to_rad(50.0)
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(1.9, 1.5, 4.8)
+	cs.shape = sh
+	cs.position = Vector3(0, 0.78, 0)
+	add_child(cs)
+	_build_model()
+
+func _pm(parent: Node, pos: Vector3, size: Vector3, col: Color, rough: float = 0.8) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	mi.material_override = m
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+## A one-sided panel: seen from the front/top only, so it is invisible from inside the cab. `rot` turns it (a quad faces +Z by default).
+func _pq(parent: Node, pos: Vector3, size: Vector2, col: Color, rot: Vector3, rough: float = 0.8) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = size
+	mi.mesh = qm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	mi.material_override = m
+	mi.position = pos
+	mi.rotation_degrees = rot
+	parent.add_child(mi)
+	return mi
+
+func _build_model() -> void:
+	model = Node3D.new()
+	model.name = "Model"
+	add_child(model)
+	var paint := Color(0.24, 0.4, 0.3)
+	var snow := Color(0.95, 0.97, 1.0)
+	var dark := Color(0.1, 0.1, 0.11)
+	_pm(model, Vector3(0, 0.82, 0.2), Vector3(1.9, 0.7, 4.6), paint)
+	_pm(model, Vector3(0, 1.12, -1.7), Vector3(1.84, 0.3, 1.4), paint)
+	_pm(model, Vector3(0, 1.55, -0.3), Vector3(1.84, 0.95, 1.6), paint.lightened(0.05))
+	_pq(model, Vector3(0, 1.62, -1.115), Vector2(1.6, 0.55), Color(0.3, 0.4, 0.5), Vector3(0, 180, 0), 0.2)
+	_pm(model, Vector3(0, 1.0, 1.65), Vector3(1.84, 0.1, 1.9), Color(0.2, 0.2, 0.22))
+	for sx in [-0.9, 0.9]:
+		_pm(model, Vector3(sx, 1.3, 1.65), Vector3(0.08, 0.5, 1.9), paint)
+	_pm(model, Vector3(0, 1.3, 0.72), Vector3(1.84, 0.5, 0.08), paint)
+	_pm(model, Vector3(0, 1.3, 2.6), Vector3(1.84, 0.5, 0.08), paint)
+	_pm(model, Vector3(0, 0.55, -2.45), Vector3(2.0, 0.2, 0.2), Color(0.55, 0.55, 0.58))
+	_pm(model, Vector3(0, 0.55, 2.7), Vector3(2.0, 0.2, 0.2), Color(0.55, 0.55, 0.58))
+	_pq(model, Vector3(0, 2.05, -0.3), Vector2(1.9, 1.7), snow, Vector3(-90, 0, 0), 0.9)
+	_pq(model, Vector3(0, 1.29, -1.7), Vector2(1.8, 1.3), snow, Vector3(-90, 0, 0), 0.9)
+	_pq(model, Vector3(0, 1.07, 1.65), Vector2(1.7, 1.8), snow, Vector3(-90, 0, 0), 0.9)
+	# headlights
+	glow_mat = StandardMaterial3D.new()
+	glow_mat.albedo_color = Color(0.9, 0.9, 0.8)
+	glow_mat.emission_enabled = true
+	glow_mat.emission = Color(1.0, 0.95, 0.75)
+	glow_mat.emission_energy_multiplier = 0.2
+	for sx in [-0.7, 0.7]:
+		var hl := _pm(model, Vector3(sx, 0.98, -2.42), Vector3(0.32, 0.2, 0.05), Color.WHITE)
+		hl.material_override = glow_mat
+		var sp := SpotLight3D.new()
+		sp.position = Vector3(sx, 0.98, -2.5)
+		sp.spot_range = 40.0
+		sp.spot_angle = 30.0
+		sp.light_energy = 0.0
+		sp.light_color = Color(1.0, 0.95, 0.8)
+		model.add_child(sp)
+		lights.append(sp)
+	# wheels
+	for wp in [Vector3(-0.98, 0.42, -1.55), Vector3(0.98, 0.42, -1.55), Vector3(-0.98, 0.42, 1.6), Vector3(0.98, 0.42, 1.6)]:
+		var pivot := Node3D.new()
+		pivot.position = wp
+		model.add_child(pivot)
+		var wm := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.42
+		cm.bottom_radius = 0.42
+		cm.height = 0.3
+		cm.radial_segments = 12
+		wm.mesh = cm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = dark
+		wm.material_override = m
+		wm.rotation_degrees.z = 90.0
+		pivot.add_child(wm)
+		wheels.append(pivot)
+	# what you see from the driver's seat: dashboard, steering wheel, seat
+	_pm(model, Vector3(0, 1.27, -0.95), Vector3(1.6, 0.24, 0.42), Color(0.12, 0.12, 0.13))
+	_pm(model, Vector3(-0.45, 1.2, -0.05), Vector3(0.55, 0.5, 0.5), Color(0.35, 0.2, 0.15))
+	var wheel := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.15
+	tm.outer_radius = 0.19
+	tm.rings = 14
+	tm.ring_segments = 6
+	wheel.mesh = tm
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.08, 0.08, 0.08)
+	wheel.material_override = wmat
+	wheel.position = Vector3(-0.45, 1.5, -0.72)
+	wheel.rotation_degrees.x = 65.0
+	model.add_child(wheel)
+
+func set_lights(on: bool) -> void:
+	for l in lights:
+		l.light_energy = 3.0 if on else 0.0
+	glow_mat.emission_energy_multiplier = 2.0 if on else 0.2
+
+func _physics_process(delta: float) -> void:
+	var th := 0.0
+	var st := 0.0
+	var br := true
+	if use_ext:
+		th = ext.x
+		st = ext.y
+		br = ext.z > 0.5
+	elif active:
+		th = Input.get_axis("move_back", "move_forward")
+		st = Input.get_axis("move_right", "move_left")
+		br = Input.is_action_pressed("jump")
+	drive(delta, th, st, br)
+	if active and game != null:
+		game.sync_driver()
+
+## One step of driving. throttle -1..1, steer -1 (right)..1 (left), brake on/off.
+func drive(dt: float, th: float, st: float, br: bool) -> void:
+	if th > 0.05:
+		if v < -0.2:
+			v = move_toward(v, 0.0, BRAKE * dt)
+		else:
+			v = minf(v + ACCEL * th * dt, MAX_SPEED)
+	elif th < -0.05:
+		if v > 0.2:
+			v = move_toward(v, 0.0, BRAKE * dt)
+		else:
+			v = maxf(v + ACCEL * th * dt * 0.7, -REVERSE_SPEED)
+	else:
+		v = move_toward(v, 0.0, DRAG * dt)
+	if br:
+		v = move_toward(v, 0.0, BRAKE * 1.5 * dt)
+	var steer_factor := clampf(absf(v) / 5.0, 0.0, 1.0) * signf(v)
+	rotation.y += st * STEER_RATE * steer_factor * dt
+	var fwd := -global_transform.basis.z
+	velocity.x = fwd.x * v
+	velocity.z = fwd.z * v
+	if is_on_floor():
+		velocity.y = -1.0
+	else:
+		velocity.y -= GRAVITY * dt
+	move_and_slide()
+	var real := get_real_velocity()
+	if absf(v) > 1.0 and Vector2(real.x, real.z).length() < absf(v) * 0.45:
+		v = move_toward(v, 0.0, 30.0 * dt)      ## ran into something
+	_clamp_to_road()
+	_tilt(dt)
+	for w in wheels:
+		w.rotation.x -= v * dt / 0.42
+
+## Off the road you are pushed back to its edge: this is a pickup, not a tractor.
+func _clamp_to_road() -> void:
+	if game == null:
+		return
+	var p := Vector2(global_position.x, global_position.z)
+	if game.in_yard(p):
+		return
+	var d: float = game.road_distance(p)
+	if d <= ROAD_LIMIT:
+		return
+	var q: Vector2 = game.road_nearest(p)
+	var dir := (p - q).normalized()
+	var np := q + dir * ROAD_LIMIT
+	global_position.x = np.x
+	global_position.z = np.y
+	v *= 0.96
+
+func _tilt(dt: float) -> void:
+	if game == null:
+		return
+	var gp := global_position
+	var fwd := -global_transform.basis.z
+	var right := global_transform.basis.x
+	var hf: float = game.height_at(gp.x + fwd.x * 1.8, gp.z + fwd.z * 1.8)
+	var hb: float = game.height_at(gp.x - fwd.x * 1.8, gp.z - fwd.z * 1.8)
+	var hr: float = game.height_at(gp.x + right.x * 1.0, gp.z + right.z * 1.0)
+	var hl: float = game.height_at(gp.x - right.x * 1.0, gp.z - right.z * 1.0)
+	model.rotation.x = lerpf(model.rotation.x, atan2(hf - hb, 3.6), minf(1.0, 8.0 * dt))
+	model.rotation.z = lerpf(model.rotation.z, atan2(hr - hl, 2.0), minf(1.0, 8.0 * dt))
