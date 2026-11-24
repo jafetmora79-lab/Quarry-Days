@@ -282,8 +282,8 @@ func _build_environment() -> void:
 	env.fog_density = 0.0075
 	env.fog_sky_affect = 0.25
 	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.05
+	env.glow_intensity = 0.25
+	env.glow_bloom = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -538,10 +538,10 @@ func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trun
 		var y := lerpf(y0, y1, f)
 		var rad := lerpf(rad0, rad1, pow(f, 0.85))
 		var apex_y := y + lerpf(3.2, 1.8, f)
-		var green := Color(0.05, 0.27, 0.1).lerp(Color(0.12, 0.4, 0.15), r.randf())
-		var tip := green.lerp(Color(0.9, 0.95, 0.96), lerpf(0.3, 0.62, f))
-		var ring := green.lerp(Color(0.9, 0.95, 0.96), 0.06)
-		var under := green.lightened(0.05)
+		var green := Color(0.05, 0.3, 0.08).lerp(Color(0.1, 0.42, 0.12), r.randf())
+		var tip := green.darkened(0.12)                       ## inner part, near the trunk: the darkest, like it is shaded by the branches above
+		var ring := green.lerp(Color(0.9, 0.95, 0.96), lerpf(0.22, 0.5, f))   ## outer edge: where the snow lies on the branches
+		var under := green.darkened(0.2)
 		var pts: Array[Vector3] = []
 		for i in 9:
 			var a := TAU * i / 9.0 + r.randf_range(-0.12, 0.12)
