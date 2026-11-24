@@ -10,6 +10,8 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Outdoor temperature = base for the day (falls over the season) + weather modifier + time of day + altitude.
 
 ## 2. Warmth (the core survival system)
+- Difficulty goal: forgiving. Cold is a gentle pressure early (long grace before real damage) and only gets tense
+  in deep winter and blizzards. Warnings come early and recovery is always close.
 - Body warmth: 0 to 100. Starts at 100.
 - Drain per game minute outside = outdoor cold - clothing insulation, never below 0.
   - Example: cold 1.0/min, tier-1 gear halves it, tier-3 gear drops it to a tenth.
@@ -18,6 +20,16 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Below 40: screen frosts and the player slows. Below 15: stamina doesn't recover and vision narrows.
   At 0: you pass out and wake at the cabin or bunker (see failure).
 - Wetness: wading water or falling in snow adds wetness, which doubles cold drain until you dry by a fire.
+
+## 2b. Hunger (daily breakfast)
+- Hunger meter 0 to 100. You wake up hungry (about 30) every morning, so a trip to the diner is the daily ritual.
+- Drains slowly (about 100 over a game day). Heavy work (chopping) drains faster.
+- A diner breakfast fills most of the meter and gives a warmth and stamina buff for several hours.
+- Low hunger (below 30): stamina regenerates slowly and warmth drains faster. At 0: weak and slowed, but you never die
+  of hunger, you just can't work well until you eat.
+- Emergency food at home (canned goods, bought in town) gives a small refill, so one bad day isn't a disaster, but only
+  the diner gives the full buff.
+- Later: a stove lets you cook simple meals from bought ingredients, never as good as the diner.
 
 ## 3. Cabin and furnace
 - The cabin has an indoor temperature per room. Insulation level, windows and doors set how fast it loses heat.
@@ -35,10 +47,16 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Trees do not regrow quickly. Land has a finite count near the cabin, so you have to roam further over time.
 - Carry limit: by hand about 2 logs, then log carrier, sled, then the truck bed. Weight slows movement.
 
+## 4b. Tools do not wear out
+- Tools never break. Each tier is simply better (more damage, less stamina, bigger capacity). Upgrades are pure progress.
+
 ## 5. Building the cabin
 - Upgrades are projects with a material list (planks, firewood, nails, glass, insulation).
 - Stages: shack -> sealed shack -> cabin -> lodge. Each stage raises insulation, storage and available furniture.
 - Materials can be cut yourself (planks, beams) or bought in town (nails, glass, insulation, fixtures).
+- Buy and build: some things are bought ready-made, others are crafted at home from your own wood and parts.
+  Crafted: planks, firewood, simple furniture (table, shelf, bench), fences. Bought: nails, glass, insulation, stoves,
+  tools, clothes, finer furniture.
 - Furniture: placeable objects from the furniture store, snapped to a grid. Some give gameplay effects
   (better bed = faster rest, stove = cooking, radio = forecast, clock = shows time).
 
@@ -62,7 +80,8 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - The town has opening hours. Shops close at night, so you can't loot them.
 - Diner: breakfast gives a warmth buff and a stamina buff for several hours. Sitting for the meal advances story talk.
 - Prices and stock change as story trust and your gear tier go up.
-- Walking the road takes about 25 real minutes each way early on; driving is about 4.
+- Walking the road takes about 8 real minutes each way (shortcut trails and a few points of interest keep it
+  interesting); driving is about 3. There is no fast travel; only the first walk is a long one.
 
 ## 9. Wildlife events
 - A director rolls once per game day to see whether an event can start, with weather and area limits.
@@ -94,9 +113,14 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Cabin shell with a furnace, one axe, 10 trees, a warmth meter, day/night, sleep, and fuel burning.
 - No town and no truck yet. Goal: prove that the chop -> carry -> burn -> survive loop is fun.
 
+## Decisions so far
+- Cold is forgiving.
+- Real hunger system: daily trip to the diner.
+- Tools never wear out.
+- Both buying and crafting.
+- Walks to town are about 8 minutes, not 25.
+
 ## Open questions
-- How hard should the cold be on a first playthrough: forgiving or tense?
-- Should hunger and food be a real system, or only breakfast buffs?
-- Do tools wear out and need replacing?
 - Is there a map and compass, or only landmarks?
-- Should the player be able to craft at home, or only buy?
+- How many days does the story take, and how many chapters?
+- Does the bunker need power (a generator) as a restoration step?
