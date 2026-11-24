@@ -12,6 +12,8 @@ var warmth: float = 100.0
 var hunger: float = 60.0               ## 100 is full
 var stamina: float = 100.0
 var fuel: float = 0.0                  ## furnace burn time left, game minutes
+var buff: float = 0.0                  ## minutes left of a good breakfast: warmer and quicker to recover
+var cold_mult: float = 1.0             ## 1.0 with no gear; coats and parkas lower it
 var outside_cold: float = 1.0          ## 1.0 is the plain winter day; blizzards and deep winter raise it
 
 const FUEL_PER_LOG := 60.0
@@ -77,14 +79,18 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 	if fuel > 0.0:
 		fuel = maxf(0.0, fuel - mins)
 	hunger = maxf(0.0, hunger - HUNGER_DRAIN * mins)
-	var regen := STAMINA_REGEN * dt
+	if buff > 0.0:
+		buff = maxf(0.0, buff - mins)
+	var regen := STAMINA_REGEN * dt * (1.2 if buff > 0.0 else 1.0)
 	if hunger < 30.0:
 		regen *= 0.5
 	stamina = minf(100.0, stamina + regen)
 	if warm:
 		warmth = minf(100.0, warmth + WARM_GAIN * mins)
 	else:
-		var drain := COLD_DRAIN * outside_cold * mins
+		var drain := COLD_DRAIN * outside_cold * cold_mult * mins
+		if buff > 0.0:
+			drain *= 0.8
 		if hunger < 30.0:
 			drain *= 1.5
 		if is_night():
@@ -98,6 +104,7 @@ func sleep() -> bool:
 	var t := time_of_day()
 	var to_morning := SUNRISE - t if t < SUNRISE else DAY_MIN - t + SUNRISE
 	minutes += to_morning
+	buff = maxf(0.0, buff - to_morning)
 	fuel = maxf(0.0, fuel - to_morning * 0.5)
 	hunger = maxf(0.0, hunger - to_morning * HUNGER_DRAIN * 0.5)
 	stamina = 100.0

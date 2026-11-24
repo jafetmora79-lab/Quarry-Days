@@ -91,7 +91,7 @@ func run() -> void:
 	ok(logs.size() >= 1, "felled tree leaves logs (%d)" % logs.size())
 	# carry, split on the block, and feed the furnace with firewood
 	s.fuel = 0.0
-	ok(g.LOG_CAP == 3, "a man carries three logs")
+	ok(g.econ.log_cap() == 3, "a man carries three logs")
 	ok(g.apply_interact(logs[0]) == "picked", "pick up a log")
 	ok(g.apply_interact(g.furnace) == "empty", "the furnace does not take whole logs")
 	ok(g.apply_swing(g.block) == "empty", "nothing on the block yet")
@@ -110,6 +110,66 @@ func run() -> void:
 	g.logs_carried = 3
 	ok(logs.size() < 2 or g.apply_interact(logs[1]) == "full", "hands full at the carry limit of three")
 	g.logs_carried = 0
+	# --- money, shops, breakfast
+	g.logs_carried = 0
+	g.firewood = 0
+	var e: Economy = g.econ
+	e.money = 40
+	ok(e.log_price(0) == 25 and e.piece_price(0) == 14, "base prices")
+	ok(e.piece_price(0) * 2 > e.log_price(0), "splitting a log earns more than selling it whole")
+	ok(e.log_price(300) <= int(round(25 * 1.5)), "winter prices plateau")
+	g.logs_carried = 2
+	g.firewood = 4
+	ok(g.shop_action("sawmill", "sell_all").begins_with("Sold 6"), "sell everything at the sawmill")
+	ok(e.money == 40 + 2 * 25 + 4 * 14 and g.logs_carried == 0 and g.firewood == 0, "money added, stock gone (%d)" % e.money)
+	ok(g.shop_action("sawmill", "sell_all") == "You've nothing to sell.", "nothing to sell")
+	e.money = 100
+	ok(g.shop_action("clothing", "parka").begins_with("You'll need"), "the parka needs the coat first")
+	ok(g.shop_action("clothing", "coat").begins_with("Bought") and e.money == 0 and absf(s.cold_mult - 0.7) < 0.001, "buy the coat, the cold gets through less")
+	ok(g.shop_action("clothing", "coat").begins_with("You already"), "cannot buy twice")
+	ok(g.shop_action("tools", "felling_axe").begins_with("You can't afford"), "too poor for the axe")
+	e.money = 400
+	g.shop_action("tools", "felling_axe")
+	g.shop_action("tools", "carrier")
+	ok(e.axe_damage() == 35.0 and e.log_cap() == 6 and g.hud.log_cap == 6, "axe and carrier change the numbers")
+	g.shop_action("furniture", "clock")
+	g.shop_action("furniture", "rug")
+	ok(g.placed.has("clock") and g.placed.has("rug"), "bought furniture appears in the cabin")
+	# the coat really slows the cold
+	s.buff = 0.0
+	s.warmth = 100.0
+	s.cold_mult = 1.0
+	for i in 300:
+		s.step(1.0, false)
+	var plain := s.warmth
+	s.warmth = 100.0
+	s.cold_mult = 0.7
+	for i in 300:
+		s.step(1.0, false)
+	ok(s.warmth > plain + 5.0, "warmer with a coat (%.1f vs %.1f)" % [s.warmth, plain])
+	s.cold_mult = e.cold_mult()
+	# diner
+	e.money = 30
+	s.hunger = 10.0
+	var d0b := s.day()
+	var msg: String = g.shop_action("diner", "breakfast")
+	ok(s.hunger >= 79.0 and s.buff > 200.0 and e.money == 20 and e.trust >= 1, "breakfast: fed, warm, paid, trust grows")
+	ok(msg.length() > 20, "the owner says something")
+	e.money = 3
+	s.hunger = 5.0
+	g.shop_action("diner", "breakfast")
+	ok(s.hunger > 30.0 and e.money == 3, "broke? the owner feeds you anyway")
+	var tr1 := e.trust
+	g.shop_action("diner", "breakfast")
+	ok(e.trust == tr1, "trust grows once per day, not per plate")
+	# the shop window
+	g.open_shop("tools")
+	await process_frame
+	ok(g.shop_menu.visible and g.menu_open and g.player.locked, "the shop window opens and freezes the player")
+	g.shop_menu.close_menu()
+	await process_frame
+	ok(not g.menu_open and not g.player.locked and not paused, "closing it gives control back")
+	ok(g.shop_menu.list_box.get_child_count() >= 0, "the list exists")
 	# hunger and food
 	s.hunger = 20.0
 	g.apply_interact(g.food)

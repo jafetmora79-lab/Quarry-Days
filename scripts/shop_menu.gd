@@ -1,0 +1,143 @@
+extends Control
+class_name ShopMenu
+## The window you get when you talk to someone behind a counter: buy things, sell logs, order breakfast. The game does the actual work
+## (`shop_action`); this only shows the choices and the result. Esc closes it.
+
+signal closed
+
+var game: Node
+var shop: String = ""
+var title_label: Label
+var money_label: Label
+var message_label: Label
+var list_box: VBoxContainer
+var message: String = ""
+
+const TITLES := {
+	"diner": "DINER",
+	"sawmill": "SAWMILL",
+	"tools": "TOOLS & SAWS",
+	"clothing": "CLOTHING",
+	"furniture": "FURNITURE",
+}
+
+func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	visible = false
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(640, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.09, 0.08, 0.96)
+	sb.border_color = Color(0.75, 0.6, 0.35)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(18)
+	panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	panel.add_child(vb)
+	title_label = Label.new()
+	title_label.add_theme_font_size_override("font_size", 26)
+	title_label.add_theme_color_override("font_color", Color(0.98, 0.88, 0.6))
+	vb.add_child(title_label)
+	money_label = Label.new()
+	money_label.add_theme_font_size_override("font_size", 18)
+	money_label.add_theme_color_override("font_color", Color(0.7, 0.95, 0.6))
+	vb.add_child(money_label)
+	message_label = Label.new()
+	message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	message_label.custom_minimum_size = Vector2(600, 0)
+	message_label.add_theme_font_size_override("font_size", 16)
+	message_label.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
+	vb.add_child(message_label)
+	vb.add_child(HSeparator.new())
+	list_box = VBoxContainer.new()
+	list_box.add_theme_constant_override("separation", 6)
+	vb.add_child(list_box)
+	vb.add_child(HSeparator.new())
+	var close := Button.new()
+	close.text = "Leave (Esc)"
+	close.pressed.connect(close_menu)
+	vb.add_child(close)
+
+func open_shop(shop_id: String, g: Node, greeting: String = "") -> void:
+	shop = shop_id
+	game = g
+	message = greeting
+	visible = true
+	_refresh()
+
+func close_menu() -> void:
+	if not visible:
+		return
+	visible = false
+	closed.emit()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if visible and event.is_action_pressed("ui_cancel"):
+		close_menu()
+		get_viewport().set_input_as_handled()
+
+func _row(text: String, sub: String, enabled: bool, action: String) -> void:
+	var box := VBoxContainer.new()
+	var b := Button.new()
+	b.text = text
+	b.disabled = not enabled
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 17)
+	b.pressed.connect(func() -> void:
+		message = game.shop_action(shop, action)
+		_refresh())
+	box.add_child(b)
+	if sub != "":
+		var l := Label.new()
+		l.text = sub
+		l.add_theme_font_size_override("font_size", 13)
+		l.add_theme_color_override("font_color", Color(0.7, 0.68, 0.62))
+		box.add_child(l)
+	list_box.add_child(box)
+
+func _refresh() -> void:
+	for c in list_box.get_children():
+		c.queue_free()
+	title_label.text = TITLES.get(shop, shop.to_upper())
+	var econ: Economy = game.econ
+	money_label.text = "Money: $%d" % econ.money
+	message_label.text = message
+	if shop == "sawmill":
+		var day: int = game.s.day()
+		var lp := econ.log_price(day)
+		var pp := econ.piece_price(day)
+		var logs: int = game.logs_carried
+		var pieces: int = game.firewood
+		_row("Sell logs  (%d)   $%d each" % [logs, lp], "", logs > 0, "sell_logs")
+		_row("Sell firewood  (%d)   $%d each" % [pieces, pp], "Split firewood sells for more per log than whole logs.", pieces > 0, "sell_pieces")
+		_row("Sell everything   $%d" % (logs * lp + pieces * pp), "", logs + pieces > 0, "sell_all")
+	elif shop == "diner":
+		var free := econ.money < Economy.BREAKFAST_PRICE
+		_row("Breakfast   $%d" % Economy.BREAKFAST_PRICE if not free else "Breakfast   (on the house today)", "Eggs, bacon, toast and coffee. Fills your belly, and keeps you warm for hours.", true, "breakfast")
+	else:
+		var items := econ.listing(shop)
+		if items.is_empty():
+			var l := Label.new()
+			l.text = "You've bought everything here."
+			list_box.add_child(l)
+		for it: Dictionary in items:
+			var locked: bool = it["locked"]
+			var price: int = it["price"]
+			var txt := "%s   $%d" % [it["name"], price]
+			var sub: String = it["desc"]
+			if locked:
+				sub = "Needs: %s.  %s" % [econ.find(it["requires"]).get("name", "?"), sub]
+			_row(txt, sub, not locked and econ.money >= price, it["id"])

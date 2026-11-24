@@ -5,6 +5,7 @@ class_name TownBuilder
 ## (u east, v south) from the town centre; the loop road itself is drawn by the game from the polylines it shares with this file.
 
 const LOOP_HALF := Vector2(62.0, 36.0)
+const SHOP_IDS := {"DINER": "diner", "SAWMILL": "sawmill", "TOOLS & SAWS": "tools", "CLOTHING": "clothing", "FURNITURE": "furniture"}
 
 ## The closed loop around the plaza, in local (u, v), with cut corners.
 static func loop_points() -> Array[Vector2]:
@@ -30,7 +31,10 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	parent.add_child(root)
 	var shop := func(u: float, v: float, size: Vector2, door: int, title: String, roof: Color, opts: Dictionary, plot: Vector2, gate: int) -> void:
 		var p := _at(t, u, v, h)
-		Kit.building(root, p, size, _yaw(door), title, roof, opts)
+		var o := opts.duplicate()
+		if SHOP_IDS.has(title):
+			o["shop"] = SHOP_IDS[title]
+		Kit.building(root, p, size, _yaw(door), title, roof, o)
 		var ext := Vector2(size.y, size.x) if (door == 2 or door == 3) else size
 		fps.append(Rect2(p.x - ext.x * 0.5, p.z - ext.y * 0.5, ext.x, ext.y))
 		if plot != Vector2.ZERO:

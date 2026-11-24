@@ -207,12 +207,47 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	if opts.get("steeple", false):
 		box(root, Vector3(0, h + 2.4, -hz * 0.4), Vector3(1.6, 2.4, 1.6), Color(0.42, 0.3, 0.2), false)
 		cyl(root, Vector3(0, h + 4.9, -hz * 0.4), 1.25, 2.6, Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.0, 4)
+	if opts.has("shop"):
+		counter(root, size, String(opts["shop"]))
 	if opts.get("pumps", false):
 		box(root, Vector3(0, 0.04, hz + 3.2), Vector3(size.x, 0.08, 5.5), Color(0.5, 0.5, 0.52), false)
 		for sx in [-1.2, 1.2]:
 			box(root, Vector3(sx, 0.75, hz + 3.6), Vector3(0.55, 1.5, 0.45), Color(0.7, 0.15, 0.12))
 			box(root, Vector3(sx, 1.55, hz + 3.6), Vector3(0.6, 0.12, 0.5), Color(0.95, 0.9, 0.85), false)
 	return root
+
+## A shop counter with the person behind it. Talking to the counter (E) opens the shop's window.
+static func counter(parent: Node, size: Vector2, shop_id: String) -> void:
+	var hz := size.y * 0.5
+	var w := minf(size.x * 0.6, 5.0)
+	var c := box(parent, Vector3(0, 0.55, -hz + 2.2), Vector3(w, 1.1, 0.8), Color(0.38, 0.25, 0.15))
+	c.add_to_group("counter")
+	c.set_meta("shop", shop_id)
+	box(parent, Vector3(0, 1.12, -hz + 2.2), Vector3(w + 0.1, 0.07, 0.95), Color(0.85, 0.78, 0.65), false)
+	var apron := {"diner": Color(0.85, 0.8, 0.7), "sawmill": Color(0.5, 0.35, 0.2), "tools": Color(0.25, 0.35, 0.5), "clothing": Color(0.6, 0.3, 0.45), "furniture": Color(0.4, 0.5, 0.35)}
+	var body_col: Color = apron.get(shop_id, Color(0.5, 0.5, 0.5))
+	var f := Node3D.new()
+	f.position = Vector3(0, 0, -hz + 1.2)
+	parent.add_child(f)
+	box(f, Vector3(0, 0.55, 0), Vector3(0.5, 1.1, 0.3), Color(0.2, 0.2, 0.25), false)
+	box(f, Vector3(0, 1.0, 0.06), Vector3(0.52, 0.7, 0.18), body_col, false)
+	var head := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.19
+	sm.height = 0.38
+	sm.radial_segments = 10
+	sm.rings = 5
+	head.mesh = sm
+	head.material_override = mat(Color(0.85, 0.65, 0.5))
+	head.position = Vector3(0, 1.55, 0)
+	f.add_child(head)
+	box(f, Vector3(0, 1.72, 0), Vector3(0.42, 0.1, 0.42), body_col.darkened(0.3), false)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 2.3, -hz + 2.4)
+	lamp.light_color = Color(1.0, 0.8, 0.55)
+	lamp.light_energy = 1.6
+	lamp.omni_range = 9.0
+	parent.add_child(lamp)
 
 # ---- fences and small props -------------------------------------------------------------------------------------
 

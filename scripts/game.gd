@@ -41,6 +41,10 @@ var smoke: CPUParticles3D
 var bed: StaticBody3D
 var food: StaticBody3D
 var cans: int = 3
+var econ: Economy = Economy.new()
+var shop_menu: ShopMenu
+var menu_open: bool = false
+var placed: Dictionary = {}              ## furniture id -> its node in the cabin
 var logs_carried: int = 0
 var firewood: int = 0
 var block: StaticBody3D                  ## the chopping block in the yard
@@ -99,6 +103,8 @@ func _ready() -> void:
 	_build_minimap()
 	_build_hud()
 	_refresh_trees()
+	_apply_gear()
+	_apply_furniture()
 
 # ---- terrain ---------------------------------------------------------------------------------------------------
 
@@ -973,13 +979,19 @@ func _build_hud() -> void:
 	add_child(layer)
 	hud = Hud.new()
 	hud.survival = s
-	hud.log_cap = LOG_CAP
+	hud.log_cap = econ.log_cap()
 	hud.firewood_cap = FIREWOOD_CAP
 	hud.map_tex = mm_vp.get_texture()
 	hud.map_radius = MAP_RADIUS
 	hud.landmarks = landmarks
 	hud.player = player
 	layer.add_child(hud)
+	var layer2 := CanvasLayer.new()
+	layer2.layer = 20
+	add_child(layer2)
+	shop_menu = ShopMenu.new()
+	layer2.add_child(shop_menu)
+	shop_menu.closed.connect(_on_menu_closed)
 	hud.say("Day 1. Chop trees, haul logs to the furnace, keep warm. Pinecrest is down the road.")
 
 # ---- interaction -----------------------------------------------------------------------------------------------------
@@ -995,8 +1007,10 @@ func prompt_for(o: Object) -> String:
 		return ""
 	if o.is_in_group("tree"):
 		return "Left click: chop"
+	if o.is_in_group("counter"):
+		return "E: talk (%s)" % String(o.get_meta("shop")).to_upper()
 	if o.is_in_group("log"):
-		return "E: pick up log" if logs_carried < LOG_CAP else "Hands full"
+		return "E: pick up log" if logs_carried < econ.log_cap() else "Hands full"
 	if o.is_in_group("furnace"):
 		if firewood > 0:
 			return "E: put firewood in the furnace"
@@ -1019,7 +1033,7 @@ func apply_swing(o: Object) -> String:
 		if firewood + 2 > FIREWOOD_CAP:
 			hud.say("Your arms are full of firewood. Feed the furnace first.")
 			return "full"
-		if not s.spend_stamina(SPLIT_COST):
+		if not s.spend_stamina(econ.split_cost()):
 			hud.say("Too tired to swing. Catch your breath.")
 			return "tired"
 		_split_log()
@@ -1028,23 +1042,26 @@ func apply_swing(o: Object) -> String:
 		return "split"
 	if o == null or not o.is_in_group("tree"):
 		return "air"
-	if not s.spend_stamina(AXE_COST):
+	if not s.spend_stamina(econ.axe_cost()):
 		hud.say("Too tired to swing. Catch your breath.")
 		return "tired"
 	var tr := o as ChoppableTree
-	return "felled" if tr.chop(AXE_DAMAGE, player.global_position) else "hit"
+	return "felled" if tr.chop(econ.axe_damage(), player.global_position) else "hit"
 
 func apply_interact(o: Object) -> String:
 	if o == null:
 		return "none"
 	if o.is_in_group("log"):
-		if logs_carried >= LOG_CAP:
+		if logs_carried >= econ.log_cap():
 			hud.say("Your hands are full.")
 			return "full"
 		logs_carried += 1
 		o.queue_free()
 		hud.logs = logs_carried
 		return "picked"
+	if o.is_in_group("counter"):
+		open_shop(String(o.get_meta("shop")))
+		return "shop"
 	if o.is_in_group("block"):
 		if block_loaded:
 			hud.say("Swing the axe to split it.")
@@ -1091,6 +1108,131 @@ func is_warm() -> bool:
 	var inside := absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and absf(p.y - cabin_y) < 3.0
 	return inside or p.distance_to(furnace.global_position) < 3.5
 
+# ---- shops, gear, furniture --------------------------------------------------------------------------------------
+
+const GREETINGS := {
+	"sawmill": "Bring me what you've cut. I pay by the log, and a bit more for split firewood.",
+	"tools": "Axes, saws, shovels. Good tools make a winter shorter.",
+	"clothing": "Winter up there is no joke. Dress for it.",
+	"furniture": "A cabin isn't a home until it has a few things in it.",
+}
+
+func open_shop(shop: String) -> void:
+	var greeting: String = GREETINGS.get(shop, "")
+	if shop == "diner":
+		greeting = econ.owner_line() if econ.trust > 0 else Economy.OWNER_LINES[0]
+	menu_open = true
+	player.locked = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+	shop_menu.open_shop(shop, self, greeting)
+
+func _on_menu_closed() -> void:
+	menu_open = false
+	player.locked = false
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+## What happens when a button in a shop window is pressed. Returns the message to show.
+func shop_action(shop: String, action: String) -> String:
+	var day := s.day()
+	if shop == "sawmill":
+		var lp := econ.log_price(day)
+		var pp := econ.piece_price(day)
+		var earned := 0
+		var sold := 0
+		if action == "sell_logs" or action == "sell_all":
+			earned += logs_carried * lp
+			sold += logs_carried
+			logs_carried = 0
+		if action == "sell_pieces" or action == "sell_all":
+			earned += firewood * pp
+			sold += firewood
+			firewood = 0
+		if sold == 0:
+			return "You've nothing to sell."
+		econ.money += earned
+		hud.logs = logs_carried
+		hud.firewood = firewood
+		return "Sold %d for $%d. Pleasure doing business." % [sold, earned]
+	if shop == "diner":
+		var free := econ.money < Economy.BREAKFAST_PRICE
+		if not free:
+			econ.money -= Economy.BREAKFAST_PRICE
+		s.eat(30.0 if free else 70.0)
+		s.buff = 120.0 if free else 240.0
+		s.minutes += 20.0
+		if econ.last_visit_day != s.day():
+			econ.trust += 1
+			econ.last_visit_day = s.day()
+		var line := econ.owner_line()
+		return line + "\n\n" + ("(On the house. You look like you need it.)" if free else "(Hunger restored. You'll stay warm a few hours.)")
+	var r := econ.buy(action)
+	var item := econ.find(action)
+	match r:
+		"ok":
+			_apply_gear()
+			_apply_furniture()
+			return "Bought: %s." % item.get("name", action)
+		"poor":
+			return "You can't afford that yet."
+		"locked":
+			return "You'll need the earlier one first."
+		"owned":
+			return "You already have that."
+	return "Nothing happened."
+
+## What you own changes how you play: the coat slows the cold, the carrier raises the log limit.
+func _apply_gear() -> void:
+	s.cold_mult = econ.cold_mult()
+	hud.log_cap = econ.log_cap()
+
+## Puts bought furniture into the cabin.
+func _apply_furniture() -> void:
+	for id in econ.owned.keys():
+		if placed.has(id) or econ.find(id).is_empty():
+			continue
+		var r := cabin_root
+		var n := Node3D.new()
+		r.add_child(n)
+		placed[id] = n
+		match id:
+			"clock":
+				Kit.cyl(n, Vector3(0, 1.9, -2.27), 0.26, 0.05, Color(0.95, 0.93, 0.85), Vector3(90, 0, 0), -1.0, 16)
+				Kit.box(n, Vector3(0, 1.94, -2.24), Vector3(0.03, 0.2, 0.02), Color(0.1, 0.1, 0.1), false)
+				Kit.box(n, Vector3(0.05, 1.9, -2.24), Vector3(0.14, 0.03, 0.02), Color(0.1, 0.1, 0.1), false)
+			"rug":
+				Kit.box(n, Vector3(0, 0.115, 0.3), Vector3(2.4, 0.02, 1.7), Color(0.55, 0.2, 0.18), false)
+				Kit.box(n, Vector3(0, 0.126, 0.3), Vector3(2.0, 0.01, 1.3), Color(0.8, 0.65, 0.4), false)
+			"lamp":
+				Kit.cyl(n, Vector3(-1.9, 0.52, 1.3), 0.07, 0.1, Color(0.25, 0.2, 0.15))
+				var sh := Kit.cyl(n, Vector3(-1.9, 0.68, 1.3), 0.2, 0.2, Color(1.0, 0.85, 0.55), Vector3.ZERO, 0.12, 10)
+				var m := sh.material_override as StandardMaterial3D
+				m.emission_enabled = true
+				m.emission = Color(1.0, 0.7, 0.35)
+				m.emission_energy_multiplier = 1.2
+				var l := OmniLight3D.new()
+				l.position = Vector3(-1.9, 0.9, 1.3)
+				l.light_color = Color(1.0, 0.75, 0.45)
+				l.light_energy = 0.8
+				l.omni_range = 5.0
+				n.add_child(l)
+			"shelf":
+				Kit.box(n, Vector3(-2.78, 1.2, -0.2), Vector3(0.28, 1.5, 1.4), Color(0.34, 0.22, 0.13), false)
+				for i in 3:
+					Kit.box(n, Vector3(-2.6, 0.7 + i * 0.45, -0.2), Vector3(0.32, 0.04, 1.35), Color(0.45, 0.3, 0.18), false)
+					for k in 5:
+						Kit.box(n, Vector3(-2.62, 0.82 + i * 0.45, -0.7 + k * 0.22), Vector3(0.18, 0.24, 0.09), [Color(0.6, 0.2, 0.2), Color(0.2, 0.35, 0.5), Color(0.5, 0.45, 0.2), Color(0.25, 0.4, 0.25), Color(0.5, 0.3, 0.45)][k], false)
+			"radio":
+				Kit.box(n, Vector3(-1.55, 0.58, 1.15), Vector3(0.38, 0.22, 0.16), Color(0.25, 0.18, 0.12), false)
+				Kit.box(n, Vector3(-1.62, 0.58, 1.235), Vector3(0.18, 0.12, 0.01), Color(0.75, 0.7, 0.5), false)
+				Kit.cyl(n, Vector3(-1.45, 0.58, 1.24), 0.03, 0.02, Color(0.8, 0.8, 0.8), Vector3(90, 0, 0))
+			"armchair":
+				Kit.box(n, Vector3(-0.9, 0.3, -1.4), Vector3(0.8, 0.4, 0.8), Color(0.5, 0.22, 0.2))
+				Kit.box(n, Vector3(-0.9, 0.75, -1.75), Vector3(0.8, 0.6, 0.15), Color(0.45, 0.2, 0.18), false)
+				for sx in [-0.45, 0.45]:
+					Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
+
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
@@ -1121,3 +1263,4 @@ func _process(delta: float) -> void:
 	hud.prompt = prompt_for(_target())
 	hud.logs = logs_carried
 	hud.firewood = firewood
+	hud.money = econ.money
