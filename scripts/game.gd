@@ -13,6 +13,7 @@ const CABIN_H := 2.6
 const AXE_DAMAGE := 25.0
 const AXE_COST := 8.0
 const LOG_CAP := 3                       ## a grown man carries three logs
+const PROPERTY_Z := 130.0                ## your land ends here; the woods beyond belong to the town
 const FIREWOOD_CAP := 8                  ## split pieces he can carry
 const SPLIT_COST := 8.0
 const TREE_TRIES := 34000
@@ -49,6 +50,7 @@ var pause_menu: PauseMenu
 var save_path: String = "user://timberline_save.json"
 var fresh: bool = false                  ## set TIMBERLINE_FRESH=1 to ignore and never write saves (tests, screenshots)
 var autosave_t: float = 0.0
+var rescue_t: float = 0.0
 var fog_t: float = 0.0
 var placed: Dictionary = {}              ## furniture id -> its node in the cabin
 var logs_carried: int = 0
@@ -98,6 +100,7 @@ func _ready() -> void:
 	cabin_y = height_at(0.0, 0.0)
 	_build_cabin()
 	_build_cabin_yard()
+	_build_property_sign()
 	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops, footprints)
 	landmarks = [
 		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
@@ -897,7 +900,8 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	tw.tween_callback(func() -> void:
 		fall.queue_free()
 		for k in count:
-			spawn_log(base.origin + away * (2.0 + k * 3.0) + Vector3(0, 0.7, 0)))
+			var lp := base.origin + away * (2.0 + k * 3.0)
+			spawn_log(Vector3(lp.x, height_at(lp.x, lp.z) + 0.9, lp.z)))
 
 func spawn_log(pos: Vector3) -> RigidBody3D:
 	var rb := RigidBody3D.new()
@@ -991,7 +995,7 @@ func _build_hud() -> void:
 	hud = Hud.new()
 	hud.survival = s
 	hud.log_cap = econ.log_cap()
-	hud.firewood_cap = FIREWOOD_CAP
+	hud.firewood_cap = econ.firewood_cap()
 	hud.map_tex = mm_vp.get_texture()
 	hud.map_radius = MAP_RADIUS
 	hud.landmarks = landmarks
@@ -1021,7 +1025,7 @@ func prompt_for(o: Object) -> String:
 	if o == null:
 		return ""
 	if o.is_in_group("tree"):
-		return "Left click: chop"
+		return "Left click: chop" if on_own_land((o as Node3D).global_position) else "Not your land"
 	if o.is_in_group("counter"):
 		return "E: talk (%s)" % String(o.get_meta("shop")).to_upper()
 	if o.is_in_group("log"):
@@ -1045,18 +1049,21 @@ func apply_swing(o: Object) -> String:
 	if o != null and o.is_in_group("block"):
 		if not block_loaded:
 			return "empty"
-		if firewood + 2 > FIREWOOD_CAP:
+		if firewood + econ.split_yield() > econ.firewood_cap():
 			hud.say("Your arms are full of firewood. Feed the furnace first.")
 			return "full"
 		if not s.spend_stamina(econ.split_cost()):
 			hud.say("Too tired to swing. Catch your breath.")
 			return "tired"
 		_split_log()
-		firewood += 2
+		firewood += econ.split_yield()
 		hud.firewood = firewood
 		return "split"
 	if o == null or not o.is_in_group("tree"):
 		return "air"
+	if not on_own_land((o as Node3D).global_position):
+		hud.say("These woods belong to the town. Only the trees on your own land are yours to cut.")
+		return "not_yours"
 	if not s.spend_stamina(econ.axe_cost()):
 		hud.say("Too tired to swing. Catch your breath.")
 		return "tired"
@@ -1159,11 +1166,11 @@ func shop_action(shop: String, action: String) -> String:
 		var earned := 0
 		var sold := 0
 		if action == "sell_logs" or action == "sell_all":
-			earned += logs_carried * lp
+			earned += econ.mill_pay(logs_carried, lp, day)
 			sold += logs_carried
 			logs_carried = 0
 		if action == "sell_pieces" or action == "sell_all":
-			earned += firewood * pp
+			earned += econ.mill_pay(firewood, pp, day)
 			sold += firewood
 			firewood = 0
 		if sold == 0:
@@ -1171,7 +1178,9 @@ func shop_action(shop: String, action: String) -> String:
 		econ.money += earned
 		hud.logs = logs_carried
 		hud.firewood = firewood
-		return "Sold %d for $%d. Pleasure doing business." % [sold, earned]
+		var left := econ.mill_left(day)
+		var tail := "The mill is full for today. It only pays a third now." if left <= 0 else "The mill will take %d more at full price today." % left
+		return "Sold %d for $%d. %s" % [sold, earned, tail]
 	if shop == "diner":
 		var free := econ.money < Economy.BREAKFAST_PRICE
 		if not free:
@@ -1188,6 +1197,8 @@ func shop_action(shop: String, action: String) -> String:
 	var item := econ.find(action)
 	match r:
 		"ok":
+			if action == "cellar":
+				cans += 6
 			_apply_gear()
 			_apply_furniture()
 			return "Bought: %s." % item.get("name", action)
@@ -1202,7 +1213,12 @@ func shop_action(shop: String, action: String) -> String:
 ## What you own changes how you play: the coat slows the cold, the carrier raises the log limit.
 func _apply_gear() -> void:
 	s.cold_mult = econ.cold_mult()
+	s.fuel_rate = econ.fuel_rate()
+	s.fuel_max = econ.fuel_max()
+	s.warm_mult = econ.warm_mult()
+	s.sleep_buff = econ.sleep_buff()
 	hud.log_cap = econ.log_cap()
+	hud.firewood_cap = econ.firewood_cap()
 
 ## Puts bought furniture into the cabin.
 func _apply_furniture() -> void:
@@ -1249,6 +1265,44 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(-0.9, 0.75, -1.75), Vector3(0.8, 0.6, 0.15), Color(0.45, 0.2, 0.18), false)
 				for sx in [-0.45, 0.45]:
 					Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
+
+			"porch":
+				var px := CABIN_HALF.x
+				Kit.box(n, Vector3(0, 0.16, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.0, 0.14, 2.6), Color(0.42, 0.29, 0.18), false)
+				for sx in [-px - 0.4, px + 0.4]:
+					Kit.box(n, Vector3(sx, 1.4, CABIN_HALF.y + 2.7), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+				Kit.box(n, Vector3(0, 2.75, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.15, 3.0), Color(0.3, 0.2, 0.12), false)
+				Kit.box(n, Vector3(0, 2.92, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.18, 3.0), Color(0.95, 0.97, 1.0), false)
+				Kit.log_stack(n, Vector3(-5.3, 0, -0.4), 0.0, 3.0, 4, 5)
+				for cx2 in [-6.4, -4.2]:
+					for cz2 in [-1.9, 1.1]:
+						Kit.box(n, Vector3(cx2, 1.1, cz2), Vector3(0.16, 2.2, 0.16), Color(0.35, 0.24, 0.15), false)
+				Kit.box(n, Vector3(-5.3, 2.28, -0.4), Vector3(2.7, 0.12, 3.6), Color(0.3, 0.2, 0.12), false)
+				Kit.box(n, Vector3(-5.3, 2.42, -0.4), Vector3(2.8, 0.16, 3.7), Color(0.95, 0.97, 1.0), false)
+			"windows":
+				for wx in [CABIN_HALF.x + 0.12, -CABIN_HALF.x - 0.12]:
+					var w := Node3D.new()
+					w.position = Vector3(wx, 1.5, 0.4)
+					w.rotation_degrees.y = 90.0
+					n.add_child(w)
+					Kit.glow(w, Vector3.ZERO, Vector2(0.9, 0.7))
+			"workshop":
+				Kit.box(n, Vector3(-4.4, 0.9, 6.5), Vector3(1.8, 0.12, 0.8), Color(0.45, 0.3, 0.18))
+				for lx in [-5.2, -3.6]:
+					Kit.box(n, Vector3(lx, 0.45, 6.5), Vector3(0.12, 0.9, 0.7), Color(0.35, 0.24, 0.15), false)
+				Kit.box(n, Vector3(-3.9, 1.02, 6.5), Vector3(0.3, 0.14, 0.2), Color(0.25, 0.25, 0.28), false)
+				Kit.box(n, Vector3(-4.8, 0.98, 6.4), Vector3(0.7, 0.05, 0.1), Color(0.6, 0.62, 0.65), false)
+			"furnace2":
+				furnace.scale = Vector3(1.2, 1.25, 1.2)
+				Kit.box(n, Vector3(-2.2, 2.0, -1.7), Vector3(0.18, 2.0, 0.18), Color(0.3, 0.3, 0.33), false)
+			"cellar":
+				Kit.box(n, Vector3(9.5, 0.08, -3.5), Vector3(1.6, 0.14, 1.2), Color(0.38, 0.27, 0.17), false)
+				Kit.box(n, Vector3(9.5, 0.2, -3.2), Vector3(0.5, 0.06, 0.08), Color(0.2, 0.2, 0.22), false)
+			"lodge":
+				Kit.sign_text(n, "HARLAN LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
+				Kit.box(n, Vector3(-2.2, CABIN_H + 0.7, -1.7), Vector3(0.95, 1.5, 0.95), Color(0.5, 0.5, 0.52), false)
+				for li in 9:
+					Kit.glow(n, Vector3(-3.6 + li * 0.9, 2.6, CABIN_HALF.y + 3.05), Vector2(0.16, 0.16))
 
 # ---- saving and pausing ------------------------------------------------------------------------------------------------
 
@@ -1344,10 +1398,50 @@ func _unhandled_input(event: InputEvent) -> void:
 		open_pause()
 		get_viewport().set_input_as_handled()
 
+# ---- land, signs, rescue -----------------------------------------------------------------------------------------------
+
+## Only the woods on the old Harlan land are the player's to cut; down the road they belong to the town.
+func on_own_land(pos: Vector3) -> bool:
+	return pos.z < PROPERTY_Z
+
+func _build_property_sign() -> void:
+	var pts: Array[Vector2] = ROAD
+	var p := Vector2(-54.0, 126.0)
+	var y := height_at(p.x, p.y)
+	var root := Node3D.new()
+	root.position = Vector3(p.x, y, p.y)
+	add_child(root)
+	Kit.box(root, Vector3(-3.4, 1.3, 0), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+	Kit.box(root, Vector3(3.4, 1.3, 0), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
+	Kit.box(root, Vector3(0, 2.0, 0), Vector3(7.0, 1.3, 0.15), Color(0.3, 0.2, 0.12), false)
+	var lbl := Node3D.new()
+	lbl.position = Vector3(0, 2.1, -0.12)
+	lbl.rotation.y = PI
+	root.add_child(lbl)
+	Kit.sign_text(lbl, "END OF HARLAN LAND", Vector3(0, 0.25, 0), 44)
+	Kit.sign_text(lbl, "woods beyond belong to the town", Vector3(0, -0.2, 0), 28)
+
+## Logs that ended up inside the snow or the ground are lifted back out.
+func rescue_logs() -> void:
+	for n in get_tree().get_nodes_in_group("log"):
+		var rb := n as RigidBody3D
+		if rb == null:
+			continue
+		var gp := rb.global_position
+		var gy := height_at(gp.x, gp.z)
+		if gp.y < gy - 0.4:
+			rb.global_position = Vector3(gp.x, gy + 0.8, gp.z)
+			rb.linear_velocity = Vector3.ZERO
+			rb.angular_velocity = Vector3.ZERO
+
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
 	s.step(delta, is_warm())
+	rescue_t -= delta
+	if rescue_t <= 0.0:
+		rescue_t = 1.0
+		rescue_logs()
 	if s.warmth <= 0.0:
 		s.collapse()
 		player.global_position = Vector3(0.6, cabin_y + 0.3, 0.0)

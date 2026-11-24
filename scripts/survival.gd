@@ -12,6 +12,10 @@ var warmth: float = 100.0
 var hunger: float = 60.0               ## 100 is full
 var stamina: float = 100.0
 var fuel: float = 0.0                  ## furnace burn time left, game minutes
+var fuel_max: float = 480.0            ## a bigger furnace holds more
+var fuel_rate: float = 1.0             ## 1.0 is the bare cabin; sealing and insulating lower it
+var warm_mult: float = 1.0             ## windows make the room warm you faster
+var sleep_buff: float = 0.0            ## a bedroom: you wake rested
 var buff: float = 0.0                  ## minutes left of a good breakfast: warmer and quicker to recover
 var cold_mult: float = 1.0             ## 1.0 with no gear; coats and parkas lower it
 var outside_cold: float = 1.0          ## 1.0 is the plain winter day; blizzards and deep winter raise it
@@ -49,14 +53,14 @@ func furnace_burning() -> bool:
 	return fuel > 0.0
 
 func add_log() -> bool:
-	if fuel + FUEL_PER_LOG > FUEL_MAX + 0.01:
+	if fuel + FUEL_PER_LOG > fuel_max + 0.01:
 		return false
 	fuel += FUEL_PER_LOG
 	return true
 
 ## Puts one split piece of firewood in the furnace. False when it is already full.
 func add_piece() -> bool:
-	if fuel + FUEL_PER_PIECE > FUEL_MAX + 0.01:
+	if fuel + FUEL_PER_PIECE > fuel_max + 0.01:
 		return false
 	fuel += FUEL_PER_PIECE
 	return true
@@ -77,7 +81,7 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 	var mins := dt
 	minutes += mins
 	if fuel > 0.0:
-		fuel = maxf(0.0, fuel - mins)
+		fuel = maxf(0.0, fuel - mins * fuel_rate)
 	hunger = maxf(0.0, hunger - HUNGER_DRAIN * mins)
 	if buff > 0.0:
 		buff = maxf(0.0, buff - mins)
@@ -86,7 +90,7 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 		regen *= 0.5
 	stamina = minf(100.0, stamina + regen)
 	if warm:
-		warmth = minf(100.0, warmth + WARM_GAIN * mins)
+		warmth = minf(100.0, warmth + WARM_GAIN * warm_mult * mins)
 	else:
 		var drain := COLD_DRAIN * outside_cold * cold_mult * mins
 		if buff > 0.0:
@@ -105,7 +109,9 @@ func sleep() -> bool:
 	var to_morning := SUNRISE - t if t < SUNRISE else DAY_MIN - t + SUNRISE
 	minutes += to_morning
 	buff = maxf(0.0, buff - to_morning)
-	fuel = maxf(0.0, fuel - to_morning * 0.5)
+	if sleep_buff > 0.0:
+		buff = maxf(buff, sleep_buff)
+	fuel = maxf(0.0, fuel - to_morning * 0.5 * fuel_rate)
 	hunger = maxf(0.0, hunger - to_morning * HUNGER_DRAIN * 0.5)
 	stamina = 100.0
 	return true

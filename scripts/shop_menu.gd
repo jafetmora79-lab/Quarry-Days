@@ -108,6 +108,13 @@ func _row(text: String, sub: String, enabled: bool, action: String) -> void:
 		box.add_child(l)
 	list_box.add_child(box)
 
+func _header(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", Color(0.98, 0.78, 0.45))
+	list_box.add_child(l)
+
 func _refresh() -> void:
 	for c in list_box.get_children():
 		c.queue_free()
@@ -121,9 +128,17 @@ func _refresh() -> void:
 		var pp := econ.piece_price(day)
 		var logs: int = game.logs_carried
 		var pieces: int = game.firewood
+		var left := econ.mill_left(day)
+		var note := Label.new()
+		note.text = "The mill takes %d more at full price today. After that it only pays a third. Talk to the diner owner: the more he vouches for you, the more it takes." % left
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note.custom_minimum_size = Vector2(600, 0)
+		note.add_theme_font_size_override("font_size", 13)
+		note.add_theme_color_override("font_color", Color(0.85, 0.8, 0.6))
+		list_box.add_child(note)
 		_row("Sell logs  (%d)   $%d each" % [logs, lp], "", logs > 0, "sell_logs")
 		_row("Sell firewood  (%d)   $%d each" % [pieces, pp], "Split firewood sells for more per log than whole logs.", pieces > 0, "sell_pieces")
-		_row("Sell everything   $%d" % (logs * lp + pieces * pp), "", logs + pieces > 0, "sell_all")
+		_row("Sell everything", "", logs + pieces > 0, "sell_all")
 	elif shop == "diner":
 		var free := econ.money < Economy.BREAKFAST_PRICE
 		_row("Breakfast   $%d" % Economy.BREAKFAST_PRICE if not free else "Breakfast   (on the house today)", "Eggs, bacon, toast and coffee. Fills your belly, and keeps you warm for hours.", true, "breakfast")
@@ -133,11 +148,20 @@ func _refresh() -> void:
 			var l := Label.new()
 			l.text = "You've bought everything here."
 			list_box.add_child(l)
-		for it: Dictionary in items:
-			var locked: bool = it["locked"]
-			var price: int = it["price"]
-			var txt := "%s   $%d" % [it["name"], price]
-			var sub: String = it["desc"]
-			if locked:
-				sub = "Needs: %s.  %s" % [econ.find(it["requires"]).get("name", "?"), sub]
-			_row(txt, sub, not locked and econ.money >= price, it["id"])
+		for kind in ["project", "item"]:
+			var group: Array = items.filter(func(it: Dictionary) -> bool: return it.get("kind", "item") == kind)
+			if group.is_empty():
+				continue
+			if shop == "furniture":
+				_header("CABIN PROJECTS" if kind == "project" else "FURNITURE AND COMFORT")
+			for it: Dictionary in group:
+				var locked: bool = it["locked"]
+				var price: int = it["price"]
+				var txt := "%s   $%d" % [it["name"], price]
+				var sub: String = it["desc"]
+				if locked:
+					var names: Array = []
+					for id in econ.missing(it):
+						names.append(String(econ.find(id).get("name", id)))
+					sub = "Needs: %s.  %s" % [", ".join(names), sub]
+				_row(txt, sub, not locked and econ.money >= price, it["id"])

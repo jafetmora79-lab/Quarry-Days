@@ -115,27 +115,81 @@ func run() -> void:
 	g.logs_carried = 0
 	g.firewood = 0
 	var e: Economy = g.econ
-	e.money = 40
-	ok(e.log_price(0) == 25 and e.piece_price(0) == 14, "base prices")
+	e.money = 25
+	ok(e.log_price(0) == 8 and e.piece_price(0) == 5, "wood sells for modest money")
 	ok(e.piece_price(0) * 2 > e.log_price(0), "splitting a log earns more than selling it whole")
-	ok(e.log_price(300) <= int(round(25 * 1.5)), "winter prices plateau")
+	ok(e.log_price(300) <= int(round(8 * 1.5)), "winter prices plateau")
 	g.logs_carried = 2
 	g.firewood = 4
+	var m0 := e.money
 	ok(g.shop_action("sawmill", "sell_all").begins_with("Sold 6"), "sell everything at the sawmill")
-	ok(e.money == 40 + 2 * 25 + 4 * 14 and g.logs_carried == 0 and g.firewood == 0, "money added, stock gone (%d)" % e.money)
-	ok(g.shop_action("sawmill", "sell_all") == "You've nothing to sell.", "nothing to sell")
-	e.money = 100
+	ok(e.money == m0 + 2 * 8 + 4 * 5 and g.logs_carried == 0 and g.firewood == 0, "money added (%d)" % e.money)
+	# the mill only pays full price for so much a day
+	e.sold_today = 0
+	e.sold_day = s.day()
+	var q := e.quota()
+	var pay := e.mill_pay(q + 10, 10, s.day())
+	ok(pay == q * 10 + int(round(10 * 10 * 0.3)), "past the daily quota the mill pays 30 percent (%d)" % pay)
+	ok(e.mill_pay(5, 10, s.day() + 1) == 50, "a new day, a fresh quota")
+	var tr0 := e.trust
+	e.trust = 5
+	ok(e.quota() > 10 and e.quota() <= 30, "the diner owner's trust raises the quota (%d)" % e.quota())
+	e.trust = tr0
+	e.sold_today = 0
+	e.sold_day = -1
+	# gear is a small side thing
+	e.money = 300
 	ok(g.shop_action("clothing", "parka").begins_with("You'll need"), "the parka needs the coat first")
-	ok(g.shop_action("clothing", "coat").begins_with("Bought") and e.money == 0 and absf(s.cold_mult - 0.7) < 0.001, "buy the coat, the cold gets through less")
+	ok(g.shop_action("clothing", "coat").begins_with("Bought") and e.money == 80 and absf(s.cold_mult - 0.7) < 0.001, "buy the coat, the cold gets through less")
 	ok(g.shop_action("clothing", "coat").begins_with("You already"), "cannot buy twice")
 	ok(g.shop_action("tools", "felling_axe").begins_with("You can't afford"), "too poor for the axe")
-	e.money = 400
+	ok(g.shop_action("tools", "maul").begins_with("You'll need"), "the maul needs the workshop")
+	e.money = 3000
 	g.shop_action("tools", "felling_axe")
 	g.shop_action("tools", "carrier")
 	ok(e.axe_damage() == 35.0 and e.log_cap() == 6 and g.hud.log_cap == 6, "axe and carrier change the numbers")
+	# the house is the real goal
+	e.money = 200000
+	ok(g.shop_action("furniture", "insul").begins_with("You'll need"), "insulation needs the sealed cabin first")
+	var rate0 := s.fuel_rate
+	g.shop_action("furniture", "seal")
+	ok(absf(s.fuel_rate - 0.85) < 0.001 and s.fuel_rate < rate0, "sealing the cabin: the furnace burns less")
+	g.shop_action("furniture", "insul")
+	ok(absf(s.fuel_rate - 0.7) < 0.001, "insulation: less again")
+	ok(g.shop_action("furniture", "lodge").begins_with("You'll need"), "the lodge needs the whole house first")
+	g.shop_action("furniture", "windows")
+	ok(absf(s.fuel_rate - 0.6) < 0.001 and s.warm_mult > 1.1 and g.placed.has("windows"), "windows: cheaper to heat, warmer room, visible")
+	g.shop_action("furniture", "furnace2")
+	ok(s.fuel_max == 960.0 and g.placed.has("furnace2"), "cast-iron furnace holds twice the wood")
+	ok(g.hud.firewood_cap == 8, "firewood capacity before the porch")
+	g.shop_action("furniture", "porch")
+	ok(g.hud.firewood_cap == 12 and e.firewood_cap() == 12 and g.placed.has("porch"), "porch and woodshed: carry more firewood")
+	ok(e.split_yield() == 2, "two pieces a log before the workshop")
+	g.shop_action("furniture", "workshop")
+	ok(e.split_yield() == 3 and g.placed.has("workshop"), "workshop: every log splits into three pieces")
+	ok(g.shop_action("tools", "maul").begins_with("Bought") and e.split_cost() == 4.0, "now the maul can be bought")
+	var cans0: int = g.cans
+	g.shop_action("furniture", "cellar")
+	ok(g.cans == cans0 + 6, "root cellar: more food to fall back on")
+	g.shop_action("furniture", "bedroom")
+	ok(s.sleep_buff == 300.0, "bedroom: you wake rested")
+	ok(g.shop_action("furniture", "lodge").begins_with("Bought") and g.placed.has("lodge"), "finish the lodge")
+	ok(e.money < 200000 - 20000, "the whole house costs a lot")
 	g.shop_action("furniture", "clock")
 	g.shop_action("furniture", "rug")
 	ok(g.placed.has("clock") and g.placed.has("rug"), "bought furniture appears in the cabin")
+	# the fuel really lasts longer in a sealed house
+	s.fuel = 400.0
+	s.fuel_rate = 1.0
+	for i in 100:
+		s.step(1.0, false)
+	var burned_bare := 400.0 - s.fuel
+	s.fuel = 400.0
+	s.fuel_rate = 0.6
+	for i in 100:
+		s.step(1.0, false)
+	ok(400.0 - s.fuel < burned_bare * 0.7, "a sealed house burns less wood (%.0f vs %.0f)" % [400.0 - s.fuel, burned_bare])
+	s.fuel_rate = e.fuel_rate()
 	# the coat really slows the cold
 	s.buff = 0.0
 	s.warmth = 100.0
@@ -152,9 +206,8 @@ func run() -> void:
 	# diner
 	e.money = 30
 	s.hunger = 10.0
-	var d0b := s.day()
 	var msg: String = g.shop_action("diner", "breakfast")
-	ok(s.hunger >= 79.0 and s.buff > 200.0 and e.money == 20 and e.trust >= 1, "breakfast: fed, warm, paid, trust grows")
+	ok(s.hunger >= 79.0 and s.buff > 200.0 and e.money == 24 and e.trust >= 1, "breakfast: fed, warm, paid, trust grows")
 	ok(msg.length() > 20, "the owner says something")
 	e.money = 3
 	s.hunger = 5.0
@@ -163,6 +216,27 @@ func run() -> void:
 	var tr1 := e.trust
 	g.shop_action("diner", "breakfast")
 	ok(e.trust == tr1, "trust grows once per day, not per plate")
+	# your land: only the woods on the Harlan land can be cut
+	var far := -1
+	for i in g.tree_pos.size():
+		if g.tree_pos[i].z > g.PROPERTY_Z + 30.0 and g.tree_pos[i].z < g.PROPERTY_Z + 120.0:
+			far = i
+			break
+	ok(far >= 0, "there are woods beyond your land")
+	g.player.global_position = Vector3(g.tree_pos[far].x, g.tree_pos[far].y + 1.0, g.tree_pos[far].z + 3.0)
+	g._refresh_trees()
+	ok(g.active.has(far), "its collider exists next to it")
+	g.s.stamina = 100.0
+	ok(g.apply_swing(g.active[far]) == "not_yours" and g.tree_alive[far] == 1, "the town's trees cannot be cut")
+	ok(g.prompt_for(g.active[far]) == "Not your land", "the prompt says so")
+	ok(g.on_own_land(Vector3(0, 0, 50)) and not g.on_own_land(Vector3(0, 0, 300)), "your land ends before the town")
+	g.player.global_position = Vector3(0, g.cabin_y + 0.4, 9.0)
+	g._refresh_trees()
+	# logs trapped in the ground are lifted out
+	var lg: RigidBody3D = g.spawn_log(Vector3(12.0, g.height_at(12.0, 14.0) - 2.5, 14.0))
+	g.rescue_logs()
+	ok(lg.global_position.y > g.height_at(12.0, 14.0) - 0.5, "a log buried in the snow is rescued")
+	lg.queue_free()
 	# the shop window
 	g.open_shop("tools")
 	await process_frame
@@ -173,6 +247,7 @@ func run() -> void:
 	ok(g.shop_menu.list_box.get_child_count() >= 0, "the list exists")
 	# hunger and food
 	s.hunger = 20.0
+	g.cans = 3
 	g.apply_interact(g.food)
 	ok(s.hunger > 45.0 and g.cans == 2, "canned food fills hunger (%.1f)" % s.hunger)
 	# sleeping needs warmth and skips to morning

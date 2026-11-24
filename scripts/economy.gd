@@ -1,35 +1,48 @@
 extends RefCounted
 class_name Economy
 ## Money, what the player owns, and what the shops sell. No nodes in here, so tests can drive it directly.
+## The point of the game is the house: cabin projects are the big goals and the big costs. Gear is a small side thing.
 
-const LOG_PRICE := 25
-const PIECE_PRICE := 14                  ## a split piece sells for a bit more than half a log: splitting pays
-const BREAKFAST_PRICE := 10
+const LOG_PRICE := 8
+const PIECE_PRICE := 5                   ## a split piece sells for a bit more than half a log: splitting pays
+const BREAKFAST_PRICE := 6
+const OVER_QUOTA := 0.3                  ## what the mill pays past its daily limit
 
-var money: int = 40
+var money: int = 25
 var owned: Dictionary = {}               ## item id -> true
 var trust: int = 0                       ## diner visits, one per day at most
 var last_visit_day: int = -1
+var sold_today: int = 0
+var sold_day: int = -1
 
-## shop id -> items. `requires` is an item id that must be owned first.
+## shop id -> items. `requires` is an item id (or a list of them) that must be owned first. kind: "project" (the house) or "item".
 const CATALOG := {
 	"tools": [
-		{"id": "felling_axe", "name": "Felling axe", "price": 140, "desc": "Bites deeper: trees fall in fewer swings and each swing tires you less."},
-		{"id": "maul", "name": "Splitting maul", "price": 110, "desc": "Splits firewood with half the effort."},
-		{"id": "carrier", "name": "Log carrier", "price": 70, "desc": "Straps for hauling: carry six logs instead of three."},
+		{"id": "carrier", "name": "Log carrier", "price": 180, "desc": "Straps for hauling: carry six logs instead of three."},
+		{"id": "felling_axe", "name": "Felling axe", "price": 320, "desc": "Bites deeper: trees fall in fewer swings and each swing tires you less."},
+		{"id": "maul", "name": "Splitting maul", "price": 260, "desc": "Splits firewood with half the effort.", "requires": "workshop"},
 	],
 	"clothing": [
-		{"id": "coat", "name": "Wool coat", "price": 100, "desc": "You lose warmth about 30% slower outside."},
-		{"id": "parka", "name": "Insulated parka", "price": 260, "desc": "Lose warmth 55% slower.", "requires": "coat"},
-		{"id": "arctic", "name": "Arctic gear", "price": 650, "desc": "Lose warmth 75% slower.", "requires": "parka"},
+		{"id": "coat", "name": "Wool coat", "price": 220, "desc": "You lose warmth about 30% slower outside."},
+		{"id": "parka", "name": "Insulated parka", "price": 700, "desc": "Lose warmth 55% slower.", "requires": "coat"},
+		{"id": "arctic", "name": "Arctic gear", "price": 1700, "desc": "Lose warmth 75% slower.", "requires": "parka"},
 	],
 	"furniture": [
-		{"id": "clock", "name": "Wall clock", "price": 45, "desc": "A clock on the cabin wall, so you always know the hour."},
-		{"id": "rug", "name": "Wool rug", "price": 60, "desc": "A rug for the floor. Warm underfoot."},
-		{"id": "lamp", "name": "Table lamp", "price": 80, "desc": "A warm lamp on the table."},
-		{"id": "shelf", "name": "Book shelf", "price": 90, "desc": "A shelf with a few books."},
-		{"id": "radio", "name": "Radio", "price": 120, "desc": "Crackly music, and one day the weather forecast."},
-		{"id": "armchair", "name": "Armchair", "price": 160, "desc": "A place to sit by the furnace."},
+		{"id": "seal", "kind": "project", "name": "Seal the cabin", "price": 450, "desc": "Chink the gaps between the logs. The furnace burns 15% less wood."},
+		{"id": "insul", "kind": "project", "name": "Insulate the walls", "price": 1100, "desc": "Real insulation. The furnace burns 30% less wood.", "requires": "seal"},
+		{"id": "windows", "kind": "project", "name": "Double-glazed windows", "price": 1400, "desc": "Furnace burns 40% less, and the room warms you faster.", "requires": "insul"},
+		{"id": "furnace2", "kind": "project", "name": "Cast-iron furnace", "price": 1900, "desc": "Holds sixteen hours of firewood instead of eight.", "requires": "seal"},
+		{"id": "porch", "kind": "project", "name": "Porch and woodshed", "price": 900, "desc": "A covered porch and a woodshed. Carry twelve pieces of firewood instead of eight."},
+		{"id": "workshop", "kind": "project", "name": "Workshop bench", "price": 2400, "desc": "A proper bench and a vise: every log splits into three pieces. Also unlocks the splitting maul.", "requires": "porch"},
+		{"id": "cellar", "kind": "project", "name": "Root cellar", "price": 2800, "desc": "Cold storage under the yard. Six more cans of food to fall back on.", "requires": "seal"},
+		{"id": "bedroom", "kind": "project", "name": "Bedroom extension", "price": 3600, "desc": "A real bed in a warm room. You wake rested: warm and quick for hours.", "requires": "insul"},
+		{"id": "lodge", "kind": "project", "name": "The lodge", "price": 6500, "desc": "Finish the whole house: stone chimney, string lights and a name on the door.", "requires": ["bedroom", "workshop", "windows", "cellar"]},
+		{"id": "clock", "name": "Wall clock", "price": 90, "desc": "A clock on the cabin wall, so you always know the hour."},
+		{"id": "rug", "name": "Wool rug", "price": 140, "desc": "A rug for the floor. Warm underfoot."},
+		{"id": "lamp", "name": "Table lamp", "price": 160, "desc": "A warm lamp on the table."},
+		{"id": "shelf", "name": "Book shelf", "price": 220, "desc": "A shelf with a few books."},
+		{"id": "radio", "name": "Radio", "price": 300, "desc": "Crackly music, and one day the weather forecast."},
+		{"id": "armchair", "name": "Armchair", "price": 420, "desc": "A place to sit by the furnace."},
 	],
 }
 
@@ -45,6 +58,25 @@ func log_price(day: int) -> int:
 func piece_price(day: int) -> int:
 	return int(round(PIECE_PRICE * season(day)))
 
+## How much the sawmill takes each day at full price. The diner owner vouches for you as you become a regular.
+func quota() -> int:
+	return 10 + mini(20, trust * 2)
+
+func mill_left(day: int) -> int:
+	if day != sold_day:
+		return quota()
+	return maxi(0, quota() - sold_today)
+
+## Pays for `units` at `price` each, counting what the mill already took today. Returns the money.
+func mill_pay(units: int, price: int, day: int) -> int:
+	if day != sold_day:
+		sold_day = day
+		sold_today = 0
+	var full := maxi(0, mini(units, quota() - sold_today))
+	var rest := units - full
+	sold_today += units
+	return full * price + int(round(rest * price * OVER_QUOTA))
+
 func axe_damage() -> float:
 	return 35.0 if has("felling_axe") else 25.0
 
@@ -54,8 +86,14 @@ func axe_cost() -> float:
 func split_cost() -> float:
 	return 4.0 if has("maul") else 8.0
 
+func split_yield() -> int:
+	return 3 if has("workshop") else 2
+
 func log_cap() -> int:
 	return 6 if has("carrier") else 3
+
+func firewood_cap() -> int:
+	return 12 if has("porch") else 8
 
 ## How much of the cold gets through: 1.0 with no gear.
 func cold_mult() -> float:
@@ -67,12 +105,44 @@ func cold_mult() -> float:
 		return 0.7
 	return 1.0
 
+## How fast the furnace eats wood: 1.0 is the bare cabin.
+func fuel_rate() -> float:
+	if has("windows"):
+		return 0.6
+	if has("insul"):
+		return 0.7
+	if has("seal"):
+		return 0.85
+	return 1.0
+
+func fuel_max() -> float:
+	return 960.0 if has("furnace2") else 480.0
+
+func warm_mult() -> float:
+	return 1.2 if has("windows") else 1.0
+
+func sleep_buff() -> float:
+	return 300.0 if has("bedroom") else 0.0
+
 func find(id: String) -> Dictionary:
 	for shop in CATALOG:
 		for it: Dictionary in CATALOG[shop]:
 			if it["id"] == id:
 				return it
 	return {}
+
+func requires(it: Dictionary) -> Array:
+	var r = it.get("requires", [])
+	if r is String:
+		return [r]
+	return r
+
+func missing(it: Dictionary) -> Array:
+	var out: Array = []
+	for id in requires(it):
+		if not has(str(id)):
+			out.append(str(id))
+	return out
 
 ## The items of one shop that can still be bought (not owned) with their lock state.
 func listing(shop: String) -> Array:
@@ -81,7 +151,7 @@ func listing(shop: String) -> Array:
 		if has(it["id"]):
 			continue
 		var e := it.duplicate()
-		e["locked"] = it.has("requires") and not has(it["requires"])
+		e["locked"] = not missing(it).is_empty()
 		out.append(e)
 	return out
 
@@ -92,7 +162,7 @@ func buy(id: String) -> String:
 		return "unknown"
 	if has(id):
 		return "owned"
-	if it.has("requires") and not has(it["requires"]):
+	if not missing(it).is_empty():
 		return "locked"
 	var price: int = it["price"]
 	if money < price:
@@ -102,15 +172,17 @@ func buy(id: String) -> String:
 	return "ok"
 
 func to_dict() -> Dictionary:
-	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day}
+	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day}
 
 func from_dict(d: Dictionary) -> void:
-	money = int(d.get("money", 40))
+	money = int(d.get("money", 25))
 	owned.clear()
 	for k in d.get("owned", []):
 		owned[str(k)] = true
 	trust = int(d.get("trust", 0))
 	last_visit_day = int(d.get("last_visit_day", -1))
+	sold_today = int(d.get("sold_today", 0))
+	sold_day = int(d.get("sold_day", -1))
 
 ## What the diner owner says as you become a regular. He knew the land's first owner as a boy.
 const OWNER_LINES: Array[String] = [
