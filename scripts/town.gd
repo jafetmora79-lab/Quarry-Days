@@ -24,15 +24,18 @@ static func _yaw(d: int) -> float:
 			return -PI * 0.5
 	return 0.0
 
-static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array) -> void:
+static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Array) -> void:
 	var root := Node3D.new()
 	root.name = "Town"
 	parent.add_child(root)
 	var shop := func(u: float, v: float, size: Vector2, door: int, title: String, roof: Color, opts: Dictionary, plot: Vector2, gate: int) -> void:
 		var p := _at(t, u, v, h)
 		Kit.building(root, p, size, _yaw(door), title, roof, opts)
+		var ext := Vector2(size.y, size.x) if (door == 2 or door == 3) else size
+		fps.append(Rect2(p.x - ext.x * 0.5, p.z - ext.y * 0.5, ext.x, ext.y))
 		if plot != Vector2.ZERO:
 			Kit.fence_rect(root, Vector3(p.x, p.y, p.z), plot, gate)
+			fps.append(Rect2(p.x - plot.x * 0.5, p.z - plot.y * 0.5, plot.x, plot.y))
 		if title != "":
 			shops.append(title)
 	# --- north row (doors face the loop road to the south)
@@ -58,6 +61,10 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array) -> void
 	Kit.fence_rect(root, _at(t, 108, -62, h), Vector2(52, 36), 1, 5.0)
 	for i in 4:
 		Kit.crate(root, _at(t, 96 + i * 1.1, -50, h), 0.9, 0.2 * i)
+	# ground that vegetation and other scatter must keep off
+	for r in [Vector4(108, -62, 52, 36), Vector4(49, -52, 34, 28), Vector4(-128, -66, 68, 68), Vector4(-74, 0, 14, 14), Vector4(0, 0, 38, 24), Vector4(-6, -42, 9, 4), Vector4(-14, -43, 7, 7), Vector4(0, 80, 14, 14)]:
+		var cp := _at(t, r.x, r.y, h)
+		fps.append(Rect2(cp.x - r.z * 0.5, cp.z - r.w * 0.5, r.z, r.w))
 	# --- plaza: paving, well, lamps, benches
 	var plaza := _at(t, 0, 0, h)
 	Kit.box(root, plaza + Vector3(0, 0.06, 0), Vector3(36, 0.12, 22), Color(0.58, 0.58, 0.6), false)

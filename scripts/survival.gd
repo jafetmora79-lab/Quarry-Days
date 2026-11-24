@@ -15,6 +15,7 @@ var fuel: float = 0.0                  ## furnace burn time left, game minutes
 var outside_cold: float = 1.0          ## 1.0 is the plain winter day; blizzards and deep winter raise it
 
 const FUEL_PER_LOG := 60.0
+const FUEL_PER_PIECE := 30.0           ## one split piece of firewood; a log splits into two
 const FUEL_MAX := 480.0
 const COLD_DRAIN := 0.14               ## warmth lost per minute outside with no gear (forgiving)
 const WARM_GAIN := 1.6                 ## warmth gained per minute by a fire / indoors with a fire
@@ -49,6 +50,13 @@ func add_log() -> bool:
 	if fuel + FUEL_PER_LOG > FUEL_MAX + 0.01:
 		return false
 	fuel += FUEL_PER_LOG
+	return true
+
+## Puts one split piece of firewood in the furnace. False when it is already full.
+func add_piece() -> bool:
+	if fuel + FUEL_PER_PIECE > FUEL_MAX + 0.01:
+		return false
+	fuel += FUEL_PER_PIECE
 	return true
 
 func eat(amount: float) -> void:

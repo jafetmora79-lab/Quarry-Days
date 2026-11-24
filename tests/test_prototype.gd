@@ -26,6 +26,17 @@ func run() -> void:
 	ok(g.shops.size() >= 5 and g.shops.has("DINER") and g.shops.has("SAWMILL") and g.shops.has("CLOTHING") and g.shops.has("FURNITURE") and g.shops.has("TOOLS & SAWS"), "the town has its shops (%s)" % str(g.shops))
 	ok(absf(g.height_at(g.TOWN.x, g.TOWN.y)) < 0.5 and g.cabin_y - g.height_at(g.TOWN.x, g.TOWN.y) > 40.0, "the town sits in the valley far below the cabin")
 	ok(g.road_distance(Vector2(0, 14)) < 1.0 and g.road_distance(g.TOWN + Vector2(0, -36)) < 1.0, "the road leaves the cabin and reaches the town loop")
+	# no floating houses: the ground under every building, yard and the plaza is level
+	var worst := 0.0
+	for fp in g.footprints:
+		var hs: Array[float] = []
+		for q in [fp.position, fp.end, Vector2(fp.position.x, fp.end.y), Vector2(fp.end.x, fp.position.y), fp.get_center()]:
+			hs.append(g.height_at(q.x, q.y))
+		worst = maxf(worst, hs.max() - hs.min())
+	ok(g.footprints.size() > 15 and worst < 0.25, "every building sits on level ground (%d footprints, worst %.2f m)" % [g.footprints.size(), worst])
+	var yard_h := [g.height_at(-13.0, -12.0), g.height_at(13.0, -12.0), g.height_at(-13.0, 12.0), g.height_at(13.0, 12.0)]
+	ok(absf(yard_h.max() - yard_h.min()) < 0.25, "the cabin yard is level")
+	ok(g.tree_grid.size() > 50 and g.mm_list.size() > 20, "forest is tiled for culling (%d tiles)" % g.mm_list.size())
 	# minimap
 	ok(g.hud.map_tex != null and g.mm_vp.size.x >= 128, "minimap has a picture")
 	var p0: Vector3 = g.mm_cam.global_position
@@ -78,14 +89,26 @@ func run() -> void:
 	await create_timer(4.2).timeout
 	var logs := get_nodes_in_group("log")
 	ok(logs.size() >= 1, "felled tree leaves logs (%d)" % logs.size())
-	# carry and feed the furnace
+	# carry, split on the block, and feed the furnace with firewood
 	s.fuel = 0.0
+	ok(g.LOG_CAP == 3, "a man carries three logs")
 	ok(g.apply_interact(logs[0]) == "picked", "pick up a log")
-	ok(g.apply_interact(g.furnace) == "fed", "put the log into the furnace")
-	ok(is_equal_approx(s.fuel, 60.0), "one log is an hour of fuel (%.1f)" % s.fuel)
-	ok(g.apply_interact(g.furnace) == "empty", "no log, nothing to add")
-	g.logs_carried = 2
-	ok(logs.size() < 2 or g.apply_interact(logs[1]) == "full", "hands full at the carry limit")
+	ok(g.apply_interact(g.furnace) == "empty", "the furnace does not take whole logs")
+	ok(g.apply_swing(g.block) == "empty", "nothing on the block yet")
+	ok(g.apply_interact(g.block) == "placed" and g.block_loaded and g.logs_carried == 0, "set the log on the chopping block")
+	s.stamina = 100.0
+	ok(g.apply_swing(g.block) == "split" and g.firewood == 2 and not g.block_loaded, "one swing splits it into two pieces of firewood")
+	ok(g.apply_interact(g.furnace) == "fed" and is_equal_approx(s.fuel, 30.0) and g.firewood == 1, "a piece of firewood is half an hour of fuel (%.1f)" % s.fuel)
+	ok(g.apply_interact(g.furnace) == "fed" and is_equal_approx(s.fuel, 60.0), "two pieces make the hour a log used to give")
+	ok(g.apply_interact(g.furnace) == "empty", "no firewood, nothing to add")
+	g.firewood = 7
+	g.block_loaded = true
+	s.stamina = 100.0
+	ok(g.apply_swing(g.block) == "full", "arms full of firewood")
+	g.block_loaded = false
+	g.firewood = 0
+	g.logs_carried = 3
+	ok(logs.size() < 2 or g.apply_interact(logs[1]) == "full", "hands full at the carry limit of three")
 	g.logs_carried = 0
 	# hunger and food
 	s.hunger = 20.0

@@ -3,25 +3,28 @@ extends Node3D
 ## Pinecrest in the valley (see TownBuilder); pines fill the slopes. Trees are drawn as a few MultiMeshes (thousands of them); only the ones near
 ## the player get a collider so they can be chopped. Everything is built in code so the scene stays a single node. The numbers live in Survival.
 
-const WORLD := 800.0
-const STEP := 3.0
+const WORLD := 1200.0
+const STEP := 4.0
+const TILE := 150.0                      ## the forest is drawn in tiles of this size so far ones are skipped
 const PLATEAU := 20.0
 const H_TOP := 48.0                      ## the cabin's height above the valley floor
 const CABIN_HALF := Vector2(3.0, 2.5)
 const CABIN_H := 2.6
 const AXE_DAMAGE := 25.0
 const AXE_COST := 8.0
-const LOG_CAP := 2
-const TREE_TRIES := 30000
+const LOG_CAP := 3                       ## a grown man carries three logs
+const FIREWOOD_CAP := 8                  ## split pieces he can carry
+const SPLIT_COST := 8.0
+const TREE_TRIES := 34000
 const TREE_SPACING := 6.0
 const ACTIVE_NEAR := 38.0
 const ACTIVE_FAR := 52.0
-const LIMIT := 365.0
+const LIMIT := 565.0
 const MAP_RADIUS := 80.0
-const TOWN := Vector2(30, 225)
-const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(40, 42), Vector2(62, 64), Vector2(25, 88), Vector2(-30, 100), Vector2(-58, 124), Vector2(-25, 148), Vector2(20, 162), Vector2(44, 178), Vector2(30, 189)]
-const SOUTH: Array[Vector2] = [Vector2(30, 261), Vector2(30, 320)]
-const TOWN_HALF := Vector2(140.0, 85.0)
+const TOWN := Vector2(30, 425)
+const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(40, 42), Vector2(62, 64), Vector2(25, 88), Vector2(-30, 100), Vector2(-58, 124), Vector2(-25, 148), Vector2(20, 162), Vector2(44, 178), Vector2(30, 189), Vector2(60, 215), Vector2(20, 250), Vector2(-10, 285), Vector2(35, 320), Vector2(60, 352), Vector2(30, 389)]
+const SOUTH: Array[Vector2] = [Vector2(30, 461), Vector2(30, 520)]
+const TOWN_HALF := Vector2(182.0, 106.0)
 
 var s: Survival = Survival.new()
 var player: FirstPerson
@@ -39,26 +42,32 @@ var bed: StaticBody3D
 var food: StaticBody3D
 var cans: int = 3
 var logs_carried: int = 0
+var firewood: int = 0
+var block: StaticBody3D                  ## the chopping block in the yard
+var block_log: Node3D                    ## the log standing on it
+var block_loaded: bool = false
 var noise: FastNoiseLite
 var noise2: FastNoiseLite
 var rng := RandomNumberGenerator.new()
 var loop_world: Array[Vector2] = []
 var tree_meshes: Array[ArrayMesh] = []       ## 0 spruce, 1 slim pine, 2 dead snag
 var tree_mat: StandardMaterial3D
-var mms: Array[MultiMesh] = []
+var mm_list: Array[MultiMesh] = []
+var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
+var tree_grid: Dictionary = {}                           ## 50 m cells -> the trees in them
 var tree_pos: PackedVector3Array = PackedVector3Array()
 var tree_scale: PackedFloat32Array = PackedFloat32Array()
 var tree_yaw: PackedFloat32Array = PackedFloat32Array()
 var tree_kind: PackedByteArray = PackedByteArray()       ## 0 spruce, 1 slim, 2 young spruce, 3 snag
-var tree_slot: PackedInt32Array = PackedInt32Array()     ## which MultiMesh holds it
+var tree_slot: PackedInt32Array = PackedInt32Array()     ## which mesh it uses (0 spruce, 1 slim, 2 snag)
 var tree_idx: PackedInt32Array = PackedInt32Array()      ## its instance number in that MultiMesh
 var tree_alive: PackedByteArray = PackedByteArray()
-var slot_count: PackedInt32Array = PackedInt32Array([0, 0, 0])
 var active: Dictionary = {}             ## tree index -> its collider, for trees near the player
 var refresh_t: float = 0.0
 var mm_cam: Camera3D
 var mm_vp: SubViewport
 var shops: Array = []
+var footprints: Array[Rect2] = []        ## ground taken by town buildings, yards, the plaza and the lake (world x, z)
 var boundary_cd: float = 0.0
 var landmarks: Array = []
 
@@ -78,13 +87,14 @@ func _ready() -> void:
 	cabin_y = height_at(0.0, 0.0)
 	_build_cabin()
 	_build_cabin_yard()
-	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops)
+	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops, footprints)
 	landmarks = [
 		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
 		{"pos": TOWN, "col": Color(0.5, 0.85, 1.0), "name": "Town"},
 	]
 	_build_forest()
 	_build_scatter()
+	_build_town_vegetation()
 	_build_player()
 	_build_minimap()
 	_build_hud()
@@ -116,8 +126,8 @@ func height_at(x: float, z: float) -> float:
 	var bt := smoothstep(0.0, 40.0, d)
 	var br := smoothstep(4.0, 24.0, road_distance(p))
 	var amp := b * bt * br
-	var h := base + noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
-	var far := smoothstep(332.0, 392.0, maxf(absf(x), absf(z)))
+	var h := base * bt + noise.get_noise_2d(x, z) * 16.0 * amp + amp * 2.0
+	var far := smoothstep(WORLD * 0.5 - 68.0, WORLD * 0.5 - 8.0, maxf(absf(x), absf(z)))
 	h += far * far * 75.0 * (0.6 + 0.4 * noise2.get_noise_2d(x + 100.0, z))
 	return h
 
@@ -403,6 +413,55 @@ func _build_cabin_yard() -> void:
 	Kit.lamp_post(r, Vector3(3.2, 0, 11.3), false)
 	Kit.box(r, Vector3(-3.2, 0.6, 12.6), Vector3(0.12, 1.2, 0.12), Color(0.3, 0.2, 0.12), false)
 	Kit.box(r, Vector3(-3.2, 1.3, 12.6), Vector3(0.4, 0.3, 0.55), Color(0.2, 0.3, 0.45), false)
+	_build_chopping_block(Vector3(-6.5, 0, 6.5))
+
+## The old tree stump you split firewood on: set a log upright on it, then swing the axe.
+func _build_chopping_block(pos: Vector3) -> void:
+	block = StaticBody3D.new()
+	block.position = pos
+	block.add_to_group("block")
+	cabin_root.add_child(block)
+	Kit.cyl(block, Vector3(0, 0.3, 0), 0.5, 0.6, Color(0.36, 0.25, 0.16), Vector3.ZERO, 0.45, 12)
+	Kit.cyl(block, Vector3(0, 0.61, 0), 0.43, 0.03, Color(0.62, 0.48, 0.3), Vector3.ZERO, -1.0, 12)
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = 0.5
+	sh.height = 0.6
+	cs.shape = sh
+	cs.position.y = 0.3
+	block.add_child(cs)
+	block_log = Node3D.new()
+	block_log.position = Vector3(0, 0.62, 0)
+	block_log.visible = false
+	block.add_child(block_log)
+	Kit.cyl(block_log, Vector3(0, 0.3, 0), 0.19, 0.6, Color(0.45, 0.3, 0.17), Vector3.ZERO, -1.0, 10)
+	Kit.cyl(block_log, Vector3(0, 0.605, 0), 0.17, 0.02, Color(0.68, 0.53, 0.34), Vector3.ZERO, -1.0, 10)
+	# a few chips of wood already scattered around it
+	for i in 6:
+		var a := i * 1.05
+		Kit.box(cabin_root, pos + Vector3(cos(a) * 0.8, 0.04, sin(a) * 0.8), Vector3(0.18, 0.06, 0.07), Color(0.6, 0.45, 0.28), false).rotation.y = a * 2.0
+
+## Splits the log standing on the block: two pieces of firewood fly off and land in the arms.
+func _split_log() -> void:
+	block_loaded = false
+	block_log.visible = false
+	var base := block.global_position + Vector3(0, 0.9, 0)
+	for sgn in [-1.0, 1.0]:
+		var half := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.17
+		cm.bottom_radius = 0.17
+		cm.height = 0.55
+		cm.radial_segments = 8
+		half.mesh = cm
+		half.material_override = Kit.mat(Color(0.55, 0.4, 0.24))
+		half.position = base
+		add_child(half)
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(half, "position", base + Vector3(sgn * 0.8, -0.55, 0.2 * sgn), 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(half, "rotation_degrees:z", sgn * 80.0, 0.35)
+		tw.chain().tween_callback(half.queue_free)
 
 # ---- forest ------------------------------------------------------------------------------------------------------------
 
@@ -569,44 +628,63 @@ func _build_forest() -> void:
 			slot = 1
 		elif kind == 3:
 			slot = 2
+		var ti := tree_pos.size()
 		tree_pos.append(Vector3(x, h, z))
 		tree_scale.append(sc)
 		tree_yaw.append(rng.randf() * TAU)
 		tree_kind.append(kind)
 		tree_slot.append(slot)
-		tree_idx.append(slot_count[slot])
-		slot_count[slot] += 1
 		tree_alive.append(1)
-	for slot in 3:
+		var gk := Vector2i(int(floor(x / 50.0)), int(floor(z / 50.0)))
+		if not tree_grid.has(gk):
+			tree_grid[gk] = []
+		(tree_grid[gk] as Array).append(ti)
+	# one MultiMesh per 150 m tile and mesh, so the ones out of view or far away are not drawn
+	var buckets := {}
+	for i in tree_pos.size():
+		var key := Vector3i(int(floor(tree_pos[i].x / TILE)), int(floor(tree_pos[i].z / TILE)), tree_slot[i])
+		if not buckets.has(key):
+			buckets[key] = []
+		(buckets[key] as Array).append(i)
+	tree_mm.resize(tree_pos.size())
+	tree_idx.resize(tree_pos.size())
+	for key: Vector3i in buckets:
+		var lst: Array = buckets[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = tree_meshes[slot]
-		mm.instance_count = slot_count[slot]
-		mms.append(mm)
+		mm.mesh = tree_meshes[key.z]
+		mm.instance_count = lst.size()
+		var mi := mm_list.size()
+		mm_list.append(mm)
+		for n in lst.size():
+			var tj: int = lst[n]
+			tree_mm[tj] = mi
+			tree_idx[tj] = n
+			mm.set_instance_transform(n, _tree_xform(tj))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = tree_mat
+		mmi.visibility_range_end = 300.0
+		mmi.visibility_range_end_margin = 30.0
 		add_child(mmi)
-	for i in tree_pos.size():
-		mms[tree_slot[i]].set_instance_transform(tree_idx[i], _tree_xform(i))
 
 func _tree_xform(i: int) -> Transform3D:
 	var sc := tree_scale[i]
 	return Transform3D(Basis(Vector3.UP, tree_yaw[i]).scaled(Vector3(sc, sc, sc)), tree_pos[i])
 
 func _set_tree(i: int, t: Transform3D) -> void:
-	mms[tree_slot[i]].set_instance_transform(tree_idx[i], t)
+	mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
 
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:
 	var specs := [
-		["res://assets/world/WLD_QD_bush.glb", 260, 1.0, 1.7],
-		["res://assets/world/WLD_QD_fern.glb", 160, 0.9, 1.4],
-		["res://assets/world/WLD_QD_grass.glb", 320, 0.9, 1.5],
-		["res://assets/world/WLD_QD_mossy_stone.glb", 180, 1.2, 2.6],
-		["res://assets/world/WLD_QD_field_stone.glb", 140, 1.2, 2.4],
-		["res://assets/world/WLD_QD_stump.glb", 90, 1.0, 1.6],
-		["res://assets/world/WLD_QD_log.glb", 60, 1.2, 1.8],
+		["res://assets/world/WLD_QD_bush.glb", 420, 1.0, 1.7],
+		["res://assets/world/WLD_QD_fern.glb", 250, 0.9, 1.4],
+		["res://assets/world/WLD_QD_grass.glb", 500, 0.9, 1.5],
+		["res://assets/world/WLD_QD_mossy_stone.glb", 280, 1.2, 2.6],
+		["res://assets/world/WLD_QD_field_stone.glb", 220, 1.2, 2.4],
+		["res://assets/world/WLD_QD_stump.glb", 150, 1.0, 1.6],
+		["res://assets/world/WLD_QD_log.glb", 90, 1.2, 1.8],
 	]
 	var limit := WORLD * 0.5 - 20.0
 	for spec: Array in specs:
@@ -640,37 +718,121 @@ func _build_scatter() -> void:
 		mmi.visibility_range_end_margin = 20.0
 		add_child(mmi)
 
+## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
+func _build_town_vegetation() -> void:
+	var specs := {
+		"bush": ["res://assets/world/WLD_QD_bush.glb", 1.4, 2.2],
+		"fern": ["res://assets/world/WLD_QD_fern.glb", 1.3, 1.9],
+		"grass": ["res://assets/world/WLD_QD_grass.glb", 1.2, 1.8],
+		"mossy": ["res://assets/world/WLD_QD_mossy_stone.glb", 1.5, 2.8],
+		"stone": ["res://assets/world/WLD_QD_field_stone.glb", 1.4, 2.4],
+		"stump": ["res://assets/world/WLD_QD_stump.glb", 1.3, 1.9],
+		"log": ["res://assets/world/WLD_QD_log.glb", 1.2, 1.7],
+	}
+	var plaza := Rect2(TOWN.x - 20.0, TOWN.y - 13.0, 40.0, 26.0)
+	var lists := {}
+	for k in specs:
+		lists[k] = []
+	lists["spruce"] = []
+	lists["snag"] = []
+	var kinds := ["bush", "bush", "fern", "grass", "grass", "mossy", "stone", "stump", "stump", "spruce", "spruce", "log", "snag"]
+	var pts: Array[Vector2] = []
+	for fp in footprints:
+		for k in 14:
+			pts.append(Vector2(rng.randf_range(fp.position.x - 9.0, fp.end.x + 9.0), rng.randf_range(fp.position.y - 9.0, fp.end.y + 9.0)))
+	for k in 220:
+		pts.append(Vector2(rng.randf_range(TOWN.x - TOWN_HALF.x, TOWN.x + TOWN_HALF.x), rng.randf_range(TOWN.y - TOWN_HALF.y, TOWN.y + TOWN_HALF.y)))
+	for q in pts:
+		if not in_town(q, -4.0) or plaza.grow(3.0).has_point(q) or road_distance(q) < 6.0:
+			continue
+		var blocked := false
+		for fp in footprints:
+			if fp.grow(2.2).has_point(q):
+				blocked = true
+				break
+		if blocked:
+			continue
+		var kind: String = kinds[rng.randi() % kinds.size()]
+		var y := height_at(q.x, q.y)
+		var yaw := rng.randf() * TAU
+		if kind == "spruce":
+			var sc := rng.randf_range(0.4, 0.8)
+			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc, sc)), Vector3(q.x, y, q.y)))
+		elif kind == "snag":
+			var sc2 := rng.randf_range(0.35, 0.6)
+			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc2, sc2, sc2)), Vector3(q.x, y, q.y)))
+		else:
+			var sp: Array = specs[kind]
+			var sc3 := rng.randf_range(float(sp[1]), float(sp[2]))
+			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc3, sc3, sc3)), Vector3(q.x, y - 0.03, q.y)))
+	for kind: String in lists:
+		var xs: Array = lists[kind]
+		if xs.is_empty():
+			continue
+		var mesh: Mesh = null
+		var material: Material = null
+		if kind == "spruce":
+			mesh = tree_meshes[0]
+			material = tree_mat
+		elif kind == "snag":
+			mesh = tree_meshes[2]
+			material = tree_mat
+		else:
+			mesh = Kit.first_mesh(String((specs[kind] as Array)[0]))
+		if mesh == null:
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = xs.size()
+		for i in xs.size():
+			mm.set_instance_transform(i, xs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		if material != null:
+			mmi.material_override = material
+		mmi.visibility_range_end = 220.0
+		add_child(mmi)
+
 ## Gives trees close to the player a collider (so the crosshair can hit them) and drops the ones left behind.
 func _refresh_trees() -> void:
 	var p := player.global_position
 	var p2 := Vector2(p.x, p.z)
-	for i in tree_pos.size():
-		if tree_alive[i] == 0:
-			continue
-		var d := p2.distance_to(Vector2(tree_pos[i].x, tree_pos[i].z))
-		if d < ACTIVE_NEAR and not active.has(i):
-			var t := ChoppableTree.new()
-			var kind := tree_kind[i]
-			var sc := tree_scale[i]
-			var ht := 12.0 * sc
-			var hp := 110.0 * sc
-			var lg := 3 if sc < 1.0 else 4
-			if kind == 1:
-				ht = 16.0 * sc
-			elif kind == 2:
-				hp = 70.0 * sc
-				lg = 1
-			elif kind == 3:
-				ht = 11.0 * sc
-				hp = 80.0 * sc
-				lg = 2
-			t.setup(i, ht, hp, lg)
-			t.position = tree_pos[i]
-			t.felled.connect(_on_felled)
-			t.hit.connect(_on_tree_hit)
-			add_child(t)
-			active[i] = t
-		elif d > ACTIVE_FAR and active.has(i):
+	var gx := int(floor(p.x / 50.0))
+	var gz := int(floor(p.z / 50.0))
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var lst = tree_grid.get(Vector2i(gx + dx, gz + dz))
+			if lst == null:
+				continue
+			for i: int in lst:
+				if tree_alive[i] == 0 or active.has(i):
+					continue
+				if p2.distance_to(Vector2(tree_pos[i].x, tree_pos[i].z)) >= ACTIVE_NEAR:
+					continue
+				var t := ChoppableTree.new()
+				var kind := tree_kind[i]
+				var sc := tree_scale[i]
+				var ht := 12.0 * sc
+				var hp := 110.0 * sc
+				var lg := 3 if sc < 1.0 else 4
+				if kind == 1:
+					ht = 16.0 * sc
+				elif kind == 2:
+					hp = 70.0 * sc
+					lg = 1
+				elif kind == 3:
+					ht = 11.0 * sc
+					hp = 80.0 * sc
+					lg = 2
+				t.setup(i, ht, hp, lg)
+				t.position = tree_pos[i]
+				t.felled.connect(_on_felled)
+				t.hit.connect(_on_tree_hit)
+				add_child(t)
+				active[i] = t
+	for i in active.keys():
+		if p2.distance_to(Vector2(tree_pos[i].x, tree_pos[i].z)) > ACTIVE_FAR:
 			(active[i] as ChoppableTree).queue_free()
 			active.erase(i)
 
@@ -809,6 +971,7 @@ func _build_hud() -> void:
 	hud = Hud.new()
 	hud.survival = s
 	hud.log_cap = LOG_CAP
+	hud.firewood_cap = FIREWOOD_CAP
 	hud.map_tex = mm_vp.get_texture()
 	hud.map_radius = MAP_RADIUS
 	hud.landmarks = landmarks
@@ -832,7 +995,13 @@ func prompt_for(o: Object) -> String:
 	if o.is_in_group("log"):
 		return "E: pick up log" if logs_carried < LOG_CAP else "Hands full"
 	if o.is_in_group("furnace"):
-		return "E: put a log in the furnace" if logs_carried > 0 else "Furnace: bring it logs"
+		if firewood > 0:
+			return "E: put firewood in the furnace"
+		return "Furnace: it burns split firewood" if logs_carried > 0 else "Furnace: bring it firewood"
+	if o.is_in_group("block"):
+		if block_loaded:
+			return "Left click: split the log"
+		return "E: set a log on the block" if logs_carried > 0 else "Chopping block: bring it a log"
 	if o.is_in_group("bed"):
 		return "E: sleep until morning"
 	if o.is_in_group("food"):
@@ -841,6 +1010,19 @@ func prompt_for(o: Object) -> String:
 
 ## Axe swing at whatever the crosshair is on (null = air). Returns a short result word for tests.
 func apply_swing(o: Object) -> String:
+	if o != null and o.is_in_group("block"):
+		if not block_loaded:
+			return "empty"
+		if firewood + 2 > FIREWOOD_CAP:
+			hud.say("Your arms are full of firewood. Feed the furnace first.")
+			return "full"
+		if not s.spend_stamina(SPLIT_COST):
+			hud.say("Too tired to swing. Catch your breath.")
+			return "tired"
+		_split_log()
+		firewood += 2
+		hud.firewood = firewood
+		return "split"
 	if o == null or not o.is_in_group("tree"):
 		return "air"
 	if not s.spend_stamina(AXE_COST):
@@ -860,15 +1042,27 @@ func apply_interact(o: Object) -> String:
 		o.queue_free()
 		hud.logs = logs_carried
 		return "picked"
-	if o.is_in_group("furnace"):
+	if o.is_in_group("block"):
+		if block_loaded:
+			hud.say("Swing the axe to split it.")
+			return "loaded"
 		if logs_carried <= 0:
-			hud.say("You need a log.")
+			hud.say("Bring a log to split.")
 			return "empty"
-		if not s.add_log():
+		logs_carried -= 1
+		block_loaded = true
+		block_log.visible = true
+		hud.logs = logs_carried
+		return "placed"
+	if o.is_in_group("furnace"):
+		if firewood <= 0:
+			hud.say("It needs split firewood. Split a log on the chopping block." if logs_carried > 0 else "You need firewood.")
+			return "empty"
+		if not s.add_piece():
 			hud.say("The furnace is full.")
 			return "full"
-		logs_carried -= 1
-		hud.logs = logs_carried
+		firewood -= 1
+		hud.firewood = firewood
 		return "fed"
 	if o.is_in_group("food"):
 		if cans <= 0:
@@ -923,3 +1117,4 @@ func _process(delta: float) -> void:
 		_refresh_trees()
 	hud.prompt = prompt_for(_target())
 	hud.logs = logs_carried
+	hud.firewood = firewood

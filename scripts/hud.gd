@@ -9,7 +9,9 @@ var map_tex: Texture2D
 var map_radius: float = 70.0
 var landmarks: Array = []
 var logs: int = 0
-var log_cap: int = 2
+var log_cap: int = 3
+var firewood: int = 0
+var firewood_cap: int = 8
 var prompt: String = ""
 var toast: String = ""
 var toast_t: float = 0.0
@@ -79,6 +81,7 @@ func _draw() -> void:
 	var fuel_m := int(survival.fuel) % 60
 	draw_string(font, Vector2(size.x - 210, 34), "Furnace %dh %02dm" % [fuel_h, fuel_m], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(1.0, 0.8, 0.5) if survival.furnace_burning() else Color(0.6, 0.65, 0.75))
 	draw_string(font, Vector2(size.x - 210, 56), "Logs %d / %d" % [logs, log_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.9, 0.85, 0.7))
+	draw_string(font, Vector2(size.x - 210, 78), "Firewood %d / %d" % [firewood, firewood_cap], HORIZONTAL_ALIGNMENT_RIGHT, 190, 16, Color(0.95, 0.75, 0.45))
 	if prompt != "":
 		draw_rect(Rect2(Vector2(c.x - 170, c.y + 28), Vector2(340, 28)), Color(0.05, 0.05, 0.07, 0.55))
 		draw_string(font, Vector2(c.x - 170, c.y + 48), prompt, HORIZONTAL_ALIGNMENT_CENTER, 340, 18, Color(1, 1, 1))
