@@ -100,10 +100,23 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - No hard permadeath. The game stays cozy; consequences are time and resources.
 
 ## 11. Story and progression
-- Story chapters unlock from milestones: first night, road opened, first breakfast in town, bunker found, etc.
+- No chapters. It is day after day with steady progress. Story beats are triggered by milestones and trust
+  (first night, road opened, first breakfast in town, bunker found, and so on), never as a separate chapter screen.
 - Diner owner trust grows with each visit, and his stories point to bunker clues.
-- Bunker: found by roaming (metal sound patch), hatch reveal, then restore in stages (power, heat, storage).
-- Chapters end in a gentle conclusion, then the game keeps running as a sandbox.
+- Bunker: found by roaming (metal sound patch), hatch reveal, then restore in stages: clear the hatch, get the door open,
+  light and heat, storage, and then the generator.
+- Generator (mid game): a big goal. Find or buy parts, repair a rusted generator, and keep it fuelled. Once running,
+  the bunker has power for lights, radio, a heater and a workshop, and it works as a second shelter in blizzards.
+- The story reaches a gentle conclusion (the bunker's story told), then the game keeps running as a sandbox.
+
+## 11b. Map and clock HUD (same style as Quarry Days)
+- Reuse the Quarry Days corner minimap: a round map with a steel ring, rendered from an overhead camera, north up,
+  centred on the player, with a player arrow and markers (cabin, road, town, bunker once found).
+- Around the circle runs a thin clock bar showing the time of day: the ring is a 24-hour dial (or the sunrise to sunset arc),
+  with a marker for the current time. It shows day and night at a glance: warm colour for day, dark blue for night,
+  and a small sun/moon marker. A shorter bar or tick marks the furnace's remaining fuel can be added later.
+- The map shows only places the player has discovered; the road segments appear as they are cleared. A paper map of the
+  region can be bought in town to reveal landmarks.
 
 ## 12. Save and difficulty
 - Autosave on sleep and at the diner. Manual save at any time in safe areas.
@@ -121,6 +134,5 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Walks to town are about 8 minutes, not 25.
 
 ## Open questions
-- Is there a map and compass, or only landmarks?
-- How many days does the story take, and how many chapters?
-- Does the bunker need power (a generator) as a restoration step?
+- How many in-game days until the story's conclusion?
+- Is the paper map worth buying or is discovery on the minimap enough?
