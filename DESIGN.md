@@ -87,6 +87,17 @@ The truck, the road and the town trip are the first big progression goal.
 - A few NPCs and ordinary houses you can walk into and look around, for town atmosphere only.
 - Exact layout to be decided when we build it.
 
+## The secret in the land: the buried bunker
+- Somewhere out in the forest, hidden under snow and roots, is an abandoned underground bomb shelter.
+- Discovery: while roaming, the player walks across a patch where the ground sounds like metal (footstep
+  sound changes, a faint hollow clang). Clearing snow and brush reveals a rusted hatch.
+- Inside: a small underground bunker, cold and dark at first. Old supplies, a bunk, a radio, notes and
+  photos that tell a gentle story about who built it and why, and why the land was sold so cheap.
+- Story stays warm and mysterious, not horror: the bunker is a place to restore, not a place to fear.
+- Gameplay tie-ins: a second shelter during blizzards, extra storage, a workshop, a cellar for supplies,
+  and clues that unlock with town trust (townsfolk remember the former owner).
+- Sandbox afterwards: keep restoring and decorating the bunker as another home upgrade.
+
 ## Name ideas (pick later)
 - Character: Walt Harlan, Jack Reyes, Tom Brandt, Eli Corbin.
 - Town: Pinecrest, Hollow Creek, Elk Ridge, Stillwater.
@@ -96,7 +107,7 @@ The truck, the road and the town trip are the first big progression goal.
 ## Open questions
 - Which names do we pick?
 - How big is the map and how long is the road (minutes of driving)?
-- Story seed: what is the gentle secret of the land (an old homestead, a lost letter, a former owner's journal)?
+- Who built the bunker and why (cold-war era shelter, a prepper, a family)? Who in town remembers?
 - Does the story have a final milestone (the lodge completed, a winter survived)?
 
 ## First prototype (when we start for real)
