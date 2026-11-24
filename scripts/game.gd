@@ -44,6 +44,12 @@ var cans: int = 3
 var econ: Economy = Economy.new()
 var shop_menu: ShopMenu
 var menu_open: bool = false
+var fog: FogMap = FogMap.new()
+var pause_menu: PauseMenu
+var save_path: String = "user://timberline_save.json"
+var fresh: bool = false                  ## set TIMBERLINE_FRESH=1 to ignore and never write saves (tests, screenshots)
+var autosave_t: float = 0.0
+var fog_t: float = 0.0
 var placed: Dictionary = {}              ## furniture id -> its node in the cabin
 var logs_carried: int = 0
 var firewood: int = 0
@@ -76,6 +82,7 @@ var boundary_cd: float = 0.0
 var landmarks: Array = []
 
 func _ready() -> void:
+	fresh = OS.get_environment("TIMBERLINE_FRESH") != ""
 	rng.seed = 40
 	noise = FastNoiseLite.new()
 	noise.seed = 7
@@ -105,6 +112,10 @@ func _ready() -> void:
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
+	fog.reveal(player.global_position.x, player.global_position.z, 60.0)
+	fog.flush()
+	if not fresh and FileAccess.file_exists(save_path):
+		load_game()
 
 # ---- terrain ---------------------------------------------------------------------------------------------------
 
@@ -985,6 +996,7 @@ func _build_hud() -> void:
 	hud.map_radius = MAP_RADIUS
 	hud.landmarks = landmarks
 	hud.player = player
+	hud.fog = fog
 	layer.add_child(hud)
 	var layer2 := CanvasLayer.new()
 	layer2.layer = 20
@@ -992,6 +1004,9 @@ func _build_hud() -> void:
 	shop_menu = ShopMenu.new()
 	layer2.add_child(shop_menu)
 	shop_menu.closed.connect(_on_menu_closed)
+	pause_menu = PauseMenu.new()
+	layer2.add_child(pause_menu)
+	pause_menu.closed.connect(_on_menu_closed)
 	hud.say("Day 1. Chop trees, haul logs to the furnace, keep warm. Pinecrest is down the road.")
 
 # ---- interaction -----------------------------------------------------------------------------------------------------
@@ -1098,6 +1113,7 @@ func apply_interact(o: Object) -> String:
 			return "cold"
 		hud.say("You slept. Day %d." % (s.day() + 1))
 		_update_sky()
+		autosave()
 		return "slept"
 	return "none"
 
@@ -1132,6 +1148,7 @@ func _on_menu_closed() -> void:
 	player.locked = false
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	autosave()
 
 ## What happens when a button in a shop window is pressed. Returns the message to show.
 func shop_action(shop: String, action: String) -> String:
@@ -1233,6 +1250,100 @@ func _apply_furniture() -> void:
 				for sx in [-0.45, 0.45]:
 					Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
 
+# ---- saving and pausing ------------------------------------------------------------------------------------------------
+
+func autosave() -> void:
+	if not fresh:
+		save_game()
+
+func save_game() -> bool:
+	var felled: Array = []
+	for i in tree_alive.size():
+		if tree_alive[i] == 0:
+			felled.append(i)
+	var d := {
+		"version": 1,
+		"survival": {"minutes": s.minutes, "warmth": s.warmth, "hunger": s.hunger, "stamina": s.stamina, "fuel": s.fuel, "buff": s.buff},
+		"econ": econ.to_dict(),
+		"cans": cans,
+		"logs": logs_carried,
+		"firewood": firewood,
+		"player": {"x": player.global_position.x, "y": player.global_position.y, "z": player.global_position.z, "yaw": player.rotation.y, "pitch": player.pitch},
+		"felled": felled,
+		"fog": fog.to_base64(),
+	}
+	var f := FileAccess.open(save_path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(d))
+	return true
+
+func load_game() -> bool:
+	if not FileAccess.file_exists(save_path):
+		return false
+	var f := FileAccess.open(save_path, FileAccess.READ)
+	if f == null:
+		return false
+	var d = JSON.parse_string(f.get_as_text())
+	if typeof(d) != TYPE_DICTIONARY:
+		return false
+	var sv: Dictionary = d.get("survival", {})
+	s.minutes = float(sv.get("minutes", s.minutes))
+	s.warmth = float(sv.get("warmth", s.warmth))
+	s.hunger = float(sv.get("hunger", s.hunger))
+	s.stamina = float(sv.get("stamina", s.stamina))
+	s.fuel = float(sv.get("fuel", s.fuel))
+	s.buff = float(sv.get("buff", 0.0))
+	econ.from_dict(d.get("econ", {}))
+	cans = int(d.get("cans", cans))
+	logs_carried = int(d.get("logs", 0))
+	firewood = int(d.get("firewood", 0))
+	for v in d.get("felled", []):
+		var i := int(v)
+		if i >= 0 and i < tree_alive.size() and tree_alive[i] == 1:
+			tree_alive[i] = 0
+			_set_tree(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), tree_pos[i]))
+			if active.has(i):
+				(active[i] as ChoppableTree).queue_free()
+				active.erase(i)
+	fog.from_base64(String(d.get("fog", "")))
+	var pl: Dictionary = d.get("player", {})
+	if pl.has("x"):
+		player.global_position = Vector3(float(pl["x"]), float(pl["y"]) + 0.2, float(pl["z"]))
+		player.rotation.y = float(pl.get("yaw", 0.0))
+		player.pitch = float(pl.get("pitch", 0.0))
+		player.cam.rotation.x = player.pitch
+	_apply_gear()
+	_apply_furniture()
+	hud.logs = logs_carried
+	hud.firewood = firewood
+	_update_sky()
+	_refresh_trees()
+	return true
+
+func delete_save() -> void:
+	if FileAccess.file_exists(save_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+
+func new_game() -> void:
+	delete_save()
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+func open_pause() -> void:
+	if menu_open:
+		return
+	menu_open = true
+	player.locked = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+	pause_menu.open_menu(self)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and not menu_open:
+		open_pause()
+		get_viewport().set_input_as_handled()
+
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
@@ -1255,6 +1366,15 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_sky()
+	fog_t -= delta
+	if fog_t <= 0.0:
+		fog_t = 0.4
+		fog.reveal(player.global_position.x, player.global_position.z, 48.0)
+		fog.flush()
+	autosave_t += delta
+	if autosave_t > 120.0:
+		autosave_t = 0.0
+		autosave()
 	_update_minimap()
 	refresh_t -= delta
 	if refresh_t <= 0.0:

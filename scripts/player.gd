@@ -77,8 +77,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			try_swing()
 	elif event.is_action_pressed("interact"):
 		interacted.emit()
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 ## Jumps when standing on the ground (and not too tired). Returns whether it jumped.
 func do_jump() -> bool:

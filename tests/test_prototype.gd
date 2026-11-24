@@ -14,6 +14,7 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	OS.set_environment("TIMBERLINE_FRESH", "1")
 	var g: Node3D = (load("res://main.tscn") as PackedScene).instantiate()
 	root.add_child(g)
 	await process_frame
@@ -201,5 +202,57 @@ func run() -> void:
 	ok(s.daylight() > 0.9 and not s.is_night(), "noon is bright")
 	s.minutes = 2.0 * 60.0
 	ok(s.is_night() and s.daylight() == 0.0, "02:00 is night")
+	# --- the map only fills in where you have been
+	var fm := FogMap.new()
+	ok(fm.explored_cells() == 0, "a new map: nothing seen")
+	fm.reveal(300.0, -200.0, 40.0)
+	ok(fm.explored_at(300.0, -200.0) and not fm.explored_at(-300.0, 200.0), "walking reveals only the ground nearby")
+	var cells := fm.explored_cells()
+	fm.reveal(330.0, -200.0, 40.0)
+	ok(fm.explored_cells() > cells, "moving on reveals more")
+	var fm2 := FogMap.new()
+	fm2.from_base64(fm.to_base64())
+	ok(fm2.explored_cells() == fm.explored_cells(), "the map survives being saved and loaded")
+	ok(g.fog.explored_at(0.0, 0.0), "the cabin's surroundings are known from the start")
+	ok(not g.fog.explored_at(g.TOWN.x, g.TOWN.y), "the town is not known until you get there")
+	g.fog.reveal(g.TOWN.x, g.TOWN.y, 30.0)
+	ok(g.fog.explored_at(g.TOWN.x, g.TOWN.y), "reaching the town puts it on the map")
+	# --- saving and loading
+	g.save_path = "user://test_save.json"
+	g.s.minutes = 5000.0
+	g.s.warmth = 61.0
+	g.s.fuel = 123.0
+	g.econ.money = 777
+	g.econ.owned["coat"] = true
+	g.cans = 1
+	g.logs_carried = 2
+	g.firewood = 5
+	g.tree_alive[7] = 0
+	ok(g.save_game() and FileAccess.file_exists("user://test_save.json"), "the game writes a save file")
+	g.s.minutes = 10.0
+	g.s.warmth = 1.0
+	g.econ.money = 1
+	g.econ.owned.clear()
+	g.cans = 3
+	g.firewood = 0
+	g.logs_carried = 0
+	g.tree_alive[7] = 1
+	g.fog = FogMap.new()
+	ok(g.load_game(), "the game reads it back")
+	ok(g.s.minutes == 5000.0 and g.s.warmth == 61.0 and g.s.fuel == 123.0, "time, warmth and fuel come back")
+	ok(g.econ.money == 777 and g.econ.has("coat") and absf(g.s.cold_mult - 0.7) < 0.001, "money and the coat come back, and the coat works")
+	ok(g.cans == 1 and g.logs_carried == 2 and g.firewood == 5, "what you carry comes back")
+	ok(g.tree_alive[7] == 0, "a tree you cut stays cut")
+	ok(g.fog.explored_at(g.TOWN.x, g.TOWN.y), "the map you uncovered comes back")
+	g.delete_save()
+	ok(not FileAccess.file_exists("user://test_save.json"), "starting over deletes the save")
+	g.save_path = "user://timberline_save.json"
+	# --- the pause menu
+	g.open_pause()
+	await process_frame
+	ok(g.pause_menu.visible and paused and g.player.locked and g.menu_open, "Esc opens the pause menu and freezes the game")
+	g.pause_menu.close_menu()
+	await process_frame
+	ok(not paused and not g.player.locked and not g.menu_open, "resume gives control back")
 	print("RESULT: %d checks, %d failures" % [checks, fails])
 	quit(1 if fails > 0 else 0)
