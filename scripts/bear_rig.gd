@@ -1,0 +1,206 @@
+extends RefCounted
+class_name BearRig
+## The polar bear came from Meshy rigged but not animated. Its skeleton is the same Meshy quadruped template as the wolves (every bone rests at identity rotation),
+## so the wolf's hand-made clips can be retargeted bone for bone: the walk (a 1.2 s lateral-sequence cycle, diagonal legs alternating, hips and chest swaying) and the
+## gallop (a 0.43 s bound, the spine flexing about 50 degrees, each leg pair moving together). The bear's front leg has a shorter chain (no upper arm, no wrist link),
+## so wolf bones are mapped by their place in the limb. On top of that: a breathing idle and a hand-keyed rear-up-and-roar on the hind legs.
+## The bear model faces +Z; its feet are 0.262 below its origin.
+
+const BEAR := "res://assets/animals/polar_bear.glb"
+const WOLF := "res://assets/animals/wolf_standing.glb"
+const SKEL := "purebind_armature/Skeleton3D"
+const FOOT_LIFT := 0.262                    ## origin to the soles, in model units
+
+## bear bone -> [wolf bone, amplitude 0..1.5]
+static func bone_map() -> Dictionary:
+	var m := {
+		"root": ["root", 1.0], "hips": ["hips", 1.0], "spine2": ["spine2", 1.0], "spine_03": ["spine_03", 1.0], "spine_04": ["spine_04", 1.0], "chest": ["chest", 1.0],
+		"neck1": ["neck1", 0.7], "neck2": ["neck2", 0.7], "head": ["head", 0.6], "jaw_01": ["jaw_01", 1.0], "jaw": ["jaw", 1.0],
+		"tail2": ["tail1", 0.7], "tail4": ["tail3", 0.7],
+	}
+	for side in ["L", "R"]:
+		m["ear.%s_01" % side] = ["ear.%s_01" % side, 1.0]
+		m["ear.%s" % side] = ["ear.%s" % side, 1.0]
+		m["clavicle.%s" % side] = ["clavicle.%s" % side, 1.0]
+		m["frontLwr.%s" % side] = ["frontUpr.%s" % side, 1.0]
+		m["frontLeg.%s_03" % side] = ["frontLwr.%s" % side, 1.0]
+		m["frontLeg.%s_04" % side] = ["frontHorselink.%s" % side, 1.0]
+		m["frontFoot.%s" % side] = ["frontFoot.%s" % side, 1.0]
+		m["frontToe.%s" % side] = ["frontToe.%s" % side, 1.0]
+		m["rearUpr.%s" % side] = ["rearUpr.%s" % side, 1.0]
+		m["rearLwr.%s" % side] = ["rearLwr.%s" % side, 1.0]
+		m["rearHorselink.%s" % side] = ["rearHorselink.%s" % side, 1.0]
+		m["rearLeg.%s_04" % side] = ["rearLeg.%s_05" % side, 1.0]
+		m["rearFoot.%s" % side] = ["rearFoot.%s" % side, 1.0]
+		m["rearToe.%s" % side] = ["rearToe.%s" % side, 1.0]
+	return m
+
+static func _find_skel(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n
+	for c in n.get_children():
+		var r := _find_skel(c)
+		if r != null:
+			return r
+	return null
+
+static func _find_ap(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n
+	for c in n.get_children():
+		var r := _find_ap(c)
+		if r != null:
+			return r
+	return null
+
+## The bear with an AnimationPlayer holding: idle, walk, run, rear. Null when a file is missing.
+static func build() -> Node3D:
+	if not ResourceLoader.exists(BEAR) or not ResourceLoader.exists(WOLF):
+		return null
+	var bear := (load(BEAR) as PackedScene).instantiate() as Node3D
+	var wolf := (load(WOLF) as PackedScene).instantiate()
+	var wap := _find_ap(wolf)
+	var sk := _find_skel(bear)
+	var ap := AnimationPlayer.new()
+	ap.name = "AnimationPlayer"
+	bear.add_child(ap)
+	var lib := AnimationLibrary.new()
+	lib.add_animation("walk", retarget(wap.get_animation("wolf_walk_fight_forward"), sk, 1.0, 1.0))
+	lib.add_animation("run", retarget(wap.get_animation("wolf_run_fight_forward"), sk, 1.0, 1.0))
+	lib.add_animation("idle", _idle())
+	lib.add_animation("rear", _rear())
+	ap.add_animation_library("", lib)
+	wolf.free()
+	return bear
+
+## A wolf clip put onto the bear: bone by bone through bone_map(), rotations scaled by the per-bone amplitude times `amp` (1.0 as the wolf moves), the root's up-and-down
+## and forward drift scaled by `drift`. The wolf's clips repeat on their first frame, so the duplicate last key is dropped and the clip loops without a hitch.
+static func retarget(src: Animation, sk: Skeleton3D, amp: float, drift: float) -> Animation:
+	var out := Animation.new()
+	var map := bone_map()
+	out.length = src.length
+	out.loop_mode = Animation.LOOP_LINEAR
+	for t in src.get_track_count():
+		var path := str(src.track_get_path(t))
+		var wbone := path.get_slice(":", 1)
+		var bbone := ""
+		var a := 1.0
+		for k in map:
+			if String(map[k][0]) == wbone:
+				bbone = k
+				a = float(map[k][1])
+				break
+		if bbone == "":
+			continue
+		var type := src.track_get_type(t)
+		if type != Animation.TYPE_ROTATION_3D and type != Animation.TYPE_POSITION_3D:
+			continue
+		var ti := out.add_track(type)
+		out.track_set_path(ti, NodePath("%s:%s" % [SKEL, bbone]))
+		out.track_set_interpolation_type(ti, Animation.INTERPOLATION_LINEAR)
+		var keys := src.track_get_key_count(t)
+		var first = src.track_get_key_value(t, 0)
+		var last = src.track_get_key_value(t, keys - 1)
+		var count := keys
+		if keys > 2 and absf(src.track_get_key_time(t, keys - 1) - src.length) < 0.001:
+			count = keys - 1
+		elif type == Animation.TYPE_ROTATION_3D and (first as Quaternion).is_equal_approx(last) and keys > 2:
+			count = keys - 1
+		for k in count:
+			var tm := src.track_get_key_time(t, k)
+			var v = src.track_get_key_value(t, k)
+			if type == Animation.TYPE_ROTATION_3D:
+				out.rotation_track_insert_key(ti, tm, Quaternion.IDENTITY.slerp(v as Quaternion, clampf(a * amp, 0.0, 1.6)))
+			else:
+				var p: Vector3 = v
+				var p0: Vector3 = first
+				var rest := sk.get_bone_rest(sk.find_bone(bbone)).origin      ## the bear's own place for this bone; only the wolf's motion is added
+				out.position_track_insert_key(ti, tm, rest + (p - p0) * drift)
+	return out
+
+static func _q(x_deg: float, y_deg: float = 0.0, z_deg: float = 0.0) -> Quaternion:
+	return Quaternion.from_euler(Vector3(deg_to_rad(x_deg), deg_to_rad(y_deg), deg_to_rad(z_deg)))
+
+static func _track(a: Animation, bone: String) -> int:
+	var ti := a.add_track(Animation.TYPE_ROTATION_3D)
+	a.track_set_path(ti, NodePath("%s:%s" % [SKEL, bone]))
+	a.track_set_interpolation_type(ti, Animation.INTERPOLATION_CUBIC)
+	return ti
+
+## Standing still: slow breathing in the ribs, the head swaying, an ear flick.
+static func _idle() -> Animation:
+	var a := Animation.new()
+	a.length = 4.0
+	a.loop_mode = Animation.LOOP_LINEAR
+	var specs := {
+		"chest": [Vector3(1.6, 0, 0), 1.0], "spine_04": [Vector3(0.8, 0, 0), 1.0],
+		"neck1": [Vector3(2.0, 5.0, 0), 1.0], "neck2": [Vector3(1.5, 4.0, 0), 1.0], "head": [Vector3(-2.0, 8.0, 0), 1.0],
+		"tail2": [Vector3(0, 6.0, 0), 1.0], "ear.L": [Vector3(0, 0, 8.0), 1.0], "ear.R": [Vector3(0, 0, -6.0), 1.0],
+	}
+	for bone in specs:
+		var amp: Vector3 = specs[bone][0]
+		var ti := _track(a, bone)
+		for k in 5:
+			var ph := float(k) / 4.0 * TAU
+			a.rotation_track_insert_key(ti, a.length * float(k) / 4.0, _q(amp.x * sin(ph), amp.y * sin(ph + 0.8), amp.z * maxf(0.0, sin(ph * 2.0 + 0.5))))
+	return a
+
+## Up on the hind legs to scare: rises (0.9 s), holds with the front paws out and the mouth open, roaring and swaying (2.4 s), then drops back (0.8 s).
+## The hips swing the whole body up about their X axis; the thighs swing back the same amount so the hind legs stay planted exactly as they were.
+static func _rear() -> Animation:
+	var a := Animation.new()
+	a.length = 4.1
+	a.loop_mode = Animation.LOOP_NONE
+	var up := 0.9
+	var hold_end := 3.3
+	var rise_k := [0.0, 0.25, 0.55, up]
+	# [bone, pose at full height (x, y, z degrees)]
+	var pose := {
+		"hips": Vector3(-58, 0, 0),
+		"rearUpr.L": Vector3(58, 0, 0), "rearUpr.R": Vector3(58, 0, 0),
+		"spine2": Vector3(-8, 0, 0), "spine_03": Vector3(-6, 0, 0), "spine_04": Vector3(-4, 0, 0), "chest": Vector3(-3, 0, 0),
+		"neck1": Vector3(24, 0, 0), "neck2": Vector3(20, 0, 0), "head": Vector3(14, 0, 0),
+		"clavicle.L": Vector3(26, 0, -8), "clavicle.R": Vector3(26, 0, 8),
+		"frontLwr.L": Vector3(34, 0, -10), "frontLwr.R": Vector3(34, 0, 10),
+		"frontLeg.L_03": Vector3(30, 0, 0), "frontLeg.R_03": Vector3(30, 0, 0),
+		"frontFoot.L": Vector3(-12, 0, 0), "frontFoot.R": Vector3(-12, 0, 0),
+		"tail2": Vector3(20, 0, 0),
+	}
+	for bone in pose:
+		var p: Vector3 = pose[bone]
+		var ti := _track(a, bone)
+		a.rotation_track_insert_key(ti, 0.0, Quaternion.IDENTITY)
+		for k in rise_k:
+			if k == 0.0:
+				continue
+			var f := smoothstep(0.0, up, k)
+			a.rotation_track_insert_key(ti, k, _q(p.x * f, p.y * f, p.z * f))
+		# the hold: a slow sway of the body and a head that swings as it roars
+		var sway := 0.0
+		var steps := 8
+		for i in range(1, steps + 1):
+			var tm := up + (hold_end - up) * float(i) / float(steps)
+			var ph := float(i) / float(steps) * TAU
+			var extra := Vector3.ZERO
+			if bone == "hips":
+				extra = Vector3(2.0 * sin(ph * 0.5), 3.0 * sin(ph), 0)
+			elif bone == "head":
+				extra = Vector3(-8.0 * maxf(0.0, sin(ph * 2.0)), 10.0 * sin(ph * 2.0 + 1.0), 0)
+			elif bone.begins_with("clavicle") or bone.begins_with("frontLwr"):
+				extra = Vector3(5.0 * sin(ph * 2.0), 0, 0)
+			a.rotation_track_insert_key(ti, tm, _q(p.x + extra.x, p.y + extra.y, p.z + extra.z))
+		# and back down
+		a.rotation_track_insert_key(ti, hold_end + 0.45, _q(p.x * 0.35, p.y * 0.35, p.z * 0.35))
+		a.rotation_track_insert_key(ti, a.length, Quaternion.IDENTITY)
+	# the mouth opens for the roar
+	var jt := _track(a, "jaw_01")
+	a.rotation_track_insert_key(jt, 0.0, Quaternion.IDENTITY)
+	a.rotation_track_insert_key(jt, 1.0, Quaternion.IDENTITY)
+	a.rotation_track_insert_key(jt, 1.25, _q(34))
+	a.rotation_track_insert_key(jt, 1.6, _q(26))
+	a.rotation_track_insert_key(jt, 1.9, _q(36))
+	a.rotation_track_insert_key(jt, 2.3, _q(28))
+	a.rotation_track_insert_key(jt, 2.7, _q(36))
+	a.rotation_track_insert_key(jt, 3.1, _q(4))
+	a.rotation_track_insert_key(jt, a.length, Quaternion.IDENTITY)
+	return a
