@@ -133,11 +133,11 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - No town and no truck yet. Goal: prove that the chop -> carry -> burn -> survive loop is fun.
 
 ## Decisions so far
+- Winter plateaus: cold deepens through the first weeks, then holds at a harsh but fair level, so long
+  playthroughs never become unwinnable. Blizzards stay the occasional spike on top of it.
+- Map is explore-to-reveal; no day limit; story is player-paced.
 - Cold is forgiving.
 - Real hunger system: daily trip to the diner.
 - Tools never wear out.
 - Both buying and crafting.
 - Walks to town are about 8 minutes, not 25.
-
-## Open questions
-- How cold does deep winter get if the player takes a very long time (does it plateau)?
