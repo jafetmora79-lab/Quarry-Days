@@ -202,8 +202,9 @@ func _build_forest() -> void:
 		trees.append(tr)
 
 func _on_felled(tree: ChoppableTree, count: int) -> void:
+	var along := tree.global_transform.basis.y.normalized()      ## the fallen trunk's direction: the logs come off it one after another
 	for i in count:
-		spawn_log(tree.global_position + Vector3(rng.randf_range(-0.8, 0.8), 0.6 + i * 0.3, rng.randf_range(-0.8, 0.8)))
+		spawn_log(tree.global_position + along * (1.2 + i * 1.5) + Vector3(0, 0.5, 0))
 
 func spawn_log(pos: Vector3) -> RigidBody3D:
 	var rb := RigidBody3D.new()

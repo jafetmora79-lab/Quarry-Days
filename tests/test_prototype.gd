@@ -41,7 +41,7 @@ func run() -> void:
 	ok(r == "felled", "four hits fell a tree (%s)" % r)
 	for i in 80:
 		await physics_frame
-	await create_timer(1.2).timeout
+	await create_timer(3.4).timeout
 	var logs := get_nodes_in_group("log")
 	ok(logs.size() >= 2, "felled tree leaves logs (%d)" % logs.size())
 	# carry and feed the furnace

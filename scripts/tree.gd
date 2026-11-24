@@ -61,8 +61,13 @@ func chop(damage: float, from: Vector3) -> bool:
 	away.y = 0.0
 	away = away.normalized()
 	var axis := Vector3.UP.cross(away).normalized()
+	var base := transform.basis
 	var fall := create_tween()
-	fall.tween_property(self, "rotation", axis * (PI * 0.5), 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	## tips over from the base like a real tree: slow start, a thump at the end, a small bounce, then it lies there a moment
+	fall.tween_method(func(a: float) -> void: transform.basis = Basis(axis, a) * base, 0.0, PI * 0.5 - 0.08, 1.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	fall.tween_method(func(a: float) -> void: transform.basis = Basis(axis, a) * base, PI * 0.5 - 0.08, PI * 0.5 - 0.14, 0.12)
+	fall.tween_method(func(a: float) -> void: transform.basis = Basis(axis, a) * base, PI * 0.5 - 0.14, PI * 0.5 - 0.08, 0.12)
+	fall.tween_interval(0.9)
 	fall.tween_callback(func() -> void:
 		felled.emit(self, logs)
 		queue_free())
