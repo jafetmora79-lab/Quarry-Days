@@ -98,6 +98,11 @@ The truck, the road and the town trip are the first big progression goal.
   and clues that unlock with town trust (townsfolk remember the former owner).
 - Sandbox afterwards: keep restoring and decorating the bunker as another home upgrade.
 
+### Bunker backstory (decided)
+A cold-war era family shelter built by the land's first owner. The old man who runs the diner knew him
+as a kid. He opens up a little more each time you become a regular, and his stories point you to
+the bunker's notes, the hidden spots and the reason the land sold so cheap.
+
 ## Name ideas (pick later)
 - Character: Walt Harlan, Jack Reyes, Tom Brandt, Eli Corbin.
 - Town: Pinecrest, Hollow Creek, Elk Ridge, Stillwater.
@@ -107,7 +112,6 @@ The truck, the road and the town trip are the first big progression goal.
 ## Open questions
 - Which names do we pick?
 - How big is the map and how long is the road (minutes of driving)?
-- Who built the bunker and why (cold-war era shelter, a prepper, a family)? Who in town remembers?
 - Does the story have a final milestone (the lodge completed, a winter survived)?
 
 ## First prototype (when we start for real)
