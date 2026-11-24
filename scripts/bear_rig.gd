@@ -65,10 +65,15 @@ static func build() -> Node3D:
 	ap.name = "AnimationPlayer"
 	bear.add_child(ap)
 	var lib := AnimationLibrary.new()
-	lib.add_animation("walk", retarget(wap.get_animation("wolf_walk_fight_forward"), sk, 1.0, 1.0))
+	var walk := retarget(wap.get_animation("wolf_walk_fight_forward"), sk, 1.0, 1.0)
+	_level(walk, ["hips", "spine2", "spine_03", "spine_04", "chest", "neck1", "neck2", "head", "root"], 0.0)
+	_level(walk, ["clavicle.L", "clavicle.R", "frontLwr.L", "frontLwr.R", "rearUpr.L", "rearUpr.R", "rearLwr.L", "rearLwr.R"], 0.0)
+	lib.add_animation("walk", walk)
 	lib.add_animation("run", retarget(wap.get_animation("wolf_run_fight_forward"), sk, 1.0, 1.0))
 	lib.add_animation("idle", _idle())
 	lib.add_animation("rear", _rear())
+	for an in ["walk", "run", "idle", "rear"]:
+		_stance(lib.get_animation(an))
 	ap.add_animation_library("", lib)
 	wolf.free()
 	return bear
@@ -117,6 +122,51 @@ static func retarget(src: Animation, sk: Skeleton3D, amp: float, drift: float) -
 				var rest := sk.get_bone_rest(sk.find_bone(bbone)).origin      ## the bear's own place for this bone; only the wolf's motion is added
 				out.position_track_insert_key(ti, tm, rest + (p - p0) * drift)
 	return out
+
+## Keeps the rhythm but straightens the posture: the wolf walks crouched (shoulders low, nose down); the bear should carry its body level with a low head.
+## The average pose of the listed bones is removed from the clip (all of it for the spine, `keep` of it for the head and neck), leaving only the swaying.
+static func _level(an: Animation, bones: Array, keep: float) -> Animation:
+	for t in an.get_track_count():
+		if an.track_get_type(t) != Animation.TYPE_ROTATION_3D:
+			continue
+		var bone := str(an.track_get_path(t)).get_slice(":", 1)
+		if not bones.has(bone):
+			continue
+		var n := an.track_get_key_count(t)
+		var sum := Vector4.ZERO
+		var ref: Quaternion = an.track_get_key_value(t, 0)
+		for k in n:
+			var q: Quaternion = an.track_get_key_value(t, k)
+			if q.dot(ref) < 0.0:
+				q = -q
+			sum += Vector4(q.x, q.y, q.z, q.w)
+		var mean := Quaternion(sum.x, sum.y, sum.z, sum.w).normalized()
+		var frac := keep
+		var rem := Quaternion.IDENTITY.slerp(mean, 1.0 - frac).inverse()
+		for k in n:
+			var q: Quaternion = an.track_get_key_value(t, k)
+			an.track_set_key_value(t, k, (rem * q).normalized())
+	return an
+
+## The model's bind pose is a seated bear (hind legs folded, front paws dangling). This pose, applied under every clip, puts it on four straight legs with the back level.
+const STANCE := {
+	"hips": Vector3(14, 0, 0),
+}
+
+static func _stance(an: Animation) -> void:
+	for bone in STANCE:
+		var e: Vector3 = STANCE[bone]
+		var sq := _q(e.x, e.y, e.z)
+		var path := NodePath("%s:%s" % [SKEL, bone])
+		var t := an.find_track(path, Animation.TYPE_ROTATION_3D)
+		if t < 0:
+			t = an.add_track(Animation.TYPE_ROTATION_3D)
+			an.track_set_path(t, path)
+			an.rotation_track_insert_key(t, 0.0, Quaternion.IDENTITY)
+			an.rotation_track_insert_key(t, an.length, Quaternion.IDENTITY)
+		for k in an.track_get_key_count(t):
+			var q: Quaternion = an.track_get_key_value(t, k)
+			an.track_set_key_value(t, k, sq * q)
 
 static func _q(x_deg: float, y_deg: float = 0.0, z_deg: float = 0.0) -> Quaternion:
 	return Quaternion.from_euler(Vector3(deg_to_rad(x_deg), deg_to_rad(y_deg), deg_to_rad(z_deg)))
