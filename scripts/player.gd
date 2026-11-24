@@ -8,6 +8,7 @@ signal interacted
 const WALK := 4.0
 const SPRINT := 6.5
 const GRAVITY := 20.0
+const JUMP := 6.2
 const REACH := 2.8
 
 var cam: Camera3D
@@ -29,10 +30,13 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.position.y = 1.62
 	cam.fov = 75.0
+	cam.far = 450.0
 	cam.current = true
 	add_child(cam)
 	axe = _build_axe()
 	cam.add_child(axe)
+	for m in axe.find_children("*", "MeshInstance3D", true, false):
+		(m as MeshInstance3D).layers = 2       ## the minimap camera does not draw the axe
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_axe() -> Node3D:
@@ -76,6 +80,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+## Jumps when standing on the ground (and not too tired). Returns whether it jumped.
+func do_jump() -> bool:
+	if locked or not is_on_floor():
+		return false
+	if survival != null:
+		if survival.stamina < 4.0:
+			return false
+		survival.stamina -= 3.0
+	velocity.y = JUMP
+	return true
+
 func try_swing() -> void:
 	if swing_cd > 0.0:
 		return
@@ -103,6 +118,8 @@ func _physics_process(delta: float) -> void:
 		velocity.z = 0.0
 		move_and_slide()
 		return
+	if Input.is_action_just_pressed("jump"):
+		do_jump()
 	var dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := (global_transform.basis * Vector3(dir.x, 0, dir.y)).normalized()
 	var speed := WALK

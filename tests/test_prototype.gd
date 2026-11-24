@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless checks of the Timberline prototype: survival numbers, chopping, logs, furnace, sleeping.
+## Headless checks of the Timberline prototype: survival numbers, forest, chopping, logs, furnace, sleeping, jump, town, minimap.
 
 var fails := 0
 var checks := 0
@@ -19,8 +19,33 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	var s: Survival = g.s
-	ok(g.trees.size() > 60, "forest has trees (%d)" % g.trees.size())
+	ok(g.tree_pos.size() > 1500, "a thick forest (%d trees)" % g.tree_pos.size())
+	ok(g.active.size() > 3, "trees near the player have colliders (%d)" % g.active.size())
 	ok(g.player.global_position.y < 3.0 and g.player.global_position.y > -1.0, "player starts on the plateau")
+	# town: four shops, a road that is flat and reaches it
+	ok(g.shops.size() == 4, "four shops in town (%d)" % g.shops.size())
+	ok(absf(g.height_at(0.0, 20.0)) < 0.5 and absf(g.height_at(22.0, 198.0)) < 0.5, "road start and town are flat")
+	ok(g.road_distance(Vector2(0, 12)) < 1.0, "the road leaves the cabin")
+	# minimap
+	ok(g.hud.map_tex != null and g.mm_vp.size.x >= 128, "minimap has a picture")
+	var p0: Vector3 = g.mm_cam.global_position
+	g.player.global_position += Vector3(10, 0, 0)
+	g._update_minimap()
+	ok(absf(g.mm_cam.global_position.x - (p0.x + 10.0)) < 0.01, "minimap follows the player")
+	g.player.global_position = Vector3(0, 0.3, 7.5)
+	g._update_minimap()
+	# jump
+	for i in 30:
+		await physics_frame
+	ok(g.player.is_on_floor(), "player stands on the ground")
+	ok(g.player.do_jump(), "can jump from the ground")
+	var peak := 0.0
+	var y0: float = g.player.global_position.y
+	for i in 40:
+		await physics_frame
+		peak = maxf(peak, g.player.global_position.y - y0)
+	ok(peak > 0.5 and peak < 1.6, "jump height is sensible (%.2f m)" % peak)
+	ok(not g.player.do_jump() or g.player.is_on_floor(), "no double jump in the air")
 	# cold outside drains warmth, a lit furnace restores it
 	s.warmth = 100.0
 	var w0 := s.warmth
@@ -31,26 +56,28 @@ func run() -> void:
 	for i in 30:
 		s.step(1.0, true)
 	ok(s.warmth > 50.0, "warm by a fire recovers (%.1f)" % s.warmth)
-	# chopping a tree: 4 hits fell it, it leaves logs
-	var tree: ChoppableTree = g.trees[0]
+	# chopping a tall tree: several hits fell it, it falls, leaves logs
+	var idx: int = g.active.keys()[0]
+	var tree: ChoppableTree = g.active[idx]
 	s.stamina = 100.0
 	g.player.global_position = tree.global_position + Vector3(2, 1, 0)
 	var r := ""
-	for i in 4:
+	var hits := 0
+	while r != "felled" and hits < 12:
+		s.stamina = 100.0
 		r = g.apply_swing(tree)
-	ok(r == "felled", "four hits fell a tree (%s)" % r)
-	for i in 80:
-		await physics_frame
-	await create_timer(3.4).timeout
+		hits += 1
+	ok(r == "felled" and hits >= 4 and hits <= 7, "a tall pine takes 4-7 hits (%d)" % hits)
+	ok(g.tree_alive[idx] == 0, "felled tree is gone from the forest")
+	await create_timer(4.2).timeout
 	var logs := get_nodes_in_group("log")
-	ok(logs.size() >= 2, "felled tree leaves logs (%d)" % logs.size())
+	ok(logs.size() >= 3, "felled tree leaves logs (%d)" % logs.size())
 	# carry and feed the furnace
 	s.fuel = 0.0
 	ok(g.apply_interact(logs[0]) == "picked", "pick up a log")
 	ok(g.apply_interact(g.furnace) == "fed", "put the log into the furnace")
 	ok(is_equal_approx(s.fuel, 60.0), "one log is an hour of fuel (%.1f)" % s.fuel)
 	ok(g.apply_interact(g.furnace) == "empty", "no log, nothing to add")
-	# carry limit
 	g.logs_carried = 2
 	ok(g.apply_interact(logs[1]) == "full", "hands full at the carry limit")
 	g.logs_carried = 0
@@ -68,12 +95,19 @@ func run() -> void:
 	ok(s.day() == d0 + 1 and absf(s.time_of_day() - Survival.SUNRISE) < 1.0, "wake at sunrise the next day")
 	# stamina limits chopping
 	s.stamina = 3.0
-	ok(g.apply_swing(g.trees[1]) == "tired", "too tired to swing")
+	var other: ChoppableTree = null
+	for k in g.active.keys():
+		other = g.active[k]
+		break
+	ok(other != null and g.apply_swing(other) == "tired", "too tired to swing")
+	# soft boundary keeps the player in
+	g.player.global_position = Vector3(300, 5, 0)
+	g._physics_process(0.016)
+	ok(absf(g.player.global_position.x) <= g.LIMIT + 0.01, "the map edge turns you back")
 	# collapse brings you back safe
 	s.warmth = 0.0
 	g._physics_process(0.016)
 	ok(s.warmth > 0.0, "collapse wakes you warmed up")
-	# clock helpers
 	s.minutes = 12.0 * 60.0
 	ok(s.daylight() > 0.9 and not s.is_night(), "noon is bright")
 	s.minutes = 2.0 * 60.0
