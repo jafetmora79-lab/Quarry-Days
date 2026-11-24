@@ -498,6 +498,107 @@ func run() -> void:
 	g.truck.global_position = Vector3(2.5, g.cabin_y + 0.3, 6.5)
 	g.truck.rotation.y = 2.65
 	g.player.global_position = Vector3(0, g.cabin_y + 0.4, 9.0)
+	# --- props sit on the real ground (nothing floats), and the animals
+	var space := g.get_world_3d().direct_space_state
+	var worst_gap := 0.0
+	var probes := 0
+	for sd2 in [100.0, 330.0, 610.0, 900.0, 1200.0]:
+		var rpg: Dictionary = g.road_point(sd2)
+		var pg: Vector2 = rpg["pos"]
+		for off_x in [-9.0, -4.0, 0.0, 4.0, 9.0, 14.0]:
+			for off_z in [-6.0, 0.0, 7.0]:
+				var qx: float = pg.x + off_x
+				var qz: float = pg.y + off_z
+				var qy: float = g.ground_at(qx, qz)
+				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(qx, qy + 6.0, qz), Vector3(qx, qy - 6.0, qz)))
+				if not hit.is_empty():
+					probes += 1
+					worst_gap = maxf(worst_gap, absf((hit["position"] as Vector3).y - qy))
+	ok(probes > 60 and worst_gap < 0.05, "the surface the props use is the one you walk on (%d probes, worst gap %.3f m)" % [probes, worst_gap])
+	var wl: Wildlife = g.wildlife
+	ok(wl.ravens.size() >= 5, "ravens perch around (%d)" % wl.ravens.size())
+	var rv: Wildlife.Raven = wl.ravens[0]
+	var rv_model := rv.node.get_child(0) as Node3D
+	ok(rv_model.scale.x > 0.12 and rv_model.scale.x < 0.3, "a raven is small (scale %.2f, about %.2f m tall)" % [rv_model.scale.x, 1.7 * rv_model.scale.x])
+	g.player.global_position = Vector3(0, g.cabin_y + 0.4, 9.0)
+	for old in wl.beasts.duplicate():
+		wl._remove(old)
+	wl.force_fill()
+	ok(wl.count("deer") >= 3 and wl.count("rabbit") >= 4, "deer (%d) and rabbits (%d) live in the woods" % [wl.count("deer"), wl.count("rabbit")])
+	var far_enough := true
+	var off_road := true
+	for bb in wl.beasts:
+		var bp: Vector3 = bb.root.global_position
+		if Vector2(bp.x - g.player.global_position.x, bp.z - g.player.global_position.z).length() < 40.0:
+			far_enough = false
+		if g.road_distance(Vector2(bp.x, bp.z)) < 8.0:
+			off_road = false
+	ok(far_enough and off_road, "they appear at a distance and not on the road")
+	var rabbit_b = null
+	var deer_b = null
+	for bb in wl.beasts:
+		if bb.kind == "rabbit" and rabbit_b == null:
+			rabbit_b = bb
+		if bb.kind == "deer" and deer_b == null:
+			deer_b = bb
+	var rbp := Vector3(g.player.global_position.x + 5.0, 0, g.player.global_position.z + 5.0)
+	rabbit_b.root.global_position = Vector3(rbp.x, g.ground_at(rbp.x, rbp.z), rbp.z)
+	rabbit_b.state = "idle"
+	wl.step(0.1)
+	ok(rabbit_b.state == "flee", "a rabbit bolts when you come close")
+	deer_b.root.global_position = Vector3(g.player.global_position.x - 15.0, g.ground_at(g.player.global_position.x - 15.0, g.player.global_position.z), g.player.global_position.z)
+	deer_b.state = "idle"
+	wl.step(0.1)
+	ok(deer_b.state == "flee", "a deer bolts at fifteen metres")
+	var moved_ok := true
+	for k in 60:
+		wl.step(0.1)
+	for bb in wl.beasts:
+		var bp2: Vector3 = bb.root.global_position
+		if absf(bp2.y - g.ground_at(bp2.x, bp2.z)) > 0.02:
+			moved_ok = false
+	ok(moved_ok, "animals keep their feet on the ground as they move")
+	# a raven flies off when you walk up to it
+	var perch_pos: Vector3 = rv.perch
+	g.player.global_position = perch_pos + Vector3(2.0, 0.0, 2.0) - Vector3(0, 1.0, 0)
+	wl.step(0.1)
+	ok(rv.state == "flying", "a raven flies off when you come close")
+	g.player.global_position = Vector3(0, g.cabin_y + 0.4, 9.0)
+	# the deer in the road: the truck cannot pass; honking makes it move on
+	var rp_dd: Dictionary = g.road_point(g.block_s("d2") - 40.0)
+	var dpos: Vector2 = rp_dd["pos"]
+	var dtan: Vector2 = rp_dd["tan"]
+	var rdeer: Wildlife.Beast = wl.spawn_road_deer(dpos)
+	ok(wl.has_road_deer() and rdeer.body != null, "a deer can stand in the road, and it is solid")
+	g.truck.use_ext = true
+	g.truck.v = 0.0
+	g.truck.fuel = 30.0
+	var back := dpos - dtan * 22.0
+	g.truck.global_position = Vector3(back.x, g.ground_at(back.x, back.y) + 0.3, back.y)
+	g.truck.rotation.y = atan2(-dtan.x, -dtan.y)
+	g.truck.ext = Vector3(1, 0, 0)
+	rdeer.timer = 999.0
+	for i in 320:
+		await physics_frame
+	var gap: float = g.truck.global_position.distance_to(rdeer.root.global_position)
+	ok(gap > 1.5 and gap < 21.0, "the truck stops short of the deer (%.1f m)" % gap)
+	g.truck.use_ext = false
+	g.truck.v = 0.0
+	g.driving = true
+	wl.honk(g.truck.global_position)
+	g.driving = false
+	ok(rdeer.state == "flee" and rdeer.body == null and not wl.has_road_deer(), "honking sends it off the road")
+	for bb in wl.beasts.duplicate():
+		wl._remove(bb)
+	g.truck.global_position = Vector3(2.5, g.cabin_y + 0.3, 6.5)
+	g.truck.rotation.y = 2.65
+	g.truck.v = 0.0
+	# --- light and particles
+	Kit.set_halo(1.0)
+	ok(Kit.halo_material != null and Kit.halo_material.albedo_color.a > 0.4, "windows glow at night")
+	Kit.set_halo(0.0)
+	ok(Kit.halo_material.albedo_color.a == 0.0, "and not by day")
+	ok(g.breath != null and g.sparks != null and g.truck.sprays.size() == 2, "breath, chimney sparks and wheel spray exist")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

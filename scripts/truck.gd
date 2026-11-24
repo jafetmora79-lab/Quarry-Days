@@ -29,6 +29,7 @@ var out_of_fuel: bool = false
 var speed_mult: float = 1.0                ## storms slow it
 var bed_logs: int = 0
 var bed_vis: Node3D
+var sprays: Array[CPUParticles3D] = []
 
 func _ready() -> void:
 	add_to_group("truck")
@@ -133,6 +134,32 @@ func _build_model() -> void:
 		wm.rotation_degrees.z = 90.0
 		pivot.add_child(wm)
 		wheels.append(pivot)
+	# snow thrown up behind the rear wheels
+	for sx in [-0.98, 0.98]:
+		var sp := CPUParticles3D.new()
+		sp.position = Vector3(sx, 0.25, 2.1)
+		sp.amount = 36
+		sp.lifetime = 0.9
+		sp.local_coords = false
+		sp.direction = Vector3(0, 0.6, 1.0)
+		sp.spread = 28.0
+		sp.initial_velocity_min = 1.5
+		sp.initial_velocity_max = 4.0
+		sp.gravity = Vector3(0, -5.0, 0)
+		sp.scale_amount_min = 0.5
+		sp.scale_amount_max = 1.4
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.12, 0.12)
+		var qmat := StandardMaterial3D.new()
+		qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		qmat.albedo_color = Color(1, 1, 1, 0.8)
+		qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		qm.material = qmat
+		sp.mesh = qm
+		sp.emitting = false
+		sp.layers = 2
+		model.add_child(sp)
+		sprays.append(sp)
 	# what you see from the driver's seat: dashboard, steering wheel, seat
 	_pm(model, Vector3(0, 1.27, -0.95), Vector3(1.6, 0.24, 0.42), Color(0.12, 0.12, 0.13))
 	_pm(model, Vector3(-0.45, 1.2, -0.05), Vector3(0.55, 0.5, 0.5), Color(0.35, 0.2, 0.15))
@@ -218,6 +245,8 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 		fuel = maxf(0.0, fuel - absf(v) * dt * FUEL_PER_M)
 	_clamp_to_road()
 	_tilt(dt)
+	for sp in sprays:
+		sp.emitting = absf(v) > 2.5 and is_on_floor()
 	for w in wheels:
 		w.rotation.x -= v * dt / 0.42
 
@@ -244,9 +273,9 @@ func _tilt(dt: float) -> void:
 	var gp := global_position
 	var fwd := -global_transform.basis.z
 	var right := global_transform.basis.x
-	var hf: float = game.height_at(gp.x + fwd.x * 1.8, gp.z + fwd.z * 1.8)
-	var hb: float = game.height_at(gp.x - fwd.x * 1.8, gp.z - fwd.z * 1.8)
-	var hr: float = game.height_at(gp.x + right.x * 1.0, gp.z + right.z * 1.0)
-	var hl: float = game.height_at(gp.x - right.x * 1.0, gp.z - right.z * 1.0)
+	var hf: float = game.ground_at(gp.x + fwd.x * 1.8, gp.z + fwd.z * 1.8)
+	var hb: float = game.ground_at(gp.x - fwd.x * 1.8, gp.z - fwd.z * 1.8)
+	var hr: float = game.ground_at(gp.x + right.x * 1.0, gp.z + right.z * 1.0)
+	var hl: float = game.ground_at(gp.x - right.x * 1.0, gp.z - right.z * 1.0)
 	model.rotation.x = lerpf(model.rotation.x, atan2(hf - hb, 3.6), minf(1.0, 8.0 * dt))
 	model.rotation.z = lerpf(model.rotation.z, atan2(hr - hl, 2.0), minf(1.0, 8.0 * dt))

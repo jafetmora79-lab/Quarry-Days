@@ -56,7 +56,13 @@ var weather_kind: String = "clear"
 var warned_day: int = -1
 var warned_fuel_t: float = 0.0
 var storm_snow: CPUParticles3D
-var aim_pos: Vector3 = Vector3.INF       ## where the crosshair hits
+var aim_pos: Vector3 = Vector3.INF
+var wildlife: Wildlife
+var terrain_h: PackedFloat32Array = PackedFloat32Array()
+var terrain_n: int = 0
+var breath: CPUParticles3D
+var breath_t: float = 2.0
+var sparks: CPUParticles3D       ## where the crosshair hits
 var truck: Truck
 var driving: bool = false
 var look_yaw: float = 0.0
@@ -114,7 +120,7 @@ func _ready() -> void:
 	_build_cabin_yard()
 	_build_property_sign()
 	_build_truck()
-	TownBuilder.build(self, TOWN, Callable(self, "height_at"), shops, footprints)
+	TownBuilder.build(self, TOWN, Callable(self, "ground_at"), shops, footprints)
 	landmarks = [
 		{"pos": Vector2(0, 0), "col": Color(1.0, 0.7, 0.3), "name": "Cabin"},
 		{"pos": TOWN, "col": Color(0.5, 0.85, 1.0), "name": "Town"},
@@ -126,6 +132,8 @@ func _ready() -> void:
 	_build_player()
 	_build_minimap()
 	_build_hud()
+	wildlife = Wildlife.new()
+	wildlife.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -190,6 +198,44 @@ func height_at(x: float, z: float) -> float:
 	h += far * far * 75.0 * (0.6 + 0.4 * noise2.get_noise_2d(x + 100.0, z))
 	return h
 
+## The height of the terrain MESH at (x, z), triangle by triangle exactly as it is drawn and collided. Props are placed with this, so nothing floats or sinks
+## (height_at is the smooth formula the mesh was sampled from; on a coarse grid next to a road cut they differ).
+func ground_at(x: float, z: float) -> float:
+	var half := WORLD * 0.5
+	var fx := (x + half) / STEP
+	var fz := (z + half) / STEP
+	var ix := clampi(int(floor(fx)), 0, terrain_n - 2)
+	var iz := clampi(int(floor(fz)), 0, terrain_n - 2)
+	var u := clampf(fx - ix, 0.0, 1.0)
+	var v := clampf(fz - iz, 0.0, 1.0)
+	var n := terrain_n
+	var h00 := terrain_h[iz * n + ix]
+	var h10 := terrain_h[iz * n + ix + 1]
+	var h01 := terrain_h[(iz + 1) * n + ix]
+	var h11 := terrain_h[(iz + 1) * n + ix + 1]
+	if u + v <= 1.0:
+		return h00 + (h10 - h00) * u + (h01 - h00) * v
+	return h11 + (h01 - h11) * (1.0 - u) + (h10 - h11) * (1.0 - v)
+
+## Is a tree standing within r metres of p? (for animals keeping clear of trunks)
+func tree_near(p: Vector2, r: float) -> bool:
+	var gx := int(floor(p.x / 50.0))
+	var gz := int(floor(p.y / 50.0))
+	var r2 := r * r
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var lst = tree_grid.get(Vector2i(gx + dx, gz + dz))
+			if lst == null:
+				continue
+			for i: int in lst:
+				if tree_alive[i] == 1:
+					var t := tree_pos[i]
+					var ddx := t.x - p.x
+					var ddz := t.z - p.y
+					if ddx * ddx + ddz * ddz < r2:
+						return true
+	return false
+
 func _build_terrain() -> void:
 	var n := int(WORLD / STEP) + 1
 	var half := WORLD * 0.5
@@ -200,6 +246,8 @@ func _build_terrain() -> void:
 			hs[iz * n + ix] = height_at(-half + ix * STEP, -half + iz * STEP)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	terrain_h = hs
+	terrain_n = n
 	var snow := Color(0.94, 0.96, 1.0)
 	var rock := Color(0.36, 0.34, 0.33)
 	var nrm: Array[Vector3] = []
@@ -288,8 +336,8 @@ func _road_strip(pts: Array[Vector2], w: float, mat: StandardMaterial3D) -> void
 		var c := samples[i]
 		var l := c + perp * w
 		var r := c - perp * w
-		left.append(Vector3(l.x, height_at(l.x, l.y) + 0.07, l.y))
-		right.append(Vector3(r.x, height_at(r.x, r.y) + 0.07, r.y))
+		left.append(Vector3(l.x, ground_at(l.x, l.y) + 0.12, l.y))
+		right.append(Vector3(r.x, ground_at(r.x, r.y) + 0.12, r.y))
 	st.set_normal(Vector3.UP)
 	for i in left.size() - 1:
 		for v: Vector3 in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]]:
@@ -326,6 +374,9 @@ func _build_environment() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.25
 	env.glow_bloom = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.12
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -410,6 +461,26 @@ func _build_cabin() -> void:
 	smoke.mesh = sq
 	smoke.emitting = false
 	r.add_child(smoke)
+	sparks = CPUParticles3D.new()
+	sparks.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
+	sparks.amount = 14
+	sparks.lifetime = 1.7
+	sparks.direction = Vector3(0.15, 1, 0.05)
+	sparks.spread = 14.0
+	sparks.initial_velocity_min = 1.4
+	sparks.initial_velocity_max = 2.6
+	sparks.gravity = Vector3(0.2, 0.1, 0)
+	var spq := QuadMesh.new()
+	spq.size = Vector2(0.04, 0.04)
+	var spm := StandardMaterial3D.new()
+	spm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spm.albedo_color = Color(1.0, 0.55, 0.15, 1.0)
+	spm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	spq.material = spm
+	sparks.mesh = spq
+	sparks.emitting = false
+	sparks.layers = 2
+	r.add_child(sparks)
 	Kit.glow(r, Vector3(-2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
 	Kit.glow(r, Vector3(2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
 	var lamp := OmniLight3D.new()
@@ -672,7 +743,7 @@ func _build_forest() -> void:
 		if not grid.has(kk):
 			grid[kk] = []
 		(grid[kk] as Array).append(p)
-		var h := height_at(x, z)
+		var h := ground_at(x, z)
 		if h > 150.0:
 			continue
 		var roll := rng.randf()
@@ -765,7 +836,7 @@ func _build_scatter() -> void:
 			var p := Vector2(x, z)
 			if not _forest_ok(p):
 				continue
-			var h := height_at(x, z)
+			var h := ground_at(x, z)
 			if h > 120.0:
 				continue
 			var sc := rng.randf_range(float(spec[2]), float(spec[3]))
@@ -817,7 +888,7 @@ func _build_town_vegetation() -> void:
 		if blocked:
 			continue
 		var kind: String = kinds[rng.randi() % kinds.size()]
-		var y := height_at(q.x, q.y)
+		var y := ground_at(q.x, q.y)
 		var yaw := rng.randf() * TAU
 		if kind == "spruce":
 			var sc := rng.randf_range(0.4, 0.8)
@@ -942,7 +1013,7 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 		fall.queue_free()
 		for k in count:
 			var lp := base.origin + away * (2.0 + k * 3.0)
-			spawn_log(Vector3(lp.x, height_at(lp.x, lp.z) + 0.9, lp.z)))
+			spawn_log(Vector3(lp.x, ground_at(lp.x, lp.z) + 0.9, lp.z)))
 
 func spawn_log(pos: Vector3) -> RigidBody3D:
 	var rb := RigidBody3D.new()
@@ -1024,6 +1095,33 @@ func _build_player() -> void:
 	sq.material = sqm
 	storm_snow.mesh = sq
 	player.add_child(storm_snow)
+	breath = CPUParticles3D.new()
+	breath.one_shot = true
+	breath.emitting = false
+	breath.amount = 8
+	breath.lifetime = 1.5
+	breath.explosiveness = 1.0
+	breath.local_coords = false
+	breath.position = Vector3(0, -0.2, -0.4)
+	breath.direction = Vector3(0, 0.12, -1)
+	breath.spread = 22.0
+	breath.initial_velocity_min = 0.3
+	breath.initial_velocity_max = 0.6
+	breath.gravity = Vector3(0, 0.06, 0)
+	breath.scale_amount_min = 0.7
+	breath.scale_amount_max = 1.5
+	var bq := QuadMesh.new()
+	bq.size = Vector2(0.18, 0.18)
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.albedo_texture = Kit.new_soft_dot()
+	bm.albedo_color = Color(1, 1, 1, 0.3)
+	bm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	bq.material = bm
+	breath.mesh = bq
+	breath.layers = 2
+	player.cam.add_child(breath)
 
 ## The corner map is a real picture from above: an orthographic camera follows the player (north up) into a small viewport.
 func _build_minimap() -> void:
@@ -1558,6 +1656,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("interact"):
 			exit_truck()
 			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("horn"):
+			wildlife.honk(truck.global_position)
+			hud.say("Honk!")
 		elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			look_yaw = clampf(look_yaw - event.relative.x * 0.0025, -2.4, 2.4)
 			look_pitch = clampf(look_pitch - event.relative.y * 0.0025, -1.0, 0.8)
@@ -1595,7 +1696,7 @@ func rescue_logs() -> void:
 		if rb == null:
 			continue
 		var gp := rb.global_position
-		var gy := height_at(gp.x, gp.z)
+		var gy := ground_at(gp.x, gp.z)
 		if gp.y < gy - 0.4:
 			rb.global_position = Vector3(gp.x, gy + 0.8, gp.z)
 			rb.linear_velocity = Vector3.ZERO
@@ -1666,7 +1767,7 @@ func _build_road_blocks() -> void:
 		var b := RoadBlock.new()
 		b.setup(String(spec[0]), String(spec[2]), tree_meshes[0], tree_mat)
 		add_child(b)
-		b.position = Vector3(pos.x, height_at(pos.x, pos.y), pos.y)
+		b.position = Vector3(pos.x, ground_at(pos.x, pos.y), pos.y)
 		b.rotation.y = atan2(-tg.x, -tg.y)
 		b.cleared.connect(_on_block_cleared)
 		blocks[b.id] = b
@@ -1684,7 +1785,7 @@ func _on_block_cleared(b: RoadBlock) -> void:
 	if kind == "tree":
 		for k in 3:
 			var lp := pos + Vector3((k - 1) * 1.8, 0.0, (k - 1) * 0.6)
-			spawn_log(Vector3(lp.x, height_at(lp.x, lp.z) + 0.9, lp.z))
+			spawn_log(Vector3(lp.x, ground_at(lp.x, lp.z) + 0.9, lp.z))
 	if blocks.is_empty():
 		hud.say("The road is clear all the way to Pinecrest. The truck can make it now.")
 	else:
@@ -1714,7 +1815,7 @@ func exit_truck() -> void:
 	truck.active = false
 	truck.v = 0.0
 	var side := truck.to_global(Vector3(-2.4, 0.0, -0.2))
-	player.global_position = Vector3(side.x, height_at(side.x, side.z) + 0.3, side.z)
+	player.global_position = Vector3(side.x, ground_at(side.x, side.z) + 0.3, side.z)
 	player.rotation.y = truck.rotation.y
 	player.pitch = 0.0
 	player.cam.rotation.x = 0.0
@@ -1841,6 +1942,7 @@ func _physics_process(delta: float) -> void:
 	furnace_mat.emission_energy_multiplier = (1.6 + sin(Time.get_ticks_msec() * 0.02) * 0.2) if on else 0.0
 	furnace_light.light_energy = (1.4 + sin(Time.get_ticks_msec() * 0.017) * 0.15) if on else 0.0
 	smoke.emitting = on
+	sparks.emitting = on
 	boundary_cd = maxf(0.0, boundary_cd - delta)
 	var p := player.global_position
 	if absf(p.x) > LIMIT or absf(p.z) > LIMIT:
@@ -1850,10 +1952,17 @@ func _physics_process(delta: float) -> void:
 			boundary_cd = 4.0
 
 func _process(delta: float) -> void:
+	Kit.set_halo(clampf(1.0 - s.daylight() * 2.4, 0.0, 1.0) + storm * 0.35)
+	breath_t -= delta
+	if breath_t <= 0.0:
+		breath_t = 3.2
+		if not driving and not menu_open and not is_warm():
+			breath.restart()
+			breath.emitting = true
 	_update_weather(delta)
 	_update_sky()
 	truck.set_lights(s.daylight() < 0.2)
-	hud.drive_text = ("%d km/h    Fuel %d L" % [int(absf(truck.v) * 3.6), int(round(truck.fuel))]) if driving else ""
+	hud.drive_text = ("%d km/h    Fuel %d L    H: horn" % [int(absf(truck.v) * 3.6), int(round(truck.fuel))]) if driving else ""
 	if driving and truck.out_of_fuel and warned_fuel_t <= 0.0:
 		warned_fuel_t = 6.0
 		hud.say("Out of fuel. The engine died. Walk to the pumps in Pinecrest for a jerry can.")

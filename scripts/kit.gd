@@ -5,6 +5,63 @@ class_name Kit
 
 const LOG_R := 0.17
 
+## One shared material for every halo, so a single number fades them all in at dusk.
+static var halo_material: StandardMaterial3D
+
+static func _halo_mat() -> StandardMaterial3D:
+	if halo_material == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		var tex := GradientTexture2D.new()
+		tex.gradient = g
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		tex.width = 64
+		tex.height = 64
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.albedo_texture = tex
+		m.albedo_color = Color(1.0, 0.72, 0.4, 0.0)
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.disable_receive_shadows = true
+		halo_material = m
+	return halo_material
+
+## 0 in daylight, up to 1 in the dark: how strongly lit windows and lamps glow.
+static func set_halo(strength: float) -> void:
+	var m := _halo_mat()
+	m.albedo_color = Color(1.0, 0.72, 0.4, clampf(strength, 0.0, 1.0) * 0.6)
+
+## A soft round dot (white fading to clear), for puffs of breath.
+static func new_soft_dot() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 32
+	tex.height = 32
+	return tex
+
+static func halo(parent: Node, pos: Vector3, size: float) -> void:
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(size, size)
+	mi.mesh = qm
+	mi.material_override = _halo_mat()
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = 2
+	parent.add_child(mi)
+
 static func mat(c: Color, rough: float = 0.9) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -154,6 +211,7 @@ static func glow(parent: Node, pos: Vector3, size: Vector2) -> void:
 	mi.material_override = m
 	mi.position = pos
 	parent.add_child(mi)
+	halo(parent, pos + Vector3(0, 0, 0.14), maxf(size.x, size.y) * 4.0)
 
 static func sign_text(parent: Node, text: String, pos: Vector3, size: int = 72) -> void:
 	var l := Label3D.new()

@@ -22,6 +22,8 @@ var forecast_text: String = ""
 var toast: String = ""
 var toast_t: float = 0.0
 
+var vignette: GradientTexture2D
+
 const DAY_COL := Color(0.95, 0.78, 0.35)
 const NIGHT_COL := Color(0.12, 0.17, 0.35)
 const MAP_R := 84.0
@@ -30,6 +32,18 @@ const RING_R := 96.0
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vg := Gradient.new()
+	vg.set_offset(0, 0.55)
+	vg.set_color(0, Color(0, 0, 0, 0))
+	vg.set_offset(1, 1.0)
+	vg.set_color(1, Color(0.02, 0.03, 0.06, 0.38))
+	vignette = GradientTexture2D.new()
+	vignette.gradient = vg
+	vignette.fill = GradientTexture2D.FILL_RADIAL
+	vignette.fill_from = Vector2(0.5, 0.5)
+	vignette.fill_to = Vector2(1.0, 1.0)
+	vignette.width = 128
+	vignette.height = 128
 	var disc := MapDisc.new()
 	disc.hud = self
 	add_child(disc)
@@ -62,6 +76,7 @@ func _draw() -> void:
 		for i in 6:
 			var r := Rect2(Vector2(i * 6.0, i * 6.0), size - Vector2(i * 12.0, i * 12.0))
 			draw_rect(r, Color(0.8, 0.9, 1.0, frost * 0.07), false, 14.0)
+	draw_texture_rect(vignette, Rect2(Vector2.ZERO, size), false)
 	var c := size * 0.5
 	draw_circle(c, 2.0, Color(1, 1, 1, 0.8))
 	# --- the clock ring around the map (the map itself and its dots are child nodes drawn on top of this backing)
