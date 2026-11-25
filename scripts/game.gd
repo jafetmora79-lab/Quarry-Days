@@ -66,6 +66,7 @@ var shovel_loaded: bool = false             ## snow on the shovel: the next swin
 var predators: Predators
 var villagers: Villagers
 var bunker: Bunker
+var static_stats: Dictionary = {}              ## what the draw-call batching of the town did
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
 var terrain_n: int = 0
@@ -93,6 +94,11 @@ var tree_meshes: Array[ArrayMesh] = []       ## 0 spruce, 1 slim pine, 2 dead sn
 var tree_mat: StandardMaterial3D
 var tree_mats: Array[Material] = []            ## the material of each tree mesh slot
 var mm_list: Array[MultiMesh] = []
+var mm_far_list: Array[MultiMesh] = []       ## the same trees as cheap far-away models (see _make_far_trees)
+var tree_far_meshes: Array[ArrayMesh] = []
+var tree_mid_meshes: Array[ArrayMesh] = []
+var mm_mid_list: Array[MultiMesh] = []
+var tree_far_mats: Array[Material] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
 var tree_grid: Dictionary = {}                           ## 50 m cells -> the trees in them
 var tree_pos: PackedVector3Array = PackedVector3Array()
@@ -145,6 +151,9 @@ func _ready() -> void:
 	_build_town_streets()
 	_build_dry_grass()
 	_build_town_vegetation()
+	var town_node := get_node_or_null("Town") as Node3D
+	if town_node != null:
+		static_stats = StaticBatcher.merge(town_node)
 	_build_road_blocks()
 	_build_player()
 	_build_minimap()
@@ -920,6 +929,57 @@ func _meshy_pine(height: float, slim: float) -> ArrayMesh:
 		out.surface_set_material(si, src.surface_get_material(si))
 	return out
 
+## Cheap stand-ins for the trees beyond TREE_NEAR metres (the Meshy pines have over 5,000 triangles each and a dead tree 32,000; a few hundred will do at a distance).
+const TREE_NEAR := 25.0                      ## full models inside this
+const TREE_MID := 60.0                       ## simplified copies of the same models up to here, cheap stand-ins beyond
+
+## The model with its triangles cut down (mesh simplification; the pines are about half as many, the autumn tree a fraction). Falls back to the model itself.
+func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
+	if src == null or src.get_surface_count() == 0:
+		return src
+	var arr := src.surface_get_arrays(0)
+	if arr[Mesh.ARRAY_INDEX] == null:
+		return src
+	var total := (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var st := SurfaceTool.new()
+	st.create_from(src, 0)
+	st.index()
+	var lod := st.generate_lod(0.5, maxi(30, int(float(total) * keep)))
+	if lod.size() < 30 or lod.size() >= total:
+		return src
+	var arrays := st.commit_to_arrays()
+	arrays[Mesh.ARRAY_INDEX] = lod
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	out.surface_set_material(0, src.surface_get_material(0))
+	return out
+
+func _make_far_trees() -> void:
+	tree_far_meshes.clear()
+	tree_mid_meshes.clear()
+	var cache := {}
+	for i in tree_meshes.size():
+		var sm_: ArrayMesh = tree_meshes[i]
+		if not cache.has(sm_):
+			cache[sm_] = _simplified(sm_, 0.1 if sm_.get_surface_count() > 0 and sm_.get_aabb().size.y > 0.0 and i == 4 else 0.3)
+		tree_mid_meshes.append(cache[sm_])
+	tree_far_mats.clear()
+	var far_green := StandardMaterial3D.new()
+	far_green.vertex_color_use_as_albedo = true
+	far_green.albedo_color = Color(0.5, 0.64, 0.6)
+	far_green.roughness = 1.0
+	far_green.cull_mode = BaseMaterial3D.CULL_DISABLED
+	far_green.disable_receive_shadows = true
+	var far_autumn: StandardMaterial3D = far_green.duplicate() as StandardMaterial3D
+	far_autumn.albedo_color = Color(2.0, 1.2, 0.7)
+	var pine_a := _make_pine(5, 3.0, 0.5, 3.2, 12.5, 13.0, 5)
+	var pine_b := _make_pine(6, 1.9, 0.4, 4.0, 16.5, 17.0, 9)
+	var pine_c := _make_pine(4, 2.0, 0.4, 2.0, 7.5, 7.9, 3)
+	var snag := _make_snag()
+	tree_far_meshes.append_array([pine_a, pine_b, snag, pine_c, pine_a, snag])
+	for i in 6:
+		tree_far_mats.append(far_autumn if i == 4 else far_green)
+
 func _forest_ok(p: Vector2) -> bool:
 	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
 		return false
@@ -929,6 +989,7 @@ func _forest_ok(p: Vector2) -> bool:
 
 func _build_forest() -> void:
 	_make_tree_meshes()
+	_make_far_trees()
 	var grid := {}
 	var cell := TREE_SPACING
 	var limit := WORLD * 0.5 - 12.0
@@ -1019,17 +1080,46 @@ func _build_forest() -> void:
 		mm.instance_count = lst.size()
 		var mi := mm_list.size()
 		mm_list.append(mm)
+		var mm_mid := MultiMesh.new()
+		mm_mid.transform_format = MultiMesh.TRANSFORM_3D
+		mm_mid.mesh = tree_mid_meshes[key.z]
+		mm_mid.instance_count = lst.size()
+		mm_mid_list.append(mm_mid)
+		var mm_far := MultiMesh.new()
+		mm_far.transform_format = MultiMesh.TRANSFORM_3D
+		mm_far.mesh = tree_far_meshes[key.z]
+		mm_far.instance_count = lst.size()
+		mm_far_list.append(mm_far)
 		for n in lst.size():
 			var tj: int = lst[n]
 			tree_mm[tj] = mi
 			tree_idx[tj] = n
 			mm.set_instance_transform(n, _tree_xform(tj))
+			mm_far.set_instance_transform(n, _tree_xform(tj))
+			mm_mid.set_instance_transform(n, _tree_xform(tj))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = tree_mats[key.z]
-		mmi.visibility_range_end = 300.0
-		mmi.visibility_range_end_margin = 30.0
+		mmi.visibility_range_end = TREE_NEAR
+		mmi.visibility_range_end_margin = 6.0
 		add_child(mmi)
+		var mid := MultiMeshInstance3D.new()
+		mid.multimesh = mm_mid
+		mid.material_override = tree_mats[key.z]
+		mid.visibility_range_begin = TREE_NEAR
+		mid.visibility_range_begin_margin = 4.0
+		mid.visibility_range_end = TREE_MID
+		mid.visibility_range_end_margin = 6.0
+		add_child(mid)
+		var far := MultiMeshInstance3D.new()
+		far.multimesh = mm_far
+		far.material_override = tree_far_mats[key.z]
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far.visibility_range_begin = TREE_MID
+		far.visibility_range_begin_margin = 6.0
+		far.visibility_range_end = 300.0
+		far.visibility_range_end_margin = 30.0
+		add_child(far)
 
 func _tree_xform(i: int) -> Transform3D:
 	var sc := tree_scale[i]
@@ -1037,6 +1127,8 @@ func _tree_xform(i: int) -> Transform3D:
 
 func _set_tree(i: int, t: Transform3D) -> void:
 	mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
+	mm_far_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
+	mm_mid_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
 
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:

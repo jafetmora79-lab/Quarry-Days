@@ -1035,6 +1035,15 @@ func run() -> void:
 	g.econ.owned.erase("plough")
 	g.econ.owned.erase("chains")
 	g._apply_gear()
+	# --- performance: trees come in three levels of detail, the town is batched into a few meshes
+	ok(g.mm_far_list.size() == g.mm_list.size() and g.mm_mid_list.size() == g.mm_list.size() and g.tree_far_meshes.size() == g.tree_meshes.size(), "every tree tile has near, mid and far models")
+	var far_tris := 0
+	var near_tris := 0
+	for i in g.tree_meshes.size():
+		near_tris += (g.tree_meshes[i] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
+		far_tris += (g.tree_far_meshes[i] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
+	ok(far_tris * 4 < near_tris, "the far trees are a fraction of the cost of the near ones (%d vs %d vertices)" % [far_tris, near_tris])
+	ok(int(g.static_stats.get("merged", 0)) > 500 and int(g.static_stats.get("batches", 0)) < int(g.static_stats.get("merged", 0)) / 10, "the town's little meshes are merged into batches (%s)" % str(g.static_stats))
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank
