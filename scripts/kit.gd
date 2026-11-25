@@ -288,7 +288,11 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	if opts.has("hours"):
 		sign_text(root, "OPEN " + String(opts["hours"]), Vector3(0, 2.55, hz + 0.2), 30)
 	if opts.get("chimney", true):
-		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.38, 0.34, 0.32), false)
+		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.5, 0.25, 0.2), false)
+		for k in 4:
+			box(root, Vector3(-hx * 0.6, h + 0.45 + k * 0.5, -hz * 0.3), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
+		box(root, Vector3(-hx * 0.6, h + 2.55, -hz * 0.3), Vector3(0.76, 0.1, 0.76), Color(0.36, 0.33, 0.32), false)
+		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.95, 0.97, 1.0), false)
 	if opts.get("porch", false):
 		box(root, Vector3(0, 0.18, hz + 1.3), Vector3(size.x * 0.8, 0.12, 2.4), Color(0.4, 0.28, 0.18))
 		box(root, Vector3(-size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
@@ -306,12 +310,86 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		cyl(root, Vector3(0, h + 4.9, -hz * 0.4), 1.25, 2.6, Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.0, 4)
 	if opts.has("shop"):
 		counter(root, size, String(opts["shop"]))
+	_building_details(root, size, h, roof_col, opts)
 	if opts.get("pumps", false):
 		box(root, Vector3(0, 0.04, hz + 3.2), Vector3(size.x, 0.08, 5.5), Color(0.5, 0.5, 0.52), false)
 		for sx in [-1.2, 1.2]:
 			box(root, Vector3(sx, 0.75, hz + 3.6), Vector3(0.55, 1.5, 0.45), Color(0.7, 0.15, 0.12))
 			box(root, Vector3(sx, 1.55, hz + 3.6), Vector3(0.6, 0.12, 0.5), Color(0.95, 0.9, 0.85), false)
 	return root
+
+static var _icicle_mesh: CylinderMesh
+static var _icicle_mat: StandardMaterial3D
+
+## Icicles hanging from a stretch of eave, as one MultiMesh (so a whole town of them costs next to nothing).
+static func icicles(parent: Node, x0: float, x1: float, y: float, z: float, seed_v: int) -> void:
+	if _icicle_mesh == null:
+		_icicle_mesh = CylinderMesh.new()
+		_icicle_mesh.bottom_radius = 0.012
+		_icicle_mesh.top_radius = 0.05
+		_icicle_mesh.height = 1.0
+		_icicle_mesh.radial_segments = 5
+		_icicle_mesh.rings = 1
+		_icicle_mat = StandardMaterial3D.new()
+		_icicle_mat.albedo_color = Color(0.78, 0.88, 1.0)
+		_icicle_mat.roughness = 0.25
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v
+	var xs: Array[Transform3D] = []
+	var x := x0
+	while x < x1:
+		var ln := r.randf_range(0.16, 0.6)
+		xs.append(Transform3D(Basis.from_scale(Vector3(1, ln, 1)), Vector3(x, y - ln * 0.5, z)))
+		x += r.randf_range(0.13, 0.27)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _icicle_mesh
+	mm.instance_count = xs.size()
+	for i in xs.size():
+		mm.set_instance_transform(i, xs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _icicle_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+
+## What makes a building look lived in: framed windows with sills and shutters, trim and steps at the door, a lantern, icicles on the eaves and snow drifted against the walls.
+static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: Color, opts: Dictionary) -> void:
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var frame := Color(0.2, 0.13, 0.09)
+	var shutter := roof_col.darkened(0.15).lerp(Color(0.25, 0.4, 0.35), 0.4)
+	for wx in [-hx * 0.55, hx * 0.55]:
+		var fz := hz + 0.15
+		box(root, Vector3(wx, 1.6 + 0.43, fz), Vector3(1.16, 0.07, 0.08), frame, false)
+		box(root, Vector3(wx, 1.6 - 0.43, fz), Vector3(1.16, 0.07, 0.08), frame, false)
+		for sx in [-0.54, 0.54]:
+			box(root, Vector3(wx + sx, 1.6, fz), Vector3(0.07, 0.86, 0.08), frame, false)
+		box(root, Vector3(wx, 1.6, fz + 0.01), Vector3(0.035, 0.8, 0.06), frame, false)
+		box(root, Vector3(wx, 1.6 - 0.49, fz + 0.04), Vector3(1.34, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
+		box(root, Vector3(wx, 1.6 - 0.45, fz + 0.04), Vector3(1.3, 0.05, 0.18), Color(0.95, 0.97, 1.0), false)
+		if not opts.has("awning"):
+			for sx in [-0.78, 0.78]:
+				box(root, Vector3(wx + sx, 1.6, fz + 0.01), Vector3(0.3, 0.9, 0.05), shutter, false)
+	# the door: trim and two steps
+	var frame_door := Color(0.22, 0.15, 0.1)
+	box(root, Vector3(-0.88, 1.1, hz + 0.07), Vector3(0.1, 2.25, 0.1), frame_door, false)
+	box(root, Vector3(0.88, 1.1, hz + 0.07), Vector3(0.1, 2.25, 0.1), frame_door, false)
+	box(root, Vector3(0, 2.25, hz + 0.07), Vector3(1.86, 0.1, 0.1), frame_door, false)
+	box(root, Vector3(0, 0.07, hz + 0.6), Vector3(2.0, 0.14, 0.7), Color(0.38, 0.26, 0.16), false)
+	box(root, Vector3(0, 0.16, hz + 0.6), Vector3(1.9, 0.04, 0.6), Color(0.95, 0.97, 1.0), false)
+	# a lantern beside the door
+	var lx := 1.35
+	box(root, Vector3(lx, 2.15, hz + 0.18), Vector3(0.05, 0.05, 0.36), Color(0.14, 0.12, 0.1), false)
+	box(root, Vector3(lx, 1.95, hz + 0.34), Vector3(0.18, 0.28, 0.18), Color(0.14, 0.12, 0.1), false)
+	glow(root, Vector3(lx, 1.95, hz + 0.34), Vector2(0.13, 0.22))
+	# icicles on the front and back eaves (the roof's eave is half a metre past the wall)
+	if not opts.has("awning"):
+		icicles(root, -hx - 0.4, hx + 0.4, h - 0.04, hz + 0.49, int(hx * 100.0 + hz))
+	icicles(root, -hx - 0.4, hx + 0.4, h - 0.04, -hz - 0.49, int(hx * 100.0 + hz) + 7)
+	# snow drifted against the corners
+	for c in [Vector3(-hx, 0, hz), Vector3(hx, 0, hz), Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz)]:
+		snow_pile(root, c + Vector3(sign(c.x) * 0.5, 0, sign(c.z) * 0.5), 1.0, 0.55)
 
 ## A shop counter with the person behind it. Talking to the counter (E) opens the shop's window.
 static func counter(parent: Node, size: Vector2, shop_id: String) -> void:
