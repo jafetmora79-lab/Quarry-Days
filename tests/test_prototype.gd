@@ -889,6 +889,8 @@ func run() -> void:
 	ok(ResourceLoader.exists("res://assets/nature/ROCK_a.glb") and ResourceLoader.exists("res://assets/nature/BUSH_berry.glb"), "the painted rocks and shrubs are there")
 	var banks := g.get_node_or_null("SnowBanks") as MeshInstance3D
 	ok(banks != null and banks.mesh != null and banks.mesh.get_surface_count() > 0, "the cabin road has snow banks along its edges")
+	var tbanks := g.get_node_or_null("TownBanks") as MeshInstance3D
+	ok(tbanks != null and tbanks.mesh != null and tbanks.mesh.get_surface_count() > 0 and int(tbanks.get_meta("lamps", 0)) >= 2, "the town streets have snow banks and lamp posts (%d lamps)" % int(tbanks.get_meta("lamps", 0)) if tbanks != null else "the town streets have snow banks")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

@@ -140,6 +140,7 @@ func _ready() -> void:
 	_update_sky()
 	_build_scatter()
 	_build_road_details()
+	_build_town_streets()
 	_build_dry_grass()
 	_build_town_vegetation()
 	_build_road_blocks()
@@ -1116,6 +1117,94 @@ func _nature_mat() -> StandardMaterial3D:
 		_nature.roughness = 0.95
 		_nature.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return _nature
+
+## The town's own streets (the loop round the plaza and the south road): ploughed snow heaped along both kerbs with gaps at junctions, doors and yards, and a lamp post every
+## so often. Uses the same banks as the cabin road.
+func _build_town_streets() -> void:
+	var gn := FastNoiseLite.new()
+	gn.seed = 97
+	gn.frequency = 0.07
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white := Color(0.97, 0.98, 1.0)
+	var blue := Color(0.8, 0.87, 0.97)
+	var lamps := 0
+	for pts: Array[Vector2] in [loop_world, SOUTH]:
+		var half := 2.4 if pts == loop_world else 2.0
+		var travelled := 0.0
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var b := pts[i + 1]
+			var seg := a.distance_to(b)
+			if seg < 0.01:
+				continue
+			var tg := (b - a) / seg
+			for sgn: float in [-1.0, 1.0]:
+				var nr := Vector2(-tg.y, tg.x) * sgn
+				var prev: Array = []
+				var d := 0.0
+				while d <= seg:
+					var pos := a + tg * d
+					var amp := gn.get_noise_1d((travelled + d) * 1.0 + sgn * 70.0)
+					var c1 := pos + nr * (half + 0.85)
+					var blocked := amp < -0.35 or road_distance(c1) < 3.0 or tree_near(c1, 1.0)
+					if not blocked:
+						for fp in footprints:
+							if fp.grow(1.2).has_point(c1):
+								blocked = true
+								break
+					if blocked:
+						prev = []
+						d += 2.5
+						continue
+					var hgt := 0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)
+					var c0 := pos + nr * (half + 0.15)
+					var c2 := pos + nr * (half + 1.6)
+					var row := [Vector3(c0.x, ground_at(c0.x, c0.y) + 0.02, c0.y), Vector3(c1.x, ground_at(c1.x, c1.y) + hgt, c1.y), Vector3(c2.x, ground_at(c2.x, c2.y) - 0.05, c2.y)]
+					if prev.size() == 3:
+						for k in 2:
+							var qa: Vector3 = prev[k]
+							var qb: Vector3 = prev[k + 1]
+							var qc: Vector3 = row[k]
+							var qd: Vector3 = row[k + 1]
+							var col_a := blue if k == 0 else white
+							var col_b := white if k == 0 else blue
+							for tri: Array in [[qa, qc, qb, col_a, col_a, col_b], [qb, qc, qd, col_b, col_a, col_b]]:
+								var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
+								if n.y < 0.0:
+									n = -n
+									var t1: Vector3 = tri[1]
+									tri[1] = tri[2]
+									tri[2] = t1
+									var t2: Color = tri[4]
+									tri[4] = tri[5]
+									tri[5] = t2
+								for j in 3:
+									st.set_normal(n)
+									st.set_color(tri[3 + j])
+									st.add_vertex(tri[j])
+					prev = row
+					d += 2.5
+			# a lamp every ~30 m on the outer kerb of the loop
+			var lamp_at := 14.0
+			while lamp_at < seg and pts == loop_world:
+				var lp := a + tg * lamp_at + Vector2(tg.y, -tg.x) * (half + 0.6)
+				var blocked2 := road_distance(lp) < 2.6
+				for fp in footprints:
+					if fp.grow(1.0).has_point(lp):
+						blocked2 = true
+						break
+				if not blocked2:
+					Kit.lamp_post(self, Vector3(lp.x, ground_at(lp.x, lp.y), lp.y), false)
+					lamps += 1
+				lamp_at += 30.0
+			travelled += seg
+	var bank := MeshInstance3D.new()
+	bank.name = "TownBanks"
+	bank.mesh = st.commit()
+	bank.material_override = _nature_mat()
+	bank.set_meta("lamps", lamps)
+	add_child(bank)
 
 ## Snow banks along both sides of the cabin road (heaped by the ploughs, uneven, with gaps), reflector posts every few metres (white on the left, red on the right) and a
 ## yellow warning sign before each sharp bend.

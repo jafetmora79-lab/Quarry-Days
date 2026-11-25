@@ -106,12 +106,13 @@ static func _build_animated() -> Node3D:
 	var bear := (load(BEAR_ANIM) as PackedScene).instantiate() as Node3D
 	var ap := _find_ap(bear)
 	var sk := _find_skel(bear)
-	var lib := ap.get_animation_library("")
-	var walk := _loopify(ap.get_animation("dog_walk"))
-	var run := _loopify(ap.get_animation("dog_run"))
-	for n in ["dog_walk", "dog_run", "cat_sajiao"]:
-		if lib.has_animation(n):
-			lib.remove_animation(n)
+	var old_lib := ap.get_animation_library("")
+	var walk := _loopify(old_lib.get_animation("dog_walk"))
+	var run := _loopify(old_lib.get_animation("dog_run"))
+	## a library of its own: the one in the loaded scene is shared by every bear built from it
+	var lib := AnimationLibrary.new()
+	ap.remove_animation_library("")
+	ap.add_animation_library("", lib)
 	lib.add_animation("walk", walk)
 	lib.add_animation("run", run)
 	var idle := _idle_from(walk, sk)
