@@ -97,6 +97,8 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.model(root, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", _at(t, -40, -45, h), 0.3)
 	# --- garage: another truck by the pumps
 	Kit.pickup(root, _at(t, -72, 6, h), 0.0, Color(0.2, 0.3, 0.45))
+	Kit.car(root, "sedan", _at(t, -62, 26, h), PI * 0.5, Color(0.5, 0.16, 0.18))
+	Kit.car(root, "wagon", _at(t, 22, 26, h), -PI * 0.5, Color(0.3, 0.4, 0.5))
 	Kit.barrel(root, _at(t, -93, 7, h), Color(0.2, 0.2, 0.24))
 	Kit.barrel(root, _at(t, -93, -7, h), Color(0.5, 0.15, 0.12))
 	# --- street trash and old things

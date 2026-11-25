@@ -74,6 +74,87 @@ func _pq(parent: Node, pos: Vector3, size: Vector2, col: Color, rot: Vector3, ro
 	return mi
 
 func _build_model() -> void:
+	if not ResourceLoader.exists("res://assets/vehicles/VEH_pickup.glb"):
+		_build_model_boxes()
+		return
+	model = Node3D.new()
+	model.name = "Model"
+	add_child(model)
+	# the Blender pickup: paint, chrome, glass, snow on the hood and roof; the wheels are separate nodes with their origin on the axle
+	var car := Kit.car_node("pickup", Color(0.24, 0.4, 0.3), false)
+	model.add_child(car)
+	for w in car.find_children("Wheel_*", "Node3D", true, false):
+		wheels.append(w as Node3D)
+	glow_mat = StandardMaterial3D.new()
+	glow_mat.albedo_color = Color(0.9, 0.9, 0.8)
+	glow_mat.emission_enabled = true
+	glow_mat.emission = Color(1.0, 0.95, 0.75)
+	glow_mat.emission_energy_multiplier = 0.2
+	for mi in car.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		for si in m.mesh.get_surface_count():
+			var sm := m.get_active_material(si)
+			if sm != null and sm.resource_name == "Headlight":
+				m.set_surface_override_material(si, glow_mat)
+	bed_vis = Node3D.new()
+	bed_vis.position = Vector3(0, 1.05, 1.65)
+	bed_vis.visible = false
+	model.add_child(bed_vis)
+	_pm(bed_vis, Vector3(0, 0.25, 0), Vector3(1.6, 0.5, 1.7), Color(0.42, 0.28, 0.16))
+	for sx in [-0.72, 0.72]:
+		var sp := SpotLight3D.new()
+		sp.position = Vector3(sx, 1.08, -2.5)
+		sp.spot_range = 40.0
+		sp.spot_angle = 30.0
+		sp.light_energy = 0.0
+		sp.light_color = Color(1.0, 0.95, 0.8)
+		model.add_child(sp)
+		lights.append(sp)
+	# snow thrown up behind the rear wheels
+	for sx in [-0.98, 0.98]:
+		var sp := CPUParticles3D.new()
+		sp.position = Vector3(sx, 0.25, 2.1)
+		sp.amount = 36
+		sp.lifetime = 0.9
+		sp.local_coords = false
+		sp.direction = Vector3(0, 0.6, 1.0)
+		sp.spread = 28.0
+		sp.initial_velocity_min = 1.5
+		sp.initial_velocity_max = 4.0
+		sp.gravity = Vector3(0, -5.0, 0)
+		sp.scale_amount_min = 0.5
+		sp.scale_amount_max = 1.4
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.12, 0.12)
+		var qmat := StandardMaterial3D.new()
+		qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		qmat.albedo_color = Color(1, 1, 1, 0.8)
+		qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		qm.material = qmat
+		sp.mesh = qm
+		sp.emitting = false
+		sp.layers = 2
+		model.add_child(sp)
+		sprays.append(sp)
+	# what you see from the driver's seat: dashboard, steering wheel, seat
+	_pm(model, Vector3(0, 1.27, -0.95), Vector3(1.6, 0.24, 0.42), Color(0.12, 0.12, 0.13))
+	_pm(model, Vector3(-0.45, 1.2, -0.05), Vector3(0.55, 0.5, 0.5), Color(0.35, 0.2, 0.15))
+	var wheel := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.15
+	tm.outer_radius = 0.19
+	tm.rings = 14
+	tm.ring_segments = 6
+	wheel.mesh = tm
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.08, 0.08, 0.08)
+	wheel.material_override = wmat
+	wheel.position = Vector3(-0.45, 1.5, -0.72)
+	wheel.rotation_degrees.x = 65.0
+	model.add_child(wheel)
+
+
+func _build_model_boxes() -> void:
 	model = Node3D.new()
 	model.name = "Model"
 	add_child(model)

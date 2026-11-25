@@ -477,7 +477,46 @@ static func bicycle(parent: Node, pos: Vector3, yaw: float) -> void:
 	snow_pile(parent, pos + Vector3(0.0, 0.0, 0.0), 0.8, 0.5)
 	snow_pile(parent, pos + Vector3(0.45, 0.0, 0.1), 0.5, 0.35)
 
+## A Blender-made vehicle ("pickup", "sedan" or "wagon") with its paint recoloured. `front_plus_z`: the models face -Z (the truck's forward); the parked cars use the
+## older convention of facing +Z, so they are turned round. Null if the file is missing.
+static func car_node(kind: String, paint: Color, front_plus_z: bool) -> Node3D:
+	var path := "res://assets/vehicles/VEH_%s.glb" % kind
+	if not ResourceLoader.exists(path):
+		return null
+	var n := (load(path) as PackedScene).instantiate() as Node3D
+	if front_plus_z:
+		n.rotation.y = PI
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = paint
+	pm.roughness = 0.5
+	pm.metallic_specular = 0.6
+	pm.resource_name = "Paint"
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		for si in m.mesh.get_surface_count():
+			var sm := m.get_active_material(si)
+			if sm != null and sm.resource_name == "Paint":
+				m.set_surface_override_material(si, pm)
+	return n
+
+## A parked car in the town: the model, a solid box so you cannot walk through it, and the "pickup" group the truck tests use.
+static func car(parent: Node, kind: String, pos: Vector3, yaw: float, paint: Color) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var mdl := car_node(kind, paint, true)
+	if mdl == null:
+		return null
+	root.add_child(mdl)
+	var body := box(root, Vector3(0, 0.78, 0), Vector3(1.9, 1.3, 4.6), Color.WHITE, true, false)
+	body.add_to_group("pickup")
+	return root
+
 static func pickup(parent: Node, pos: Vector3, yaw: float, col: Color) -> Node3D:
+	var fancy := car(parent, "pickup", pos, yaw, col)
+	if fancy != null:
+		return fancy
 	var root := Node3D.new()
 	root.position = pos
 	root.rotation.y = yaw
