@@ -1200,6 +1200,14 @@ func run() -> void:
 	var axe_m := axe_mi.get_surface_override_material(0) as StandardMaterial3D if axe_mi != null else null
 	ok(axe_m != null and not axe_m.emission_enabled and axe_m.metallic == 0.0 and axe_m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the axe is matte, unlit and pixel-textured")
 	ok(Mountains.apply_light != null, "the mountains' haze is steered from the sky")
+	# --- felled trees are heavy bodies that land on the ground; logs are cut from the tree with its bark and rings and roll slowly
+	ok(g.fall_bodies >= 1, "a felled tree falls as a rigid body hinged on its stump (%d)" % g.fall_bodies)
+	var test_log: RigidBody3D = g.spawn_log(Vector3(0.0, g.cabin_y + 3.0, 8.0))
+	var log_mesh: ArrayMesh = (test_log.get_child(0) as MeshInstance3D).mesh as ArrayMesh
+	var log_bark := log_mesh.surface_get_material(0) as StandardMaterial3D
+	ok(log_mesh.get_surface_count() == 2 and log_bark.albedo_texture != null and log_bark.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "a log has the tree's bark texture and cut ends with rings")
+	ok(test_log.angular_damp >= 3.0 and test_log.linear_damp >= 0.8 and test_log.physics_material_override.friction >= 0.9, "logs roll slowly and stop (damping %.1f / %.1f)" % [test_log.angular_damp, test_log.linear_damp])
+	test_log.queue_free()
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

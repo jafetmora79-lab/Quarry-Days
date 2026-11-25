@@ -2045,43 +2045,193 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	var count := tree.log_count
 	tree.queue_free()
 	_spawn_stump(i)
-	var fall := MeshInstance3D.new()
-	fall.mesh = tree_fall_meshes[tree_slot[i]]
-	var hinge := Vector3(0, STUMP_H * tree_scale[i], 0)
-	var base_cut := Transform3D(base.basis, base.origin + hinge)
-	fall.transform = base_cut
-	add_child(fall)
+	# the felled tree is a heavy rigid body hinged on its own stump: it topples under its weight, hits the ground (hills, bumps and all), bounces and settles; then it is cut into logs
+	var sc: float = tree_scale[i]
+	var hinge_pos := base.origin + Vector3(0, STUMP_H * sc, 0)
+	var fell := RigidBody3D.new()
+	fell.mass = 350.0 * sc
+	fell.collision_layer = 8
+	fell.collision_mask = 1
+	fell.linear_damp = 0.25
+	fell.angular_damp = 0.8
+	fell.continuous_cd = true
+	var fpm := PhysicsMaterial.new()
+	fpm.friction = 0.9
+	fpm.bounce = 0.06
+	fell.physics_material_override = fpm
+	add_child(fell)
+	fell.global_transform = Transform3D(Basis(Vector3.UP, tree_yaw[i]), hinge_pos)
+	var fmi := MeshInstance3D.new()
+	fmi.mesh = tree_fall_meshes[tree_slot[i]]
+	fmi.scale = Vector3.ONE * sc
+	fell.add_child(fmi)
+	var tree_len := maxf(4.0, (tree_fall_meshes[tree_slot[i]] as ArrayMesh).get_aabb().size.y * sc)
+	var fcs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.45 * sc
+	cap.height = tree_len * 0.92
+	fcs.shape = cap
+	fcs.position.y = tree_len * 0.46
+	fell.add_child(fcs)
 	var axis := Vector3.UP.cross(away).normalized()
-	var tw := create_tween()
-	## tips over from the base like a real tree: slow start, a thump at the end, a small bounce, then it lies there a moment
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), 0.0, PI * 0.5 - 0.06, 2.1).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), PI * 0.5 - 0.06, PI * 0.5 - 0.12, 0.12)
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), PI * 0.5 - 0.12, PI * 0.5 - 0.06, 0.12)
-	tw.tween_interval(0.9)
-	tw.tween_callback(func() -> void:
-		fall.queue_free()
-		for k in count:
-			var lp := base.origin + away * (2.0 + k * 3.0)
-			spawn_log(Vector3(lp.x, ground_at(lp.x, lp.z) + 0.9, lp.z)))
+	var joint := PinJoint3D.new()
+	add_child(joint)
+	joint.global_position = hinge_pos
+	if stump_nodes.has(i):
+		joint.node_a = (stump_nodes[i] as Node).get_path()
+	joint.node_b = fell.get_path()
+	fell.angular_velocity = axis * 0.45
+	fall_bodies += 1
+	_settle_felled(fell, joint, hinge_pos, away, count, 0.0)
+
+var fall_bodies := 0                                   ## trees felled so far (read by the tests)
+
+## Polls the falling tree: the hinge lets go once it has tipped well over, and when it has come to rest (or a few seconds have passed) it is cut into logs where it lies.
+func _settle_felled(fell: RigidBody3D, joint: PinJoint3D, hinge_pos: Vector3, away: Vector3, count: int, elapsed: float) -> void:
+	get_tree().create_timer(0.2).timeout.connect(func() -> void:
+		if not is_instance_valid(fell):
+			return
+		var t := elapsed + 0.2
+		var up := fell.global_transform.basis.y
+		if is_instance_valid(joint) and (up.y < 0.3 or t > 1.6):
+			joint.queue_free()                         ## it has tipped over: let it go, so it can land and roll
+		var still := fell.linear_velocity.length() < 0.4 and fell.angular_velocity.length() < 0.35
+		if (still and t > 1.6) or t > 3.4:
+			var origin := fell.global_position
+			var dir := up
+			if dir.y > 0.8:
+				dir = (Vector3(away.x, 0.0, away.z).normalized() * 0.9 + Vector3.UP * 0.1).normalized()      ## stuck upright (should not happen): lay it down
+			var flat := Vector3(dir.x, 0.0, dir.z).normalized()
+			if is_instance_valid(joint):
+				joint.queue_free()
+			fell.queue_free()
+			if audio != null:
+				audio.chop()
+			for k in count:
+				var lp := origin + (flat if flat.length() > 0.1 else away) * (1.6 + k * 1.5)
+				spawn_log(Vector3(lp.x, ground_at(lp.x, lp.z) + 0.8, lp.z))
+		else:
+			_settle_felled(fell, joint, hinge_pos, away, count, t))
+
+## A log cut from the tree itself: the pine's own bark texture (a patch of it, taken from the trunk's UVs) round the sides, and the pale rings of the cut on both ends.
+var _log_mesh_cache: ArrayMesh = null
+
+func _log_mesh() -> ArrayMesh:
+	if _log_mesh_cache != null:
+		return _log_mesh_cache
+	var radius := 0.2
+	var length := 1.2
+	var sides := 12
+	# where the trunk's bark lies in the tree texture
+	var umin := 0.0
+	var umax := 1.0
+	var vmin := 0.0
+	var vmax := 1.0
+	var has_uv := false
+	if not tree_stump_meshes.is_empty():
+		var sa := (tree_stump_meshes[0] as ArrayMesh).surface_get_arrays(0)
+		if sa[Mesh.ARRAY_TEX_UV] != null:
+			var uvs: PackedVector2Array = sa[Mesh.ARRAY_TEX_UV]
+			var vv: PackedVector3Array = sa[Mesh.ARRAY_VERTEX]
+			# the bark: the middle of the UVs of the trunk just above the ground (a small patch, so it reads as bark and not as the needles around it)
+			var sum := Vector2.ZERO
+			var cnt := 0
+			for k in vv.size():
+				if vv[k].y > 0.05 and vv[k].y < 0.5:
+					sum += uvs[k]
+					cnt += 1
+			if cnt > 3:
+				var mid := sum / float(cnt)
+				var spread := 0.0
+				for k in vv.size():
+					if vv[k].y > 0.05 and vv[k].y < 0.5:
+						spread = maxf(spread, (uvs[k] - mid).length())
+				var half := clampf(spread, 0.012, 0.045)
+				umin = mid.x - half
+				umax = mid.x + half
+				vmin = mid.y - half
+				vmax = mid.y + half
+				has_uv = true
+	var side_v := PackedVector3Array()
+	var side_n := PackedVector3Array()
+	var side_uv := PackedVector2Array()
+	for k in sides:
+		var a0 := TAU * float(k) / float(sides)
+		var a1 := TAU * float(k + 1) / float(sides)
+		var p00 := Vector3(cos(a0) * radius, -length * 0.5, sin(a0) * radius)
+		var p10 := Vector3(cos(a1) * radius, -length * 0.5, sin(a1) * radius)
+		var p01 := Vector3(cos(a0) * radius, length * 0.5, sin(a0) * radius)
+		var p11 := Vector3(cos(a1) * radius, length * 0.5, sin(a1) * radius)
+		var n0 := Vector3(cos(a0), 0, sin(a0))
+		var n1 := Vector3(cos(a1), 0, sin(a1))
+		var u0 := lerpf(umin, umax, float(k) / float(sides))
+		var u1 := lerpf(umin, umax, float(k + 1) / float(sides))
+		for e: Array in [[p00, n0, Vector2(u0, vmax)], [p01, n0, Vector2(u0, vmin)], [p10, n1, Vector2(u1, vmax)], [p10, n1, Vector2(u1, vmax)], [p01, n0, Vector2(u0, vmin)], [p11, n1, Vector2(u1, vmin)]]:
+			side_v.append(e[0])
+			side_n.append(e[1])
+			side_uv.append(e[2])
+	var out := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = side_v
+	arrays[Mesh.ARRAY_NORMAL] = side_n
+	arrays[Mesh.ARRAY_TEX_UV] = side_uv
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var bark: Material = Kit.mat(Color(0.42, 0.29, 0.18))
+	if has_uv and not tree_mats.is_empty() and tree_mats[0] is StandardMaterial3D:
+		var bm := (tree_mats[0] as StandardMaterial3D).duplicate() as StandardMaterial3D
+		bm.albedo_color = Color(2.1, 1.9, 1.7)                  ## the trunk's bark is dark under the needles; a cut log lies in the open, so it is lifted to a warm brown
+		bark = bm
+	out.surface_set_material(0, bark)
+	var cap_v := PackedVector3Array()
+	var cap_n := PackedVector3Array()
+	var cap_uv := PackedVector2Array()
+	for end in [-1.0, 1.0]:
+		var yy: float = end * length * 0.5
+		for k in sides:
+			var a0 := TAU * float(k) / float(sides)
+			var a1 := TAU * float(k + 1) / float(sides)
+			var pts := [Vector3(0, yy, 0), Vector3(cos(a0) * radius, yy, sin(a0) * radius), Vector3(cos(a1) * radius, yy, sin(a1) * radius)]
+			if end < 0.0:
+				pts = [pts[0], pts[2], pts[1]]
+			for pt: Vector3 in pts:
+				cap_v.append(pt)
+				cap_n.append(Vector3(0, end, 0))
+				cap_uv.append(Vector2(0.5 + pt.x / (2.0 * radius), 0.5 + pt.z / (2.0 * radius)))
+	var carr := []
+	carr.resize(Mesh.ARRAY_MAX)
+	carr[Mesh.ARRAY_VERTEX] = cap_v
+	carr[Mesh.ARRAY_NORMAL] = cap_n
+	carr[Mesh.ARRAY_TEX_UV] = cap_uv
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, carr)
+	var wm := StandardMaterial3D.new()
+	wm.albedo_texture = _ring_texture()
+	wm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	wm.roughness = 1.0
+	wm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	out.surface_set_material(1, wm)
+	_log_mesh_cache = out
+	return out
 
 func spawn_log(pos: Vector3) -> RigidBody3D:
 	var rb := RigidBody3D.new()
 	rb.position = pos
-	rb.mass = 5.0
+	rb.mass = 8.0
+	rb.linear_damp = 1.1                                 ## logs drop, roll a little and stop: slow enough to catch
+	rb.angular_damp = 4.5
+	rb.continuous_cd = true
+	var lpm := PhysicsMaterial.new()
+	lpm.friction = 1.0
+	lpm.bounce = 0.04
+	rb.physics_material_override = lpm
 	rb.add_to_group("log")
 	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.17
-	cm.bottom_radius = 0.17
-	cm.height = 1.2
-	cm.radial_segments = 8
-	mi.mesh = cm
-	mi.material_override = Kit.mat(Color(0.45, 0.3, 0.18))
+	mi.mesh = _log_mesh()
 	mi.rotation_degrees.z = 90.0
 	rb.add_child(mi)
 	var cs := CollisionShape3D.new()
 	var sh := CylinderShape3D.new()
-	sh.radius = 0.17
+	sh.radius = 0.2
 	sh.height = 1.2
 	cs.shape = sh
 	cs.rotation_degrees.z = 90.0
