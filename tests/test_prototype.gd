@@ -1036,7 +1036,22 @@ func run() -> void:
 	g.econ.owned.erase("chains")
 	g._apply_gear()
 	# --- performance: trees come in three levels of detail, the town is batched into a few meshes
-	ok(g.mm_far_list.size() == g.mm_list.size() and g.tree_far_meshes.size() == g.tree_meshes.size(), "every tree tile has near and far models")
+	ok(g.near_mm.size() == g.tree_meshes.size() * g.NEAR_SECTORS and g.tree_far_meshes.size() == g.tree_meshes.size(), "every kind of tree has a real model near you and a cheap one far away")
+	g._update_near_trees(true)
+	var near_total := 0
+	for m: MultiMesh in g.near_mm:
+		near_total += m.visible_instance_count
+	ok(near_total == g.near_in.size() and near_total > 0, "the trees round you are the real models (%d)" % near_total)
+	var some_near: int = g.near_in.keys()[0]
+	var np := Vector2(g.tree_pos[some_near].x, g.tree_pos[some_near].z)
+	ok(np.distance_to(Vector2(g.player.global_position.x, g.player.global_position.z)) < g.TREE_NEAR, "each of them really is within reach of you")
+	var far_player: Vector3 = g.player.global_position
+	g.player.global_position = Vector3(far_player.x + 400.0, far_player.y, far_player.z)
+	g._update_near_trees(true)
+	ok(not g.near_in.has(some_near), "walk away and it goes back to the cheap far model")
+	g.player.global_position = far_player
+	g._update_near_trees(true)
+	ok(g.near_in.has(some_near), "and returns to the real model when you come back")
 	var far_tris := 0
 	var near_tris := 0
 	for i in g.tree_meshes.size():

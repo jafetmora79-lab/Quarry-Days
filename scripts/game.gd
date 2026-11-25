@@ -94,7 +94,9 @@ var tree_meshes: Array[ArrayMesh] = []       ## 0 spruce, 1 slim pine, 2 dead sn
 var tree_mat: StandardMaterial3D
 var tree_mats: Array[Material] = []            ## the material of each tree mesh slot
 var mm_list: Array[MultiMesh] = []
-var mm_far_list: Array[MultiMesh] = []       ## the same trees as cheap far-away models (see _make_far_trees)
+var near_mm: Array[MultiMesh] = []             ## the real models of the trees near you, one per kind (see _update_near_trees)
+var near_in: Dictionary = {}                   ## tree index -> its place in its kind's near MultiMesh
+var near_last := Vector2(1e9, 1e9)
 var tree_far_meshes: Array[ArrayMesh] = []
 var tree_far_mats: Array[Material] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
@@ -472,7 +474,7 @@ func _build_environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-30, 35, 0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 80.0
+	sun.directional_shadow_max_distance = 70.0
 	sun.shadow_blur = 1.5
 	sun.shadow_bias = 0.12                   ## no speckled self-shadowing on the tree crowns
 	sun.shadow_normal_bias = 2.5
@@ -928,7 +930,9 @@ func _meshy_pine(height: float, slim: float) -> ArrayMesh:
 	return out
 
 ## Cheap stand-ins for the trees beyond TREE_NEAR metres (the Meshy pines have over 5,000 triangles each and a dead tree 32,000; a few hundred will do at a distance).
-const TREE_NEAR := 70.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
+const NEAR_CAP := 160                        ## trees of one kind in one sector
+const NEAR_SECTORS := 16
+const TREE_NEAR := 60.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
 
 ## The model with its triangles cut down (mesh simplification; the pines are about half as many, the autumn tree a fraction). Falls back to the model itself.
 func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
@@ -1069,44 +1073,106 @@ func _build_forest() -> void:
 		var lst: Array = buckets[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = tree_meshes[key.z]
+		mm.mesh = tree_far_meshes[key.z]
 		mm.instance_count = lst.size()
 		var mi := mm_list.size()
 		mm_list.append(mm)
-		var mm_far := MultiMesh.new()
-		mm_far.transform_format = MultiMesh.TRANSFORM_3D
-		mm_far.mesh = tree_far_meshes[key.z]
-		mm_far.instance_count = lst.size()
-		mm_far_list.append(mm_far)
 		for n in lst.size():
 			var tj: int = lst[n]
 			tree_mm[tj] = mi
 			tree_idx[tj] = n
 			mm.set_instance_transform(n, _tree_xform(tj))
-			mm_far.set_instance_transform(n, _tree_xform(tj))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = tree_mats[key.z]
-		mmi.visibility_range_end = TREE_NEAR
-		mmi.visibility_range_end_margin = 6.0
-		add_child(mmi)
 		var far := MultiMeshInstance3D.new()
-		far.multimesh = mm_far
+		far.multimesh = mm
 		far.material_override = tree_far_mats[key.z]
 		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far.visibility_range_begin = TREE_NEAR
-		far.visibility_range_begin_margin = 6.0
 		far.visibility_range_end = 300.0
 		far.visibility_range_end_margin = 30.0
 		add_child(far)
+	_build_near_trees()
 
 func _tree_xform(i: int) -> Transform3D:
 	var sc := tree_scale[i]
 	return Transform3D(Basis(Vector3.UP, tree_yaw[i]).scaled(Vector3(sc, sc, sc)), tree_pos[i])
 
 func _set_tree(i: int, t: Transform3D) -> void:
-	mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
-	mm_far_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
+	if near_in.has(i):
+		var ref: Vector2i = near_in[i]
+		near_mm[ref.x].set_instance_transform(ref.y, t)                    ## a tree near you is the real model
+	else:
+		mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
+
+## Real tree models: for each kind of tree and each of 16 compass sectors round you, one MultiMesh, refilled every so often with exactly the living trees within TREE_NEAR metres
+## in that sector (so the ones behind you are not drawn, and each tree decides for itself: nothing swaps in tiles or changes in front of you). The same trees are taken out of the
+## far tiles while they are drawn here and go back in when you walk away.
+func _build_near_trees() -> void:
+	near_mm.clear()
+	for slot in tree_meshes.size():
+		for sector in NEAR_SECTORS:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = tree_meshes[slot]
+			mm.instance_count = NEAR_CAP
+			mm.visible_instance_count = 0
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = tree_mats[slot]
+			add_child(mmi)
+			near_mm.append(mm)
+	near_last = Vector2(1e9, 1e9)
+
+func _update_near_trees(force: bool = false) -> void:
+	if near_mm.is_empty() or player == null:
+		return
+	var p := player.global_position
+	var p2 := Vector2(p.x, p.z)
+	if not force and p2.distance_to(near_last) < 3.0:
+		return
+	near_last = p2
+	var counts: Array[int] = []
+	counts.resize(near_mm.size())
+	counts.fill(0)
+	var lo: Array[Vector3] = []
+	var hi: Array[Vector3] = []
+	for k in near_mm.size():
+		lo.append(Vector3(1e9, 1e9, 1e9))
+		hi.append(Vector3(-1e9, -1e9, -1e9))
+	var now := {}
+	var gx := int(floor(p.x / 50.0))
+	var gz := int(floor(p.z / 50.0))
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var lst = tree_grid.get(Vector2i(gx + dx, gz + dz))
+			if lst == null:
+				continue
+			for i: int in lst:
+				if tree_alive[i] == 0:
+					continue
+				var tp: Vector3 = tree_pos[i]
+				var off := Vector2(tp.x - p.x, tp.z - p.z)
+				if off.length() >= TREE_NEAR:
+					continue
+				var sector := int(floor(fposmod(atan2(off.x, off.y), TAU) / TAU * float(NEAR_SECTORS))) % NEAR_SECTORS
+				var g_ := int(tree_slot[i]) * NEAR_SECTORS + sector
+				if counts[g_] >= NEAR_CAP:
+					continue
+				now[i] = Vector2i(g_, counts[g_])
+				near_mm[g_].set_instance_transform(counts[g_], _tree_xform(i))
+				counts[g_] += 1
+				lo[g_] = Vector3(minf(lo[g_].x, tp.x - 6.0), minf(lo[g_].y, tp.y - 2.0), minf(lo[g_].z, tp.z - 6.0))
+				hi[g_] = Vector3(maxf(hi[g_].x, tp.x + 6.0), maxf(hi[g_].y, tp.y + 24.0), maxf(hi[g_].z, tp.z + 6.0))
+	# trees that left the near set are drawn by the far tiles again; trees that joined it are taken out of them
+	for i in near_in.keys():
+		if not now.has(i) and tree_alive[i] == 1:
+			mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], _tree_xform(i))
+	for i in now.keys():
+		if not near_in.has(i):
+			mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), tree_pos[i]))
+	near_in = now
+	for k in near_mm.size():
+		near_mm[k].visible_instance_count = counts[k]
+		if counts[k] > 0:
+			near_mm[k].custom_aabb = AABB(lo[k], hi[k] - lo[k])
 
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:
@@ -1554,6 +1620,7 @@ func _build_town_vegetation() -> void:
 
 ## Gives trees close to the player a collider (so the crosshair can hit them) and drops the ones left behind.
 func _refresh_trees() -> void:
+	_update_near_trees()
 	var p := player.global_position
 	var p2 := Vector2(p.x, p.z)
 	var gx := int(floor(p.x / 50.0))
