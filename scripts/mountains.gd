@@ -1,31 +1,19 @@
 extends RefCounted
 class_name Mountains
-## The mountain country round the valley, in three layers (all decorative: no collision, never drawn on the minimap):
-##   middle distance: a valley floor that continues the playable terrain outward (square grid, coarser with distance) with thin decorative pine forest on its lower
-##                    slopes, and low forested foothills made in Blender (MTN_foothill_a/b);
-##   further out:     wide massifs and long ridges (MTN_massif_wide, MTN_ridge_long);
-##   skyline:         tall horns, twin peaks and spires (MTN_peak_tall, MTN_peak_twin, MTN_spire, in their simplified "_far" versions).
-## The Blender meshes carry albedo only (dark blue-grey rock, irregular off-white snow, dark forest below the tree line). Light comes from the world's sun and sky, and
-## the distance haze from shaders/mountain.gdshader, which Mountains.apply_light() steers from the sky colour and the weather every time the sky updates.
+## The mountain country round the valley (all decorative: no collision, never drawn on the minimap).
+## assets/mountains/ holds four sector meshes sculpted in Blender (tools: make_ranges.py): one continuous, eroded landscape split along the diagonals into the NORTH sector
+## (Timberlane's signature mountain, with its long west arete, short steep east arete and the buttress that runs down toward the cabin), the EAST range (jagged arêtes
+## running north to south), the SOUTH sector (lower and broader, with a pass left open behind Pinecrest) and the WEST massif (rounded, with snowfields). Heights are absolute:
+## nothing is scaled here. Every sector rises out of the same broad foothills, so the ranges are joined by passes and ridges; their inner border sinks under the valley floor.
+## The valley floor (built here) continues the playable terrain's own edge heights outward and carries a thin decorative pine forest; more decorative pines stand on the
+## mountain slopes (positions baked in far_trees.json), dense in the foothills and thinning to nothing at the tree line.
+## Colours are albedo only (blue-grey rock, snow that gathers by elevation, slope, orientation and gullies); the light is the world's own, and the haze shader
+## (shaders/mountain.gdshader) is steered by apply_light() from the sky colour and the weather.
 
 const DIR := "res://assets/mountains/"
-const HALF := {"peak_tall": 900.0, "massif_wide": 1000.0, "ridge_long": 1250.0, "peak_twin": 900.0, "spire": 700.0, "foothill_a": 620.0, "foothill_b": 560.0}
+const SECTORS := ["north", "east", "south", "west"]
 const PLAY := 600.0                          ## half the playable terrain (WORLD / 2)
 const RING_END := 4300.0
-
-## [type, bearing in degrees (0 = north = -Z, 90 = east), horizontal scale, height scale, yaw, preferred distance, simplified mesh?]
-const LAYOUT := [
-	["foothill_a", 0.0, 1.0, 1.7, 10.0, 1000.0, false], ["foothill_b", 28.0, 1.1, 1.9, 80.0, 1000.0, false], ["foothill_a", 62.0, 0.95, 1.6, 200.0, 1000.0, false],
-	["foothill_b", 98.0, 1.0, 1.7, 140.0, 1000.0, false], ["foothill_a", 135.0, 1.1, 1.5, 20.0, 1000.0, false], ["foothill_b", 172.0, 1.15, 1.8, 260.0, 1000.0, false],
-	["foothill_a", 205.0, 1.0, 1.6, 100.0, 1000.0, false], ["foothill_b", 238.0, 0.95, 1.5, 300.0, 1000.0, false], ["foothill_a", 272.0, 1.1, 1.8, 40.0, 1000.0, false],
-	["foothill_b", 305.0, 1.05, 1.7, 160.0, 1000.0, false], ["foothill_a", 335.0, 1.0, 1.8, 230.0, 1000.0, false],
-	["massif_wide", 8.0, 1.1, 1.5, 200.0, 1500.0, false], ["ridge_long", 52.0, 1.1, 1.5, 20.0, 1700.0, false], ["massif_wide", 96.0, 1.0, 1.55, -30.0, 1600.0, false],
-	["ridge_long", 150.0, 1.2, 1.4, 70.0, 1800.0, false], ["massif_wide", 190.0, 1.15, 1.5, 110.0, 1700.0, false], ["ridge_long", 238.0, 1.1, 1.4, 140.0, 1700.0, false],
-	["massif_wide", 282.0, 1.05, 1.6, 30.0, 1650.0, false], ["ridge_long", 325.0, 1.15, 1.5, 250.0, 1700.0, false],
-	["peak_tall", 352.0, 1.4, 2.0, 0.0, 2300.0, true], ["spire", 22.0, 1.6, 2.3, 60.0, 2500.0, true], ["peak_twin", 66.0, 1.6, 2.0, 100.0, 2600.0, true],
-	["peak_tall", 112.0, 1.4, 1.9, 200.0, 2500.0, true], ["spire", 160.0, 1.6, 2.1, 30.0, 2600.0, true], ["peak_tall", 205.0, 1.5, 1.9, 150.0, 2700.0, true],
-	["peak_twin", 250.0, 1.6, 2.0, 40.0, 2600.0, true], ["spire", 292.0, 1.6, 2.3, 300.0, 2500.0, true], ["peak_twin", 330.0, 1.5, 2.1, 190.0, 2500.0, true],
-]
 
 # ---- the valley floor under the mountains -------------------------------------------------------------------------------------
 
@@ -103,7 +91,6 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 			var p11 := Vector3(x1, hs[(j + 1) * n + i + 1], z1)
 			for t: Array in [[p00, p10, p01], [p10, p11, p01]]:
 				var mid: Vector3 = ((t[0] as Vector3) + (t[1] as Vector3) + (t[2] as Vector3)) / 3.0
-				# dark pine forest up to the tree line, then snow; irregular
 				var line := 105.0 + 55.0 * noise.get_noise_2d(mid.x * 2.1, mid.z * 2.1)
 				var col := forest.lerp(forest_b, rng.randf())
 				col = col.lerp(snow, smoothstep(line - 15.0, line + 45.0, mid.y))
@@ -117,7 +104,7 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
-# ---- decorative far forest (a cheap cone pine, thinning with altitude) ---------------------------------------------------------
+# ---- decorative far forest (a cheap cone pine) ---------------------------------------------------------------------------------
 
 static func _pine_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -140,40 +127,7 @@ static func _pine_mesh() -> ArrayMesh:
 			_tri(st, b0, b1, apex, col)
 	return st.commit()
 
-static func _build_forest(g, avg: float, noise: FastNoiseLite, mat: Material, rng: RandomNumberGenerator, keep_clear: Array) -> Node3D:
-	var root := Node3D.new()
-	root.name = "FarForest"
-	var mesh := _pine_mesh()
-	var buckets := {}
-	var spacing := 30.0
-	var lim := 1700.0
-	var x := -lim
-	while x < lim:
-		var z := -lim
-		while z < lim:
-			var px := x + rng.randf_range(-12.0, 12.0)
-			var pz := z + rng.randf_range(-12.0, 12.0)
-			z += spacing
-			var cheb := maxf(absf(px), absf(pz))
-			if cheb < PLAY + 4.0:
-				continue
-			var blocked := false
-			for c: Vector3 in keep_clear:                    ## foothills stand here; trees would only be buried in them
-				if Vector2(px - c.x, pz - c.z).length() < c.y:
-					blocked = true
-					break
-			if blocked:
-				continue
-			var y := floor_height(g, px, pz, avg, noise)
-			var p := (1.0 - smoothstep(95.0, 165.0, y)) * (0.5 + 0.25 * (noise.get_noise_2d(px * 1.7, pz * 1.7) + 1.0))
-			p *= 1.0 - smoothstep(1200.0, 1700.0, cheb)      ## thinning out with distance
-			if rng.randf() > p:
-				continue
-			var key := Vector2i(int(floor(px / 400.0)), int(floor(pz / 400.0)))
-			if not buckets.has(key):
-				buckets[key] = []
-			(buckets[key] as Array).append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.9, 1.9)), Vector3(px, y - 0.3, pz)))
-		x += spacing
+static func _add_trees(root: Node3D, mesh: Mesh, mat: Material, buckets: Dictionary, range_end: float) -> void:
 	for key: Vector2i in buckets:
 		var lst: Array = buckets[key]
 		var mm := MultiMesh.new()
@@ -187,14 +141,66 @@ static func _build_forest(g, avg: float, noise: FastNoiseLite, mat: Material, rn
 		mmi.material_override = mat
 		mmi.layers = 2
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 1900.0
-		mmi.visibility_range_end_margin = 100.0
+		mmi.visibility_range_end = range_end
+		mmi.visibility_range_end_margin = 150.0
 		root.add_child(mmi)
+
+## Pines on the valley floor just outside the playable ground, thinning with altitude and distance.
+static func _floor_forest(g, avg: float, noise: FastNoiseLite, mat: Material, rng: RandomNumberGenerator, mesh: Mesh) -> Node3D:
+	var root := Node3D.new()
+	root.name = "FloorForest"
+	var buckets := {}
+	var spacing := 26.0
+	var lim := 1000.0
+	var x := -lim
+	while x < lim:
+		var z := -lim
+		while z < lim:
+			var px := x + rng.randf_range(-10.0, 10.0)
+			var pz := z + rng.randf_range(-10.0, 10.0)
+			z += spacing
+			var cheb := maxf(absf(px), absf(pz))
+			if cheb < PLAY + 4.0:
+				continue
+			var y := floor_height(g, px, pz, avg, noise)
+			var p := (1.0 - smoothstep(95.0, 175.0, y)) * (0.55 + 0.25 * (noise.get_noise_2d(px * 1.7, pz * 1.7) + 1.0))
+			p *= 1.0 - smoothstep(800.0, 1000.0, cheb)
+			if rng.randf() > p:
+				continue
+			var key := Vector2i(int(floor(px / 400.0)), int(floor(pz / 400.0)))
+			if not buckets.has(key):
+				buckets[key] = []
+			(buckets[key] as Array).append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.9, 1.9)), Vector3(px, y - 0.3, pz)))
+		x += spacing
+	_add_trees(root, mesh, mat, buckets, 1500.0)
+	return root
+
+## Pines on the mountain slopes, from the positions baked in Blender (dense in the foothills, none above the tree line).
+static func _slope_forest(y0: float, mat: Material, rng: RandomNumberGenerator, mesh: Mesh) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SlopeForest"
+	var f := FileAccess.open(DIR + "far_trees.json", FileAccess.READ)
+	if f == null:
+		return root
+	var data = JSON.parse_string(f.get_as_text())
+	if not (data is Array):
+		return root
+	var buckets := {}
+	for p in data:
+		var px := float(p[0])
+		var pz := float(p[2])
+		if maxf(absf(px), absf(pz)) < PLAY + 250.0:
+			continue
+		var key := Vector2i(int(floor(px / 600.0)), int(floor(pz / 600.0)))
+		if not buckets.has(key):
+			buckets[key] = []
+		(buckets[key] as Array).append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(1.1, 2.6)), Vector3(px, y0 + float(p[1]) - 0.4, pz)))
+	_add_trees(root, mesh, mat, buckets, 3600.0)
 	return root
 
 # ---- everything ---------------------------------------------------------------------------------------------------------------
 
-## Builds the whole range; `g` is the game (it needs ground_at). Returns a Node3D holding the floor, the far forest and the mountain meshes.
+## Builds the whole range; `g` is the game (it needs ground_at). Returns a Node3D holding the sector meshes, the valley floor and the two decorative forests.
 static func build(g) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Mountains"
@@ -206,57 +212,43 @@ static func build(g) -> Node3D:
 	noise.frequency = 0.0028
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# the average height of the playable terrain's edge: where the far floor settles
-	var avg := 0.0
+	var avg := 0.0                                           ## the average height of the playable terrain's edge: where the far floor settles
 	for k in 64:
 		var a := TAU * k / 64.0
 		avg += g.ground_at(sin(a) * 560.0, -cos(a) * 560.0)
 	avg /= 64.0
-	var cache := {}
-	var clear: Array = []
+	var y0 := avg - 20.0                                     ## the sector meshes are modelled from this level
+	root.set_meta("base_y", y0)
 	var placed := 0
-	for spec: Array in LAYOUT:
-		var kind := String(spec[0])
-		var far := bool(spec[6])
-		var path := DIR + "MTN_" + kind + ("_far" if far else "") + ".glb"
-		if not cache.has(path):
-			cache[path] = Kit.merged_mesh(path)
-		var mesh: Mesh = cache[path]
+	for key in SECTORS:
+		var mesh: Mesh = Kit.merged_mesh(DIR + "MTN_sector_%s.glb" % key)
 		if mesh == null:
 			continue
-		var sxz := float(spec[2])
-		var a := deg_to_rad(float(spec[1]))
-		var dir := Vector2(sin(a), -cos(a))
-		var m := maxf(absf(dir.x), absf(dir.y))
-		var req := PLAY + 1.0 * float(HALF[kind]) * sxz          ## the footprint must lie outside the playable ground
-		var dist := maxf(float(spec[5]), req / m)
-		var pos := dir * dist
-		var base := floor_height(g, pos.x, pos.y, avg, noise) - 22.0
 		var mi := MeshInstance3D.new()
+		mi.name = "Sector_" + String(key)
 		mi.mesh = mesh
 		mi.material_override = mat
 		mi.layers = 2
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.transform = Transform3D(Basis(Vector3.UP, deg_to_rad(float(spec[4]))).scaled(Vector3(sxz, float(spec[3]), sxz)), Vector3(pos.x, base, pos.y))
+		mi.position = Vector3(0.0, y0, 0.0)
 		root.add_child(mi)
 		placed += 1
-		if kind.begins_with("foothill"):
-			clear.append(Vector3(pos.x, float(HALF[kind]) * sxz * 0.55, pos.y))
 	root.set_meta("placed", placed)
+	var pine := _pine_mesh()
 	root.add_child(_build_floor(g, avg, noise, mat, rng))
-	root.add_child(_build_forest(g, avg, noise, mat, rng, clear))
+	root.add_child(_floor_forest(g, avg, noise, mat, rng, pine))
+	root.add_child(_slope_forest(y0, mat, rng, pine))
 	return root
 
-## Steers the haze from the sky: its colour is the horizon (so it follows sunrise, noon, sunset and night), a little lighter and bluer; a storm pulls the haze in close.
+## Steers the haze from the sky: its colour is the horizon (so it follows sunrise, noon, sunset and night), cooler and softer with distance; a storm pulls the haze in.
 static func apply_light(root: Node3D, horizon: Color, top: Color, storm: float) -> void:
 	if root == null or not root.has_meta("material"):
 		return
 	storm = smoothstep(0.1, 0.65, storm)                       ## a real storm hides the range quickly
 	var mat: ShaderMaterial = root.get_meta("material")
-	var hz := horizon.lerp(Color(0.66, 0.76, 0.98) * horizon.get_luminance() * 1.6, 0.3 * (1.0 - storm))
-	hz = hz.lerp(top.lerp(horizon, 0.5), storm * 0.9)                  ## in a storm the far peaks take the colour of the sky behind them and vanish
+	var hz := horizon.lerp(Color(0.6, 0.72, 0.95) * horizon.get_luminance() * 1.4, 0.35 * (1.0 - storm))
+	hz = hz.lerp(top.lerp(horizon, 0.5), storm * 0.9)           ## in a storm the far peaks take the colour of the sky behind them and vanish
 	mat.set_shader_parameter("haze_color", hz)
-	mat.set_shader_parameter("fill", clampf(horizon.get_luminance() * 0.5, 0.035, 0.3))
-	mat.set_shader_parameter("haze_near", lerpf(450.0, 80.0, storm))
-	mat.set_shader_parameter("haze_far", lerpf(3200.0, 700.0, storm))
-	mat.set_shader_parameter("haze_max", lerpf(0.82, 1.0, storm))
+	mat.set_shader_parameter("haze_near", lerpf(1100.0, 80.0, storm))
+	mat.set_shader_parameter("haze_far", lerpf(5200.0, 700.0, storm))
+	mat.set_shader_parameter("haze_max", lerpf(0.58, 1.0, storm))

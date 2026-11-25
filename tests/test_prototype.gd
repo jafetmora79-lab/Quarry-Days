@@ -666,25 +666,30 @@ func run() -> void:
 	for i in 600:
 		g.predators.step(0.25)
 	ok(not g.predators.active() and g.s.warmth >= hp0 - 0.01, "the bear leaves and nothing was hurt")
-	# --- the mountain country: decorative only, outside the playable ground, in three layers, hazed by distance
+	# --- the mountain country: four composed sectors, decorative only, outside the playable ground, hazed by distance
 	var mt: Node3D = g.mountains
-	ok(mt != null and int(mt.get_meta("placed", 0)) >= 24, "the mountain range is built (%d meshes placed)" % int(mt.get_meta("placed", 0)))
-	var mt_kinds := {}
+	ok(mt != null and int(mt.get_meta("placed", 0)) == 4, "the four mountain sectors are built (%d)" % int(mt.get_meta("placed", 0)))
 	var mt_closest := 1e9
-	var mt_nocol := true
+	var mt_top := -1e9
+	var mt_tris := 0
 	var mt_hidden := true
-	for ch in mt.get_children():
-		if ch is MeshInstance3D and (ch as MeshInstance3D).mesh != null and ch.name != "ValleyFloor":
-			var mi := ch as MeshInstance3D
-			mt_kinds[mi.mesh.get_rid().get_id()] = true
-			var mt_cheb := maxf(absf(mi.position.x), absf(mi.position.z))
-			mt_closest = minf(mt_closest, mt_cheb)
-			if mi.layers != 2:
+	for mt_ch in mt.get_children():
+		if mt_ch is MeshInstance3D and String(mt_ch.name).begins_with("Sector_"):
+			var mt_mi := mt_ch as MeshInstance3D
+			if mt_mi.layers != 2:
 				mt_hidden = false
+			var mt_arr := mt_mi.mesh.surface_get_arrays(0)
+			var mt_v: PackedVector3Array = mt_arr[Mesh.ARRAY_VERTEX]
+			mt_tris += mt_v.size() / 3
+			for mt_p in mt_v:
+				mt_closest = minf(mt_closest, maxf(absf(mt_p.x), absf(mt_p.z)))
+				mt_top = maxf(mt_top, mt_p.y)
+	ok(mt_closest >= 598.0, "no mountain mesh reaches into the playable ground (closest vertex %.0f m from the centre)" % mt_closest)
+	ok(mt_top > 1300.0 and mt_top < 2200.0, "the signature summit stands %.0f m above its base, modelled at full size (nothing is scaled)" % mt_top)
+	ok(mt_tris < 40000, "the sectors stay low-poly (%d triangles)" % mt_tris)
+	var mt_nocol := true
 	for mt_c in mt.find_children("*", "CollisionObject3D", true, false):
 		mt_nocol = false
-	ok(mt_kinds.size() >= 5, "at least five different mountain meshes are in use (%d)" % mt_kinds.size())
-	ok(mt_closest > 900.0, "no mountain stands near the playable ground (closest centre %.0f m)" % mt_closest)
 	ok(mt_nocol, "the mountains have no collision")
 	ok(mt_hidden, "the mountains are kept off the minimap's layer")
 	var mt_mat: ShaderMaterial = mt.get_meta("material")
@@ -692,12 +697,14 @@ func run() -> void:
 	g.storm = 0.0
 	g._update_sky()
 	var mt_far_clear: float = mt_mat.get_shader_parameter("haze_far")
+	var mt_max_clear: float = mt_mat.get_shader_parameter("haze_max")
 	g.storm = 1.0
 	g._update_sky()
 	var mt_far_storm: float = mt_mat.get_shader_parameter("haze_far")
 	g.storm = 0.0
 	g._update_sky()
-	ok(mt_far_storm < mt_far_clear * 0.4, "a blizzard pulls the haze in (%.0f m against %.0f m)" % [mt_far_storm, mt_far_clear])
+	ok(mt_far_storm < mt_far_clear * 0.3, "a blizzard pulls the haze in (%.0f m against %.0f m)" % [mt_far_storm, mt_far_clear])
+	ok(mt_max_clear < 0.7, "in clear weather the haze never flattens the range (at most %.2f)" % mt_max_clear)
 	ok(g.player.cam.far >= 3500.0, "the camera sees the skyline")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
