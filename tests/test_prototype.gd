@@ -345,11 +345,17 @@ func run() -> void:
 	g.econ.owned["shovel"] = true
 	var dug := ""
 	var strokes := 0
-	while dug != "cleared" and strokes < 12:
+	var throws := 0
+	while dug != "cleared" and strokes < 14:
 		g.s.stamina = 100.0
 		dug = g.apply_swing(drift_b)
 		strokes += 1
-	ok(dug == "cleared" and strokes >= 4 and strokes <= 7, "digging a drift out takes a few strokes (%d)" % strokes)
+		if strokes == 1:
+			ok(g.shovel_loaded, "a scoop loads the shovel")
+		if g.shovel_loaded and g.apply_swing(null) == "thrown":
+			throws += 1
+	ok(dug == "cleared" and strokes >= 5 and strokes <= 8 and throws == strokes, "digging a drift out takes a few scoops, each thrown aside (%d scoops, %d throws)" % [strokes, throws])
+	ok(not g.shovel_loaded and g.snow_thrower.thrown_total >= throws * 8, "the shovel is empty after each throw and the snow really flew")
 	await process_frame
 	ok(not g.blocks.has("d1") and g.cleared_ids.has("d1"), "the drift is gone and remembered")
 	var fallen_b: RoadBlock = g.blocks["t1"]

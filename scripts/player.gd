@@ -19,6 +19,7 @@ var body_shape: CollisionShape3D
 var swing_cd: float = 0.0
 var pitch: float = 0.0
 var axe: Node3D
+var snow_load: MeshInstance3D                ## the snow heaped on the shovel after a scoop
 var bob: float = 0.0
 
 func _ready() -> void:
@@ -38,6 +39,20 @@ func _ready() -> void:
 	add_child(cam)
 	axe = _build_axe()
 	cam.add_child(axe)
+	snow_load = MeshInstance3D.new()
+	var lm := SphereMesh.new()
+	lm.radius = 0.16
+	lm.height = 0.2
+	lm.radial_segments = 8
+	lm.rings = 3
+	snow_load.mesh = lm
+	var lmat := StandardMaterial3D.new()
+	lmat.albedo_color = Color(0.97, 0.98, 1.0)
+	snow_load.material_override = lmat
+	snow_load.position = Vector3(0.1, 0.3, 0.0)
+	snow_load.layers = 2
+	snow_load.visible = false
+	axe.add_child(snow_load)
 	for m in axe.find_children("*", "MeshInstance3D", true, false):
 		(m as MeshInstance3D).layers = 2       ## the minimap camera does not draw the axe
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -100,6 +115,9 @@ func try_swing() -> void:
 	tw.tween_property(axe, "rotation_degrees", Vector3(-70, 0, -12), 0.12)
 	tw.tween_property(axe, "rotation_degrees", Vector3(0, 0, -12), 0.25)
 	swung.emit()
+
+func set_loaded(on: bool) -> void:
+	snow_load.visible = on
 
 ## What the crosshair points at: {collider, position} within reach, or an empty Dictionary.
 func look_at_thing() -> Dictionary:

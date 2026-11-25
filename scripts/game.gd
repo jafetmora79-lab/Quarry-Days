@@ -62,6 +62,7 @@ var wildlife: Wildlife
 var audio: GameAudio
 var sky_decor: SkyDecor
 var snow_thrower: SnowThrower
+var shovel_loaded: bool = false             ## snow on the shovel: the next swing throws it where you aim
 var predators: Predators
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
@@ -1602,6 +1603,8 @@ func _target() -> Object:
 	return hit["collider"]
 
 func prompt_for(o: Object) -> String:
+	if shovel_loaded:
+		return "Left click: throw the snow"
 	if o == null:
 		return ""
 	if o.is_in_group("truck"):
@@ -1637,22 +1640,53 @@ func prompt_for(o: Object) -> String:
 		return "E: eat canned beans (%d left)" % cans if cans > 0 else "The crate is empty"
 	return ""
 
-## A shovel stroke at a drift: the snow flies over the verge in clumps (real physics) and melts into a bank at the side of the road. The last stroke throws a big heap.
-func _shovel_throw(bk: RoadBlock, big: bool) -> void:
-	if snow_thrower == null:
-		return
-	var tg := Vector2(-sin(bk.rotation.y), -cos(bk.rotation.y))      ## the block is turned to lie across the road; this is the road's direction at it
-	var anchor := Vector3(aim_pos.x, aim_pos.y, aim_pos.z)
-	if anchor.distance_to(bk.global_position) > 6.0:
-		anchor = bk.global_position
-	var side := snow_thrower.side_for(anchor, tg)
-	var from := player.cam.global_position + (-player.cam.global_transform.basis.z) * 0.7 + Vector3(0, -0.45, 0)
-	snow_thrower.throw(from, anchor, side, 28 if big else 12)
+## Step one of shovelling: the blade bites into the snow and comes up loaded. (The shovel shows a heap; a second swing throws it.)
+func _load_shovel() -> void:
+	var first := not shovel_loaded
+	shovel_loaded = true
+	player.set_loaded(true)
 	if audio != null:
 		audio.dig()
+	if first and not shovel_hint_shown:
+		shovel_hint_shown = true
+		hud.say("Scooped. Swing again to throw it: it goes where you aim, so heap it beside the road.")
 
+var shovel_hint_shown: bool = false
+
+## Step two: the load leaves the shovel in an arc (real physics) toward whatever the crosshair points at, up to 18 m; it melts into a pile where it lands (a bank, beside the road).
+func _throw_load() -> String:
+	if not s.spend_stamina(2.0):
+		hud.say("Too tired to throw it. Catch your breath.")
+		return "tired"
+	var from := player.cam.global_position
+	var dir := -player.cam.global_transform.basis.z
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 18.0)
+	q.exclude = [player.get_rid()]
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var tgt: Vector3
+	if hit.is_empty():
+		var f := from + dir * 12.0
+		tgt = Vector3(f.x, ground_at(f.x, f.z), f.z)
+	else:
+		tgt = hit["position"]
+	var flat := Vector2(tgt.x - from.x, tgt.z - from.z)
+	if flat.length() < 3.0 and flat.length() > 0.01:                 ## not at your own feet
+		var pushed := Vector2(from.x, from.z) + flat.normalized() * 3.0
+		tgt = Vector3(pushed.x, ground_at(pushed.x, pushed.y), pushed.y)
+	var hand := from + dir * 0.7 + Vector3(0, -0.45, 0)
+	snow_thrower.throw_at(hand, tgt, 11)
+	shovel_loaded = false
+	player.set_loaded(false)
+	if audio != null:
+		audio.dig()
+	return "thrown"
+
+## Axe swing at whatever the crosshair is on
 ## Axe swing at whatever the crosshair is on (null = air). Returns a short result word for tests.
 func apply_swing(o: Object) -> String:
+	if shovel_loaded:
+		return _throw_load()
 	if o != null and o.is_in_group("blockage"):
 		var bk := o as RoadBlock
 		if bk.kind == "drift":
@@ -1662,8 +1696,8 @@ func apply_swing(o: Object) -> String:
 			if not s.spend_stamina(5.0):
 				hud.say("Too tired to dig. Catch your breath.")
 				return "tired"
-			var done := bk.hit(20.0)
-			_shovel_throw(bk, done)
+			var done := bk.hit(18.0)
+			_load_shovel()
 			return "cleared" if done else "dug"
 		if not s.spend_stamina(econ.axe_cost()):
 			hud.say("Too tired to swing. Catch your breath.")
@@ -1682,6 +1716,12 @@ func apply_swing(o: Object) -> String:
 		firewood += econ.split_yield()
 		hud.firewood = firewood
 		return "split"
+	if econ.has("shovel") and o != null and o is StaticBody3D and o.get_parent() == self and not o.is_in_group("tree"):
+		if not s.spend_stamina(4.0):
+			hud.say("Too tired to dig. Catch your breath.")
+			return "tired"
+		_load_shovel()                       ## the shovel also scoops snow straight off the ground (or the road)
+		return "scooped"
 	if o == null or not o.is_in_group("tree"):
 		return "air"
 	if not on_own_land((o as Node3D).global_position):
@@ -2248,6 +2288,8 @@ func enter_truck() -> void:
 	if driving or truck == null:
 		return
 	driving = true
+	shovel_loaded = false
+	player.set_loaded(false)
 	look_yaw = 0.0
 	look_pitch = 0.0
 	truck.active = true

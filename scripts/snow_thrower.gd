@@ -76,6 +76,19 @@ func throw(from: Vector3, anchor: Vector3, side: Vector2, count: int, reach: flo
 		var v := Vector3(d.x / t, (d.y + 0.5 * GRAVITY * t * t) / t, d.z / t)
 		_spawn(from + Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.0, 0.2), rng.randf_range(-0.15, 0.15)), v)
 
+## Throws `count` clumps from the shovel to land around `target` (wherever the player aimed): the flight time grows with the distance, so a long throw is a high lob.
+func throw_at(from: Vector3, target: Vector3, count: int, scatter: float = 0.9) -> void:
+	var dist := Vector2(target.x - from.x, target.z - from.z).length()
+	for i in count:
+		if chunks_alive >= 70:
+			return
+		var off := Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0)) * scatter * (0.4 + dist * 0.05)
+		var tgt := Vector3(target.x + off.x, game.ground_at(target.x + off.x, target.z + off.y) + 0.15, target.z + off.y)
+		var t := clampf(dist / 11.0, 0.45, 1.15) * rng.randf_range(0.9, 1.1)
+		var d := tgt - from
+		var v := Vector3(d.x / t, (d.y + 0.5 * GRAVITY * t * t) / t, d.z / t)
+		_spawn(from + Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(0.0, 0.15), rng.randf_range(-0.12, 0.12)), v)
+
 func _spawn(pos: Vector3, vel: Vector3) -> void:
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 4
@@ -134,6 +147,8 @@ func _finish(rb: RigidBody3D, sc: float) -> void:
 	_feed_pile(p, sc)
 
 func _feed_pile(p: Vector3, amount: float) -> void:
+	if game.road_distance(Vector2(p.x, p.z)) < 2.2:
+		return                                  ## snow landing on the road just melts into it; the banks build up beside it
 	var key := Vector2i(int(roundf(p.x / CELL)), int(roundf(p.z / CELL)))
 	var entry: Dictionary
 	if piles.has(key):
