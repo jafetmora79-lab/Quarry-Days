@@ -2164,9 +2164,10 @@ func _log_mesh() -> ArrayMesh:
 		var p11 := Vector3(cos(a1) * radius, length * 0.5, sin(a1) * radius)
 		var n0 := Vector3(cos(a0), 0, sin(a0))
 		var n1 := Vector3(cos(a1), 0, sin(a1))
-		var u0 := lerpf(umin, umax, float(k) / float(sides))
-		var u1 := lerpf(umin, umax, float(k + 1) / float(sides))
-		for e: Array in [[p00, n0, Vector2(u0, vmax)], [p01, n0, Vector2(u0, vmin)], [p10, n1, Vector2(u1, vmax)], [p10, n1, Vector2(u1, vmax)], [p01, n0, Vector2(u0, vmin)], [p11, n1, Vector2(u1, vmin)]]:
+		var u0 := 2.0 * float(k) / float(sides)                 ## the bark texture wraps twice round the log and 1.5 times along it
+		var u1 := 2.0 * float(k + 1) / float(sides)
+		var vmax_ := 1.5
+		for e: Array in [[p00, n0, Vector2(u0, vmax_)], [p01, n0, Vector2(u0, 0.0)], [p10, n1, Vector2(u1, vmax_)], [p10, n1, Vector2(u1, vmax_)], [p01, n0, Vector2(u0, 0.0)], [p11, n1, Vector2(u1, 0.0)]]:
 			side_v.append(e[0])
 			side_n.append(e[1])
 			side_uv.append(e[2])
@@ -2177,11 +2178,15 @@ func _log_mesh() -> ArrayMesh:
 	arrays[Mesh.ARRAY_NORMAL] = side_n
 	arrays[Mesh.ARRAY_TEX_UV] = side_uv
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var bark: Material = Kit.mat(Color(0.42, 0.29, 0.18))
-	if has_uv and not tree_mats.is_empty() and tree_mats[0] is StandardMaterial3D:
-		var bm := (tree_mats[0] as StandardMaterial3D).duplicate() as StandardMaterial3D
-		bm.albedo_color = Color(2.1, 1.9, 1.7)                  ## the trunk's bark is dark under the needles; a cut log lies in the open, so it is lifted to a warm brown
-		bark = bm
+	var bark := StandardMaterial3D.new()
+	var bark_tex := load("res://assets/textures/T_bark_pixel.png") as Texture2D
+	if bark_tex != null:
+		bark.albedo_texture = bark_tex
+		bark.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	else:
+		bark.albedo_color = Color(0.5, 0.35, 0.22)
+	bark.roughness = 1.0
+	bark.metallic_specular = 0.0
 	out.surface_set_material(0, bark)
 	var cap_v := PackedVector3Array()
 	var cap_n := PackedVector3Array()

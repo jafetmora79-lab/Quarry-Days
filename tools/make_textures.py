@@ -48,5 +48,38 @@ def snow(n=128):
         img[y, x] *= 0.86
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
+def bark(n=64):
+    """Pixel-art pine bark: long vertical furrows (dark), flat plates between them (mid brown) and a few lighter ridges, wrapping seamlessly."""
+    cols = n // 4
+    x = np.arange(n)
+    # furrow lines: a wobbling vertical line every few pixels
+    img = np.zeros((n, n, 3))
+    base = np.array([0.50, 0.35, 0.22])
+    dark = np.array([0.30, 0.20, 0.13])
+    light = np.array([0.66, 0.50, 0.34])
+    phase = rng.random(cols) * 6.28
+    wob = tiled_noise(n, 8, rng)
+    for xx in range(n):
+        for yy in range(n):
+            c = (xx + int(round(3 * np.sin(yy / 9.0 + phase[xx % cols])))) % n
+            band = c % 8
+            if band == 0:
+                col = dark
+            elif band == 1:
+                col = base * 0.82
+            elif band in (4, 5):
+                col = light if wob[yy, xx] > 0.5 else base * 1.08
+            else:
+                col = base
+            img[yy, xx] = col
+    # pixel noise and a few broken plates (short horizontal cracks)
+    img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.14)
+    for _ in range(40):
+        x0, y0 = rng.integers(0, n, 2)
+        for dx in range(rng.integers(2, 6)):
+            img[y0 % n, (x0 + dx) % n] *= 0.7
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
+Image.fromarray(bark(64), "RGB").save(os.path.join(OUT, "T_bark_pixel.png"))
 Image.fromarray(snow(128), "RGB").save(os.path.join(OUT, "T_snow_pixel.png"))
 print("ok")
