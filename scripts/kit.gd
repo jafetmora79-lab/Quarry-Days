@@ -148,6 +148,58 @@ static func pixelate(mat: Material, size: int = 128) -> Material:
 	_pix_cache[key] = m
 	return m
 
+## Colour-grades one material's texture pixel by pixel (the material is copied, the original is untouched): every pixel's saturation and value are scaled by `sat` and `val`;
+## pixels where green dominates (foliage) are additionally scaled by `green_sat` / `green_val` and pulled toward `green_hue` (0..1, ~0.35 is a forest green); almost-white pixels (snow)
+## are scaled by `snow_val`. This corrects a painted texture's own palette (lime highlights, plastic reds) without darkening the whole screen.
+static func grade(mat: Material, sat: float = 1.0, val: float = 1.0, green_sat: float = 1.0, green_val: float = 1.0, green_hue: float = -1.0, snow_val: float = 1.0) -> Material:
+	if not (mat is StandardMaterial3D):
+		return mat
+	var m := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+	var tex := m.albedo_texture
+	if tex == null:
+		return m
+	var img := tex.get_image()
+	if img == null:
+		return m
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			if c.a < 0.01:
+				continue
+			var h := c.h
+			var s := c.s
+			var v := c.v
+			if c.g > c.r * 1.04 and c.g > c.b * 1.04 and s > 0.18:
+				s *= sat * green_sat
+				v *= val * green_val
+				if green_hue >= 0.0:
+					h = lerpf(h, green_hue, 0.6)
+			elif s < 0.16 and v > 0.6:
+				v *= val * snow_val
+			else:
+				s *= sat
+				v *= val
+			img.set_pixel(x, y, Color.from_hsv(h, clampf(s, 0.0, 1.0), clampf(v, 0.0, 1.0), c.a))
+	img.generate_mipmaps()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	return m
+
+## `grade` for every textured surface of every mesh under `node` (after `pixelate_node`).
+static func grade_node(node: Node, sat: float, val: float) -> void:
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for si in m.mesh.get_surface_count():
+			var sm: Material = m.get_surface_override_material(si)
+			if sm == null:
+				sm = m.mesh.surface_get_material(si)
+			if sm is StandardMaterial3D:
+				m.set_surface_override_material(si, grade(sm, sat, val))
+
 ## `pixelate` for every surface of every mesh under `node`.
 static func pixelate_node(node: Node, size: int = 128) -> void:
 	for mi in node.find_children("*", "MeshInstance3D", true, false):
@@ -238,8 +290,11 @@ static func first_mesh(path: String) -> Mesh:
 # ---- walls and roofs -------------------------------------------------------------------------------------------
 
 ## Horizontal logs stacked into a wall. `along_x` walls run along x, else along z. Collision is one box.
-static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true, tint: Color = Color(0.46, 0.3, 0.17)) -> void:
+static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true, tint: Color = Color(0.46, 0.3, 0.17), textured: bool = false) -> void:
 	var rows := int(ceil((height - from_y) / (LOG_R * 1.9)))
+	if textured:
+		_textured_log_wall(parent, centre, length, along_x, height, from_y, rows)
+		rows = 0
 	for i in rows:
 		var y := from_y + LOG_R + i * LOG_R * 1.9
 		var mi := MeshInstance3D.new()
@@ -262,6 +317,65 @@ static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool
 		var size := Vector3(length, height - from_y, 0.34) if along_x else Vector3(0.34, height - from_y, length)
 		box(parent, Vector3(centre.x, from_y + (height - from_y) * 0.5, centre.z), size, Color.WHITE, true, false)
 
+static var _log_tex_mat: StandardMaterial3D = null
+
+## Weathered grey-brown log bark in the game's pixel style, tinted per log through vertex colours (one shared material).
+static func weathered_log_mat() -> StandardMaterial3D:
+	if _log_tex_mat == null:
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.roughness = 1.0
+		m.metallic_specular = 0.0
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var tex := load("res://assets/textures/T_log_weathered_pixel.png") as Texture2D
+		if tex != null:
+			m.albedo_texture = tex
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		else:
+			m.albedo_color = Color(0.4, 0.3, 0.22)
+		_log_tex_mat = m
+	return _log_tex_mat
+
+## All the logs of one wall in ONE textured mesh (one draw call): each log an 8-sided cylinder with its own tone, the bark texture running along it, flat ends.
+static func _textured_log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float, rows: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rr := RandomNumberGenerator.new()
+	rr.seed = int(absf(centre.x * 37.0 + centre.z * 91.0)) + rows
+	var half := (length + 0.25) * 0.5
+	var sides := 8
+	for i in rows:
+		var y := from_y + LOG_R + i * LOG_R * 1.9
+		var shade := rr.randf_range(0.88, 1.0)
+		var tone := Color(shade, shade * rr.randf_range(0.94, 1.0), shade * rr.randf_range(0.9, 0.98))
+		var basis := Basis(Vector3(0, 0, 1), PI * 0.5) if along_x else Basis(Vector3(1, 0, 0), PI * 0.5)
+		var xf := Transform3D(basis, Vector3(centre.x, y, centre.z))
+		var vrep := (length + 0.25) / 1.0
+		for k in sides:
+			var a0 := TAU * float(k) / sides
+			var a1 := TAU * float(k + 1) / sides
+			var n0 := Vector3(cos(a0), 0, sin(a0))
+			var n1 := Vector3(cos(a1), 0, sin(a1))
+			var u0 := float(k) / sides
+			var u1 := float(k + 1) / sides
+			for e: Array in [[n0 * LOG_R + Vector3(0, -half, 0), n0, Vector2(u0, 0.0)], [n0 * LOG_R + Vector3(0, half, 0), n0, Vector2(u0, vrep)], [n1 * LOG_R + Vector3(0, -half, 0), n1, Vector2(u1, 0.0)], [n1 * LOG_R + Vector3(0, -half, 0), n1, Vector2(u1, 0.0)], [n0 * LOG_R + Vector3(0, half, 0), n0, Vector2(u0, vrep)], [n1 * LOG_R + Vector3(0, half, 0), n1, Vector2(u1, vrep)]]:
+				st.set_color(tone)
+				st.set_normal(xf.basis * (e[1] as Vector3))
+				st.set_uv(e[2] as Vector2)
+				st.add_vertex(xf * (e[0] as Vector3))
+			for end: float in [-1.0, 1.0]:
+				var cy: float = end * half
+				var cn := xf.basis * Vector3(0, end, 0)
+				for pt: Vector3 in [Vector3(0, cy, 0), n0 * LOG_R + Vector3(0, cy, 0), n1 * LOG_R + Vector3(0, cy, 0)]:
+					st.set_color(tone * 1.12)
+					st.set_normal(cn)
+					st.set_uv(Vector2(0.5 + pt.x / (2.0 * LOG_R), 0.5 + pt.z / (2.0 * LOG_R)) * 0.5)
+					st.add_vertex(xf * pt)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = weathered_log_mat()
+	parent.add_child(mi)
+
 static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -277,7 +391,7 @@ static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col:
 	parent.add_child(mi)
 
 ## A pitched roof with its ridge along x: two slabs with snow on top, and gable walls at both ends.
-static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wood: Color, wall_col: Color, deg: float = 24.0) -> void:
+static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wood: Color, wall_col: Color, deg: float = 24.0, textured: bool = false) -> void:
 	var th := deg_to_rad(deg)
 	var run := depth_z * 0.5 + 0.5
 	var rise := tan(th) * run
@@ -291,17 +405,29 @@ static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wo
 		var bm := BoxMesh.new()
 		bm.size = Vector3(width_x + 0.9, 0.16, length)
 		wood_mi.mesh = bm
-		wood_mi.material_override = mat(wood)
+		wood_mi.material_override = mat(wood) if not textured else _tex_mat("res://assets/textures/T_shingle_pixel.png", Color(1.0, 0.97, 0.94), 0.9)
 		slab.add_child(wood_mi)
 		var snow_mi := MeshInstance3D.new()
 		var sm := BoxMesh.new()
 		sm.size = Vector3(width_x + 0.8, 0.22, length - 0.1)
 		snow_mi.mesh = sm
 		snow_mi.position.y = 0.17
-		snow_mi.material_override = mat(Color(0.95, 0.97, 1.0), 0.8)
+		snow_mi.material_override = mat(Color(0.74, 0.76, 0.8), 0.8) if not textured else _tex_mat("res://assets/textures/T_snow_pixel.png", Color(0.7, 0.71, 0.74), 0.09)
 		slab.add_child(snow_mi)
 	gable(parent, base_y - 0.02, depth_z * 0.5 - 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
 	gable(parent, base_y - 0.02, -depth_z * 0.5 + 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
+
+## A matte pixel-textured material mapped in object space (triplanar), `scale` tiles per metre.
+static func _tex_mat(path: String, col: Color, scale: float) -> StandardMaterial3D:
+	var m := mat(col, 1.0)
+	m.metallic_specular = 0.0
+	var tex := load(path) as Texture2D
+	if tex != null:
+		m.albedo_texture = tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(scale, scale, scale)
+	return m
 
 static func glow(parent: Node, pos: Vector3, size: Vector2) -> void:
 	var mi := MeshInstance3D.new()
@@ -311,12 +437,12 @@ static func glow(parent: Node, pos: Vector3, size: Vector2) -> void:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.2, 0.15, 0.08)
 	m.emission_enabled = true
-	m.emission = Color(1.0, 0.7, 0.35)
-	m.emission_energy_multiplier = 1.4
+	m.emission = Color(1.0, 0.64, 0.3)
+	m.emission_energy_multiplier = 0.9                  ## a restrained amber, not a lamp
 	mi.material_override = m
 	mi.position = pos
 	parent.add_child(mi)
-	halo(parent, pos + Vector3(0, 0, 0.14), maxf(size.x, size.y) * 2.8)
+	halo(parent, pos + Vector3(0, 0, 0.14), maxf(size.x, size.y) * 2.2)
 
 static func sign_text(parent: Node, text: String, pos: Vector3, size: int = 72) -> void:
 	var l := Label3D.new()
@@ -360,13 +486,13 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		for k in 4:
 			box(root, Vector3(-hx * 0.6, h + 0.45 + k * 0.5, -hz * 0.3), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
 		box(root, Vector3(-hx * 0.6, h + 2.55, -hz * 0.3), Vector3(0.76, 0.1, 0.76), Color(0.36, 0.33, 0.32), false)
-		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.95, 0.97, 1.0), false)
+		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.74, 0.76, 0.8), false)
 	if opts.get("porch", false):
 		box(root, Vector3(0, 0.18, hz + 1.3), Vector3(size.x * 0.8, 0.12, 2.4), Color(0.4, 0.28, 0.18))
 		box(root, Vector3(-size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(0, 2.75, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.15, 2.8), Color(0.3, 0.2, 0.12), false)
-		box(root, Vector3(0, 2.92, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.18, 2.8), Color(0.95, 0.97, 1.0), false)
+		box(root, Vector3(0, 2.92, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.18, 2.8), Color(0.74, 0.76, 0.8), false)
 	if opts.has("awning"):
 		var ac: Color = opts["awning"]
 		for i in 8:
@@ -435,7 +561,7 @@ static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: C
 			box(root, Vector3(wx + sx, 1.6, fz), Vector3(0.07, 0.86, 0.08), frame, false)
 		box(root, Vector3(wx, 1.6, fz + 0.01), Vector3(0.035, 0.8, 0.06), frame, false)
 		box(root, Vector3(wx, 1.6 - 0.49, fz + 0.04), Vector3(1.34, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
-		box(root, Vector3(wx, 1.6 - 0.45, fz + 0.04), Vector3(1.3, 0.05, 0.18), Color(0.95, 0.97, 1.0), false)
+		box(root, Vector3(wx, 1.6 - 0.45, fz + 0.04), Vector3(1.3, 0.05, 0.18), Color(0.74, 0.76, 0.8), false)
 		if not opts.has("awning"):
 			for sx in [-0.78, 0.78]:
 				box(root, Vector3(wx + sx, 1.6, fz + 0.01), Vector3(0.3, 0.9, 0.05), shutter, false)
@@ -445,7 +571,7 @@ static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: C
 	box(root, Vector3(0.88, 1.1, hz + 0.07), Vector3(0.1, 2.25, 0.1), frame_door, false)
 	box(root, Vector3(0, 2.25, hz + 0.07), Vector3(1.86, 0.1, 0.1), frame_door, false)
 	box(root, Vector3(0, 0.07, hz + 0.6), Vector3(2.0, 0.14, 0.7), Color(0.38, 0.26, 0.16), false)
-	box(root, Vector3(0, 0.16, hz + 0.6), Vector3(1.9, 0.04, 0.6), Color(0.95, 0.97, 1.0), false)
+	box(root, Vector3(0, 0.16, hz + 0.6), Vector3(1.9, 0.04, 0.6), Color(0.74, 0.76, 0.8), false)
 	# a lantern beside the door
 	var lx := 1.35
 	box(root, Vector3(lx, 2.15, hz + 0.18), Vector3(0.05, 0.05, 0.36), Color(0.14, 0.12, 0.1), false)
@@ -504,7 +630,7 @@ static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(
 	for i in n + 1:
 		var p := a + d * (float(i) / float(n))
 		box(parent, p + Vector3(0, 0.55, 0), Vector3(0.14, 1.1, 0.14), col, false)
-		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.96, 0.98, 1.0), false)
+		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.74, 0.76, 0.8), false)
 		snow.rotation.y = yaw
 	for hgt in [0.45, 0.85]:
 		var r := box(parent, (a + b) * 0.5 + Vector3(0, hgt, 0), Vector3(0.07, 0.09, len), col, false)
@@ -538,7 +664,7 @@ static func snow_pile(parent: Node, pos: Vector3, radius: float, height: float) 
 	sm.radial_segments = 10
 	sm.rings = 5
 	mi.mesh = sm
-	mi.material_override = mat(Color(0.96, 0.98, 1.0), 0.85)
+	mi.material_override = mat(Color(0.74, 0.76, 0.8), 0.85)
 	mi.position = pos + Vector3(0, height * 0.25, 0)
 	mi.scale = Vector3(1.0, height / (radius * 2.0) * 1.6, 1.0)
 	parent.add_child(mi)
@@ -562,7 +688,7 @@ static func barrel(parent: Node, pos: Vector3, col: Color = Color(0.42, 0.3, 0.2
 static func crate(parent: Node, pos: Vector3, size: float = 0.7, yaw: float = 0.0) -> void:
 	var b := box(parent, pos + Vector3(0, size * 0.5, 0), Vector3(size, size, size), Color(0.52, 0.4, 0.24))
 	b.rotation.y = yaw
-	var top := box(parent, pos + Vector3(0, size + 0.03, 0), Vector3(size * 0.95, 0.06, size * 0.95), Color(0.95, 0.97, 1.0), false)
+	var top := box(parent, pos + Vector3(0, size + 0.03, 0), Vector3(size * 0.95, 0.06, size * 0.95), Color(0.74, 0.76, 0.8), false)
 	top.rotation.y = yaw
 
 ## A stack of cut logs lying side by side in rows (a woodpile). Axis runs along `yaw`.
@@ -576,7 +702,7 @@ static func log_stack(parent: Node, pos: Vector3, yaw: float, length: float, row
 		for k in n:
 			var x := (k - (n - 1) * 0.5) * 0.36
 			cyl(root, Vector3(x, 0.17 + r * 0.31, 0), 0.17, length, Color(0.42, 0.28, 0.16) * (0.9 + 0.1 * float((k + r) % 3)), Vector3(90, 0, 0), -1.0, 7)
-	box(root, Vector3(0, rows * 0.31 + 0.13, 0), Vector3(width * 0.36, 0.1, length), Color(0.95, 0.97, 1.0), false)
+	box(root, Vector3(0, rows * 0.31 + 0.13, 0), Vector3(width * 0.36, 0.1, length), Color(0.74, 0.76, 0.8), false)
 	box(root, Vector3(0, rows * 0.15, 0), Vector3(width * 0.36, rows * 0.31, length), Color.WHITE, true, false)
 
 static func trash_bag(parent: Node, pos: Vector3) -> void:
@@ -696,8 +822,8 @@ static func pickup(parent: Node, pos: Vector3, yaw: float, col: Color) -> Node3D
 	var body := box(root, Vector3(0, 0.85, 0), Vector3(1.9, 0.8, 4.6), col)
 	box(root, Vector3(0, 1.55, 0.7), Vector3(1.8, 0.85, 1.7), col.lightened(0.05))
 	box(root, Vector3(0, 1.57, 1.57), Vector3(1.6, 0.55, 0.05), Color(0.35, 0.45, 0.55), false)
-	box(root, Vector3(0, 1.96, 0.7), Vector3(1.85, 0.1, 1.75), Color(0.95, 0.97, 1.0), false)
-	box(root, Vector3(0, 1.3, -1.5), Vector3(1.7, 0.1, 1.9), Color(0.95, 0.97, 1.0), false)
+	box(root, Vector3(0, 1.96, 0.7), Vector3(1.85, 0.1, 1.75), Color(0.74, 0.76, 0.8), false)
+	box(root, Vector3(0, 1.3, -1.5), Vector3(1.7, 0.1, 1.9), Color(0.74, 0.76, 0.8), false)
 	for sx in [-0.95, 0.95]:
 		for sz in [-1.4, 1.5]:
 			cyl(root, Vector3(sx, 0.4, sz), 0.4, 0.28, Color(0.08, 0.08, 0.09), Vector3(0, 0, 90))

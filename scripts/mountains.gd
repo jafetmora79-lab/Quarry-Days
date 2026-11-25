@@ -362,8 +362,8 @@ static func apply_light(root: Node3D, horizon: Color, top: Color, storm: float) 
 	for m: ShaderMaterial in mats:
 		m.set_shader_parameter("fog_density", fog_d)
 		m.set_shader_parameter("fog_color", fog_c)
-		m.set_shader_parameter("fog_cap", lerpf(0.3 if m == mats[mats.size() - 1] else 0.45, 1.0, storm))         ## the peaks keep more contrast than the foothills and forest in front of them
+		m.set_shader_parameter("fog_cap", lerpf(0.2 if m == mats[mats.size() - 1] else 0.3, 1.0, storm))         ## the peaks keep more contrast than the foothills and forest in front of them
 		m.set_shader_parameter("haze_color", hz)
 		m.set_shader_parameter("haze_near", lerpf(1100.0, 80.0, storm))
 		m.set_shader_parameter("haze_far", lerpf(5200.0, 700.0, storm))
-		m.set_shader_parameter("haze_max", lerpf(0.5, 1.0, storm))
+		m.set_shader_parameter("haze_max", lerpf(0.3, 1.0, storm))

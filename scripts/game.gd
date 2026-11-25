@@ -304,7 +304,7 @@ func _build_terrain() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	terrain_h = hs
 	terrain_n = n
-	var snow := Color(0.66, 0.67, 0.7)                      ## the pixel snow texture carries the variation; the vertices only say rock or snow
+	var snow := Color(0.58, 0.59, 0.62)                      ## the pixel snow texture (mean ~0.77) carries the variation, so the surface lands near 0.63, not paper white; the vertices only say rock or snow
 	var rock := Color(0.36, 0.34, 0.33)
 	var nrm: Array[Vector3] = []
 	var col: Array[Color] = []
@@ -345,7 +345,7 @@ func _build_terrain() -> void:
 		m.albedo_texture = snow_tex
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		m.uv1_triplanar = true
-		m.uv1_scale = Vector3(0.05, 0.05, 0.05)            ## 128 pixels over about 20 m: chunky pixels, about 16 cm each
+		m.uv1_scale = Vector3(0.09, 0.09, 0.09)            ## 128 pixels over about 11 m: chunky pixels, about 9 cm each: clearly readable at walking distance
 	mi.material_override = m
 	add_child(mi)
 	var body := StaticBody3D.new()
@@ -366,14 +366,17 @@ func _road_strip(pts: Array[Vector2], w: float, mat: StandardMaterial3D) -> void
 		for k in cnt:
 			samples.append(pts[i] + seg * (float(k) / float(cnt)))
 	samples.append(pts[pts.size() - 1])
+	var en := FastNoiseLite.new()
+	en.seed = 57
+	en.frequency = 0.23
 	for i in samples.size():
 		var prev := samples[maxi(i - 1, 0)]
 		var next := samples[mini(i + 1, samples.size() - 1)]
 		var dir := (next - prev).normalized()
 		var perp := Vector2(-dir.y, dir.x)
 		var c := samples[i]
-		var l := c + perp * w
-		var r := c - perp * w
+		var l := c + perp * (w * (0.9 + 0.1 * en.get_noise_2d(c.x, c.y)))          ## the road's edge wanders a little on each side
+		var r := c - perp * (w * (0.9 + 0.1 * en.get_noise_2d(c.x + 311.0, c.y)))
 		left.append(Vector3(l.x, ground_at(l.x, l.y) + 0.12, l.y))
 		right.append(Vector3(r.x, ground_at(r.x, r.y) + 0.12, r.y))
 	st.set_normal(Vector3.UP)
@@ -387,9 +390,17 @@ func _road_strip(pts: Array[Vector2], w: float, mat: StandardMaterial3D) -> void
 
 func _build_roads() -> void:
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.5, 0.46, 0.44)
+	mat.albedo_color = Color(0.95, 0.93, 0.92)
 	mat.roughness = 1.0
+	mat.metallic_specular = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var road_tex := load("res://assets/textures/T_road_pixel.png") as Texture2D        ## compacted, trodden snow in the same pixel style as the ground
+	if road_tex != null:
+		mat.albedo_texture = road_tex
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.12, 0.12, 0.12)
 	_road_strip(ROAD, 3.4, mat)
 	_road_strip(loop_world, 4.2, mat)
 	_road_strip(SOUTH, 3.4, mat)
@@ -408,8 +419,8 @@ func _road_snow(pts: Array[Vector2], w: float) -> void:
 		for k in cnt:
 			samples.append(pts[i] + seg * (float(k) / float(cnt)))
 	samples.append(pts[pts.size() - 1])
-	var offs := [-1.0, -0.62, 0.0, 0.62, 1.0]               ## across the road, as a fraction of its half width
-	var base := [0.92, 0.12, 0.62, 0.12, 0.92]              ## how much snow each line carries
+	var offs := [-1.3, -1.0, -0.62, 0.0, 0.62, 1.0, 1.3]    ## across the road, as a fraction of its half width (the outer lines are the snowbank beyond the edge, fading to nothing)
+	var base := [0.0, 0.9, 0.12, 0.5, 0.12, 0.9, 0.0]      ## how much snow each line carries
 	var rows: Array = []
 	for i in samples.size():
 		var prev := samples[maxi(i - 1, 0)]
@@ -418,7 +429,8 @@ func _road_snow(pts: Array[Vector2], w: float) -> void:
 		var perp := Vector2(-dir.y, dir.x)
 		var row: Array = []
 		for j in offs.size():
-			var q := samples[i] + perp * (w * float(offs[j]))
+			var reach := 1.0 + (0.14 * gn.get_noise_2d(samples[i].x * 2.0 + 90.0, samples[i].y * 2.0) if absf(float(offs[j])) > 0.9 else 0.0)       ## irregular snowy edges
+			var q := samples[i] + perp * (w * float(offs[j]) * reach)
 			var patch := 0.55 + 0.45 * gn.get_noise_2d(q.x, q.y) * 2.0
 			var a_ := clampf(float(base[j]) * clampf(patch, 0.25, 1.0), 0.0, 0.95)
 			row.append([Vector3(q.x, ground_at(q.x, q.y) + 0.145, q.y), a_])
@@ -433,7 +445,7 @@ func _road_snow(pts: Array[Vector2], w: float) -> void:
 			var p10: Array = rows[i + 1][j]
 			var p11: Array = rows[i + 1][j + 1]
 			for v: Array in [p00, p01, p10, p01, p11, p10]:
-				st.set_color(Color(0.95, 0.97, 1.0, float(v[1])))
+				st.set_color(Color(0.62, 0.63, 0.66, float(v[1])))
 				st.add_vertex(v[0])
 	var mi := MeshInstance3D.new()
 	mi.set_meta("road_snow", true)
@@ -442,7 +454,15 @@ func _road_snow(pts: Array[Vector2], w: float) -> void:
 	m.vertex_color_use_as_albedo = true
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.roughness = 1.0
+	m.metallic_specular = 0.0
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rs_tex := load("res://assets/textures/T_snow_pixel.png") as Texture2D          ## the very same snow as the terrain, so the bank blends into it
+	if rs_tex != null:
+		m.albedo_texture = rs_tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		m.uv1_triplanar = true
+		m.uv1_world_triplanar = true
+		m.uv1_scale = Vector3(0.09, 0.09, 0.09)
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -460,8 +480,8 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_density = 0.0010                 ## almost no haze close by in clear weather (the weather raises it); distant forests soften through it
-	env.fog_sky_affect = 0.2
+	env.fog_density = 0.0007                 ## almost no haze close by in clear weather (the weather raises it); distant forests soften through it
+	env.fog_sky_affect = 0.1
 	env.glow_enabled = false                 ## glow only bloomed the snow: off, so daylight is calibrated on its own
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
@@ -473,7 +493,8 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-30, 35, 0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 75.0
-	sun.shadow_blur = 1.2
+	sun.shadow_blur = 2.6                   ## softer penumbra (a filter setting: no extra shadow cascades or maps)
+	sun.shadow_opacity = 0.72              ## shade keeps some of the sky fill instead of a hard black cut-out
 	sun.shadow_bias = 0.08
 	sun.shadow_normal_bias = 1.6
 	add_child(sun)
@@ -498,7 +519,7 @@ func _update_sky() -> void:
 	sky_mat.ground_bottom_color = top.darkened(0.4)
 	sky_mat.sun_angle_max = 22.0
 	sky_mat.sun_curve = 0.08                                ## a wide, soft glow round the sun
-	env.fog_light_color = hor.lerp(Color(0.5, 0.58, 0.68), 0.5 * (1.0 - storm) * k)      ## muted blue-grey haze, not a bright white-blue veil
+	env.fog_light_color = hor.lerp(Color(0.42, 0.5, 0.6), 0.6 * (1.0 - storm) * k)      ## muted blue-grey haze, not a bright white-blue veil
 	var amb := Color(0.21, 0.26, 0.4).lerp(Color(0.72, 0.78, 0.86), k)           ## a soft cool grey-blue sky fill: shadows are shade, not blue paint
 	amb = amb.lerp(Color(0.64, 0.66, 0.7), storm * 0.7)
 	env.ambient_light_color = amb
@@ -523,15 +544,16 @@ func _build_cabin() -> void:
 	var cx := CABIN_HALF.x
 	var cz := CABIN_HALF.y
 	Kit.box(r, Vector3(0, 0.05, 0), Vector3(cx * 2 + 0.6, 0.1, cz * 2 + 0.6), Color(0.3, 0.2, 0.12))
-	Kit.log_wall(r, Vector3(0, 0, -cz), cx * 2, true, CABIN_H)
-	Kit.log_wall(r, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H)
-	Kit.log_wall(r, Vector3(cx, 0, 0), cz * 2, false, CABIN_H)
+	var wt := Color(0.46, 0.3, 0.17)
+	Kit.log_wall(r, Vector3(0, 0, -cz), cx * 2, true, CABIN_H, 0.0, true, wt, true)
+	Kit.log_wall(r, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H, 0.0, true, wt, true)
+	Kit.log_wall(r, Vector3(cx, 0, 0), cz * 2, false, CABIN_H, 0.0, true, wt, true)
 	var door := 1.3
 	var seg := (cx * 2 - door) * 0.5
-	Kit.log_wall(r, Vector3(-(door * 0.5 + seg * 0.5), 0, cz), seg, true, CABIN_H)
-	Kit.log_wall(r, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H)
-	Kit.log_wall(r, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false)
-	Kit.roof(r, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.4, 0.27, 0.16))
+	Kit.log_wall(r, Vector3(-(door * 0.5 + seg * 0.5), 0, cz), seg, true, CABIN_H, 0.0, true, wt, true)
+	Kit.log_wall(r, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H, 0.0, true, wt, true)
+	Kit.log_wall(r, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false, wt, true)
+	Kit.roof(r, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
 	Kit.box(r, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.5, 0.24, 0.19), false)      ## brick; mortar bands and a snowy cap are added in _build_cabin_details
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
@@ -583,7 +605,7 @@ func _build_cabin() -> void:
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 2.2, cz + 0.6)
 	lamp.light_color = Color(1.0, 0.75, 0.45)
-	lamp.light_energy = 1.2
+	lamp.light_energy = 0.8
 	lamp.omni_range = 7.0
 	r.add_child(lamp)
 	var stove_model := ResourceLoader.exists("res://assets/furniture/FURN_stove.glb")
@@ -645,7 +667,7 @@ func _build_cabin_details() -> void:
 	for k in 6:
 		Kit.box(r, Vector3(-2.2, CABIN_H + 0.3 + k * 0.36, -1.7), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
 	Kit.box(r, Vector3(-2.2, CABIN_H + 2.24, -1.7), Vector3(0.78, 0.1, 0.78), Color(0.36, 0.33, 0.32), false)
-	Kit.box(r, Vector3(-2.2, CABIN_H + 2.34, -1.7), Vector3(0.72, 0.1, 0.72), Color(0.95, 0.97, 1.0), false)
+	Kit.box(r, Vector3(-2.2, CABIN_H + 2.34, -1.7), Vector3(0.72, 0.1, 0.72), Color(0.74, 0.76, 0.8), false)
 	# icicles along the front and the back eaves, uneven
 	var rng2 := RandomNumberGenerator.new()
 	rng2.seed = 11
@@ -667,22 +689,38 @@ func _build_cabin_details() -> void:
 		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.035, 0.72, 0.06), frame, false)
 		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.92, 0.035, 0.06), frame, false)
 		Kit.box(r, Vector3(wx, 1.5 - 0.45, fz + 0.04), Vector3(1.24, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
-		Kit.box(r, Vector3(wx, 1.5 - 0.41, fz + 0.04), Vector3(1.2, 0.05, 0.18), Color(0.95, 0.97, 1.0), false)
+		Kit.box(r, Vector3(wx, 1.5 - 0.41, fz + 0.04), Vector3(1.2, 0.05, 0.18), Color(0.74, 0.76, 0.8), false)
 		var spill := OmniLight3D.new()
 		spill.position = Vector3(wx, 1.3, cz + 1.4)
 		spill.light_color = Color(1.0, 0.68, 0.38)
-		spill.light_energy = 0.75
+		spill.light_energy = 0.55
 		spill.omni_range = 5.5
 		spill.shadow_enabled = false
 		r.add_child(spill)
+	# window shutters in a muted weathered green, and a lintel board over each window
+	for wx2: float in [-2.0, 2.0]:
+		for sx2: float in [-0.78, 0.78]:
+			Kit.box(r, Vector3(wx2 + sx2, 1.5, cz + 0.13), Vector3(0.36, 0.82, 0.05), Color(0.22, 0.3, 0.27), false)
+		Kit.box(r, Vector3(wx2, 1.5 + 0.5, cz + 0.12), Vector3(1.4, 0.1, 0.1), Color(0.27, 0.2, 0.15), false)
+	# a stone plinth under the logs, a ridge board and the eave fascia boards: the roof and the foundation read as built, not stacked
+	var stone := Color(0.34, 0.34, 0.35)
+	var cxh := CABIN_HALF.x
+	Kit.box(r, Vector3(0, 0.12, cz + 0.2), Vector3(cxh * 2 + 0.7, 0.24, 0.3), stone, false)
+	Kit.box(r, Vector3(0, 0.12, -cz - 0.2), Vector3(cxh * 2 + 0.7, 0.24, 0.3), stone, false)
+	Kit.box(r, Vector3(-cxh - 0.2, 0.12, 0), Vector3(0.3, 0.24, cz * 2 + 0.7), stone, false)
+	Kit.box(r, Vector3(cxh + 0.2, 0.12, 0), Vector3(0.3, 0.24, cz * 2 + 0.7), stone, false)
+	var rise := tan(deg_to_rad(24.0)) * (cz + 0.5)
+	Kit.box(r, Vector3(0, CABIN_H + rise + 0.2, 0), Vector3(cxh * 2 + 1.0, 0.14, 0.2), Color(0.24, 0.18, 0.13), false)
+	for fz2: float in [cz + 0.54, -cz - 0.54]:
+		Kit.box(r, Vector3(0, 2.46, fz2), Vector3(cxh * 2 + 1.0, 0.16, 0.06), Color(0.24, 0.18, 0.13), false)
 	# the door: trim round the opening, two snowy steps up to it
 	Kit.box(r, Vector3(-0.72, 1.05, cz + 0.07), Vector3(0.1, 2.15, 0.1), frame, false)
 	Kit.box(r, Vector3(0.72, 1.05, cz + 0.07), Vector3(0.1, 2.15, 0.1), frame, false)
 	Kit.box(r, Vector3(0, 2.15, cz + 0.07), Vector3(1.54, 0.1, 0.1), frame, false)
 	Kit.box(r, Vector3(0, 0.09, cz + 0.62), Vector3(1.8, 0.18, 0.8), Color(0.4, 0.27, 0.17), false)
-	Kit.box(r, Vector3(0, 0.2, cz + 0.62), Vector3(1.72, 0.05, 0.72), Color(0.95, 0.97, 1.0), false)
+	Kit.box(r, Vector3(0, 0.2, cz + 0.62), Vector3(1.72, 0.05, 0.72), Color(0.74, 0.76, 0.8), false)
 	Kit.box(r, Vector3(0, 0.045, cz + 1.25), Vector3(2.0, 0.09, 0.7), Color(0.36, 0.24, 0.15), false)
-	Kit.box(r, Vector3(0, 0.1, cz + 1.25), Vector3(1.92, 0.04, 0.62), Color(0.95, 0.97, 1.0), false)
+	Kit.box(r, Vector3(0, 0.1, cz + 1.25), Vector3(1.92, 0.04, 0.62), Color(0.74, 0.76, 0.8), false)
 	# the lantern on a bracket beside the door
 	var lx := 1.15
 	Kit.box(r, Vector3(lx, 2.2, cz + 0.2), Vector3(0.05, 0.05, 0.4), Color(0.14, 0.12, 0.1), false)
@@ -692,7 +730,7 @@ func _build_cabin_details() -> void:
 	var lan := OmniLight3D.new()
 	lan.position = Vector3(lx, 1.9, cz + 0.7)
 	lan.light_color = Color(1.0, 0.72, 0.4)
-	lan.light_energy = 1.0
+	lan.light_energy = 0.8
 	lan.omni_range = 6.5
 	lan.shadow_enabled = false
 	r.add_child(lan)
@@ -712,7 +750,17 @@ func _build_cabin_details() -> void:
 func _build_cabin_yard() -> void:
 	var r := cabin_root
 	Kit.fence_rect(r, Vector3(0, 0, 0), Vector2(26, 24), 1, 4.5)
-	Kit.box(r, Vector3(0, 0.075, 7.6), Vector3(4.6, 0.04, 9.6), Color(0.5, 0.48, 0.48), false)
+	var drive := Kit.box(r, Vector3(0, 0.075, 7.6), Vector3(4.6, 0.04, 9.6), Color(0.95, 0.93, 0.92), false)      ## compacted snow, the same texture as the roads
+	var drive_tex := load("res://assets/textures/T_road_pixel.png") as Texture2D
+	if drive_tex != null and drive.get_child_count() > 0:
+		var dm := Kit.mat(Color(0.95, 0.93, 0.92), 1.0)
+		dm.albedo_texture = drive_tex
+		dm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		dm.uv1_triplanar = true
+		dm.uv1_world_triplanar = true
+		dm.uv1_scale = Vector3(0.12, 0.12, 0.12)
+		dm.metallic_specular = 0.0
+		(drive.get_child(0) as MeshInstance3D).material_override = dm
 	# woodpile along the back fence and by the cabin wall
 	Kit.log_stack(r, Vector3(0, 0, -10.3), PI * 0.5, 9.0, 4, 6)
 	Kit.log_stack(r, Vector3(-8.2, 0, -7.6), 0.0, 3.6, 3, 4)
@@ -739,7 +787,7 @@ func _build_cabin_yard() -> void:
 	Kit.lamp_post(r, Vector3(3.2, 0, 11.3), false)
 	Kit.box(r, Vector3(-3.2, 0.6, 12.6), Vector3(0.12, 1.2, 0.12), Color(0.3, 0.2, 0.12), false)
 	Kit.box(r, Vector3(-3.2, 1.3, 12.6), Vector3(0.4, 0.3, 0.55), Color(0.2, 0.3, 0.45), false)
-	Kit.box(r, Vector3(-3.2, 1.48, 12.6), Vector3(0.44, 0.07, 0.6), Color(0.96, 0.98, 1.0), false)
+	Kit.box(r, Vector3(-3.2, 1.48, 12.6), Vector3(0.44, 0.07, 0.6), Color(0.74, 0.76, 0.8), false)
 	_build_chopping_block(Vector3(-6.5, 0, 6.5))
 
 ## The old tree stump you split firewood on: set a log upright on it, then swing the axe.
@@ -940,8 +988,9 @@ func _make_tree_meshes() -> void:
 		mm.metallic = 0.0
 		mm.metallic_specular = 0.0
 		mm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mm.albedo_color = Color(0.82, 0.86, 0.82)         ## a little darker and calmer than the painted texture: deep forest green (no blue tint: that was making the pines pale)
+		mm.albedo_color = Color(0.9, 0.92, 0.9)
 		mm = Kit.pixelate(mm, 128) as StandardMaterial3D
+		mm = Kit.grade(mm, 1.0, 1.0, 0.5, 0.74, 0.36, 0.84) as StandardMaterial3D      ## the painted texture's lime highlights become muted forest greens (hue pulled to blue-green, half the saturation, darker); the far pines read the same texture
 		mm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var tall := _meshy_pine(16.5, 0.85)
 		var young := _meshy_pine(7.5, 1.0)
@@ -1662,17 +1711,17 @@ func _dry_grass_mesh() -> ArrayMesh:
 	r.seed = 3
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var base_c := Color(0.42, 0.3, 0.16)
-	for i in 9:
-		var a := TAU * i / 9.0 + r.randf_range(-0.3, 0.3)
+	var base_c := Color(0.32, 0.26, 0.17)
+	for i in 7:
+		var a := TAU * i / 7.0 + r.randf_range(-0.3, 0.3)
 		var out := Vector3(cos(a), 0.0, sin(a))
 		var side := Vector3(-out.z, 0.0, out.x)
-		var h := r.randf_range(0.35, 0.8)
+		var h := r.randf_range(0.22, 0.55)
 		var lean := r.randf_range(0.1, 0.38)
 		var b0 := out * r.randf_range(0.0, 0.07)
 		var tip := b0 + out * lean * h + Vector3(0, h, 0)
 		var w := r.randf_range(0.028, 0.05)
-		var top_c := Color(0.82, 0.66, 0.34).lerp(Color(0.7, 0.5, 0.25), r.randf())
+		var top_c := Color(0.62, 0.55, 0.38).lerp(Color(0.5, 0.42, 0.27), r.randf())      ## dull straw and brown, not gold
 		var mid := b0 + out * lean * h * 0.4 + Vector3(0, h * 0.5, 0)
 		for tri: Array in [[b0 - side * w, b0 + side * w, mid - side * w * 0.6, base_c, base_c, base_c.lerp(top_c, 0.5)], [b0 + side * w, mid + side * w * 0.6, mid - side * w * 0.6, base_c, base_c.lerp(top_c, 0.5), base_c.lerp(top_c, 0.5)], [mid - side * w * 0.6, mid + side * w * 0.6, tip, base_c.lerp(top_c, 0.5), base_c.lerp(top_c, 0.5), top_c]]:
 			var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
@@ -1688,7 +1737,10 @@ func _build_dry_grass() -> void:
 	var gr := RandomNumberGenerator.new()
 	gr.seed = 909
 	# the yard: along the fences and the driveway edges, and scattered
-	for k in 260:
+	var gnoise := FastNoiseLite.new()
+	gnoise.seed = 41
+	gnoise.frequency = 0.07
+	for k in 190:
 		var x := gr.randf_range(-12.4, 12.4)
 		var z := gr.randf_range(-11.4, 11.4)
 		if absf(x) < 4.2 and z > -3.4 and z < 4.8:
@@ -1699,12 +1751,15 @@ func _build_dry_grass() -> void:
 		var edge := minf(12.4 - absf(x), 11.4 - absf(z))
 		if edge > 3.0 and gr.randf() < 0.45:
 			continue                                          ## thicker along the fence
-		var sc := gr.randf_range(0.8, 1.5)
-		xs.append(Transform3D(Basis(Vector3.UP, gr.randf() * TAU).scaled(Vector3(sc, sc * gr.randf_range(0.85, 1.25), sc)), Vector3(x, ground_at(x, z) - 0.03, z)))
+		var dens := gnoise.get_noise_2d(x * 3.0, z * 3.0)              ## clumps: some corners are thick, others bare
+		if dens < -0.05 and gr.randf() < 0.75:
+			continue
+		var sc := gr.randf_range(0.5, 1.15) * (0.8 + 0.5 * clampf(dens + 0.5, 0.0, 1.0))
+		xs.append(Transform3D(Basis(Vector3.UP, gr.randf() * TAU).scaled(Vector3(sc, sc * gr.randf_range(0.7, 1.3), sc)), Vector3(x, ground_at(x, z) - 0.03, z)))
 	# the open slopes within a couple of hundred metres
 	var tries := 0
 	var added := 0
-	while added < 520 and tries < 6000:
+	while added < 380 and tries < 6000:
 		tries += 1
 		var x2 := gr.randf_range(-200.0, 200.0)
 		var z2 := gr.randf_range(-170.0, 240.0)
@@ -1713,7 +1768,10 @@ func _build_dry_grass() -> void:
 			continue
 		if tree_near(p2, 2.0) and gr.randf() < 0.7:
 			continue
-		var sc2 := gr.randf_range(0.8, 1.6)
+		var dens2 := gnoise.get_noise_2d(x2, z2)
+		if dens2 < 0.0 and gr.randf() < 0.8:
+			continue
+		var sc2 := gr.randf_range(0.5, 1.2)
 		xs.append(Transform3D(Basis(Vector3.UP, gr.randf() * TAU).scaled(Vector3(sc2, sc2, sc2)), Vector3(x2, ground_at(x2, z2) - 0.03, z2)))
 		added += 1
 	var mm := MultiMesh.new()
@@ -1739,6 +1797,26 @@ func _build_dry_grass() -> void:
 var _nature: StandardMaterial3D
 
 ## The shared material of the painted rocks and shrubs (their colours are in the vertices).
+var _bank: StandardMaterial3D = null
+
+## The ploughed snow heaped along the roads: the very same pixel snow as the ground (triplanar in world space), matte, not the lifted rock material.
+func _bank_mat() -> StandardMaterial3D:
+	if _bank == null:
+		_bank = StandardMaterial3D.new()
+		_bank.vertex_color_use_as_albedo = true
+		_bank.roughness = 1.0
+		_bank.metallic_specular = 0.0
+		_bank.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bank.albedo_color = Color(0.7, 0.71, 0.74)
+		var tex := load("res://assets/textures/T_snow_pixel.png") as Texture2D
+		if tex != null:
+			_bank.albedo_texture = tex
+			_bank.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+			_bank.uv1_triplanar = true
+			_bank.uv1_world_triplanar = true
+			_bank.uv1_scale = Vector3(0.09, 0.09, 0.09)
+	return _bank
+
 func _nature_mat() -> StandardMaterial3D:
 	if _nature == null:
 		_nature = StandardMaterial3D.new()
@@ -1756,7 +1834,7 @@ func _build_town_streets() -> void:
 	gn.frequency = 0.07
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var white := Color(0.97, 0.98, 1.0)
+	var white := Color(0.74, 0.76, 0.8)
 	var blue := Color(0.8, 0.87, 0.97)
 	var lamps := 0
 	for pts: Array[Vector2] in [loop_world, SOUTH]:
@@ -1832,7 +1910,7 @@ func _build_town_streets() -> void:
 	var bank := MeshInstance3D.new()
 	bank.name = "TownBanks"
 	bank.mesh = st.commit()
-	bank.material_override = _nature_mat()
+	bank.material_override = _bank_mat()
 	bank.set_meta("lamps", lamps)
 	add_child(bank)
 
@@ -1846,7 +1924,7 @@ func _build_road_details() -> void:
 	var half := 2.3
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var white := Color(0.97, 0.98, 1.0)
+	var white := Color(0.74, 0.76, 0.8)
 	var blue := Color(0.8, 0.87, 0.97)
 	for sgn: float in [-1.0, 1.0]:
 		var prev: Array = []
@@ -1893,7 +1971,7 @@ func _build_road_details() -> void:
 	var bank := MeshInstance3D.new()
 	bank.name = "SnowBanks"
 	bank.mesh = st.commit()
-	bank.material_override = _nature_mat()
+	bank.material_override = _bank_mat()
 	add_child(bank)
 	# reflector posts
 	var wood := Color(0.36, 0.25, 0.16)
@@ -1970,7 +2048,7 @@ func _build_road_details() -> void:
 			dia.rotation_degrees.z = 45.0
 			var arrow := Kit.box(sign_root, Vector3(0, 2.1, 0.1), Vector3(0.1, 0.42, 0.02), Color(0.1, 0.1, 0.1), false)
 			arrow.rotation_degrees.z = -35.0 if ta.angle_to(tb) > 0.0 else 35.0
-			Kit.box(sign_root, Vector3(0, 2.48, 0.07), Vector3(0.42, 0.06, 0.05), Color(0.97, 0.98, 1.0), false)
+			Kit.box(sign_root, Vector3(0, 2.48, 0.07), Vector3(0.42, 0.06, 0.05), Color(0.74, 0.76, 0.8), false)
 		s_w += 6.0
 
 ## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
@@ -2968,13 +3046,13 @@ func _apply_furniture() -> void:
 				for sx in [-px - 0.4, px + 0.4]:
 					Kit.box(n, Vector3(sx, 1.4, CABIN_HALF.y + 2.7), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 				Kit.box(n, Vector3(0, 2.75, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.15, 3.0), Color(0.3, 0.2, 0.12), false)
-				Kit.box(n, Vector3(0, 2.92, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.18, 3.0), Color(0.95, 0.97, 1.0), false)
+				Kit.box(n, Vector3(0, 2.92, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.18, 3.0), Color(0.74, 0.76, 0.8), false)
 				Kit.log_stack(n, Vector3(-5.3, 0, -0.4), 0.0, 3.0, 4, 5)
 				for cx2 in [-6.4, -4.2]:
 					for cz2 in [-1.9, 1.1]:
 						Kit.box(n, Vector3(cx2, 1.1, cz2), Vector3(0.16, 2.2, 0.16), Color(0.35, 0.24, 0.15), false)
 				Kit.box(n, Vector3(-5.3, 2.28, -0.4), Vector3(2.7, 0.12, 3.6), Color(0.3, 0.2, 0.12), false)
-				Kit.box(n, Vector3(-5.3, 2.42, -0.4), Vector3(2.8, 0.16, 3.7), Color(0.95, 0.97, 1.0), false)
+				Kit.box(n, Vector3(-5.3, 2.42, -0.4), Vector3(2.8, 0.16, 3.7), Color(0.74, 0.76, 0.8), false)
 			"windows":
 				for wx in [CABIN_HALF.x + 0.12, -CABIN_HALF.x - 0.12]:
 					var w := Node3D.new()
@@ -3403,7 +3481,7 @@ func _update_weather(delta: float) -> void:
 	var target := Weather.intensity(weather_kind, minute, day)
 	storm = move_toward(storm, target, delta * 0.12)
 	s.outside_cold = s.base_cold() * Weather.cold_factor(weather_kind, storm)
-	env.fog_density = 0.0010 + 0.058 * storm * storm
+	env.fog_density = 0.0007 + 0.058 * storm * storm
 	storm_snow.emitting = storm > 0.45
 	## what you can see of the weather: no flakes at all on a clear day, a light fall, a heavy straight fall, a gusting wind, a wind-driven white-out
 	var blizz := clampf((storm - 0.55) / 0.45, 0.0, 1.0)

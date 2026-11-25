@@ -104,6 +104,9 @@ static func _try_add(mi: MeshInstance3D, inv: Transform3D, cell: float, groups: 
 		var col: Color = sm.albedo_color
 		if use_vc and i < cols.size():
 			col = Color(cols[i].r * sm.albedo_color.r, cols[i].g * sm.albedo_color.g, cols[i].b * sm.albedo_color.b, 1.0)
+			var hi := maxf(col.r, maxf(col.g, col.b))
+			if hi > 0.8 and hi - minf(col.r, minf(col.g, col.b)) < 0.14:
+				col = Color(col.r * 0.74, col.g * 0.74, col.b * 0.74, 1.0)      ## painted-in snow on imported models (logs, props) is paper white: bring it down to the ground snow's level
 		else:
 			col.a = 1.0
 		gc.append(col)

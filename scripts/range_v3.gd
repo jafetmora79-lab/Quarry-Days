@@ -268,9 +268,9 @@ func _terrain_colour(h: float, slope: float, mid: Vector3) -> Color:
 	var rel := h - y0
 	var forest := _lin(Color(0.62, 0.69, 0.68))
 	var forest_b := _lin(Color(0.56, 0.64, 0.62))
-	var rock := _lin(Color(0.46, 0.49, 0.54))
-	var rock_b := _lin(Color(0.55, 0.57, 0.6))
-	var snow := _lin(Color(0.86, 0.89, 0.93))
+	var rock := _lin(Color(0.36, 0.39, 0.44))
+	var rock_b := _lin(Color(0.46, 0.48, 0.52))
+	var snow := _lin(Color(0.78, 0.8, 0.84))
 	var n := noise.get_noise_2d(mid.x * 2.3, mid.z * 2.3) * 0.5 + 0.5
 	var col := forest.lerp(forest_b, n)
 	var line := 210.0 + 60.0 * (noise.get_noise_2d(mid.x * 0.7, mid.z * 0.7))

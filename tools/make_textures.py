@@ -26,37 +26,59 @@ def blocky(n, res, cells, rng):
     return np.kron(low, np.ones((k, k)))
 
 def snow(n=128):
-    base = np.array([0.93, 0.935, 0.945])
+    base = np.array([0.80, 0.805, 0.82])      # a mid snow white, not paper: the sun and sky lift it, they should not have to be fought
     img = np.ones((n, n, 3)) * base
     # three tones of snow in blocky patches: loose bright snow, normal, and light grey compacted snow
     broad = blocky(n, 32, 4, rng) * 0.6 + blocky(n, 32, 8, rng) * 0.4
     tone = np.digitize(broad, [0.38, 0.62])            # 0 compact, 1 normal, 2 loose
-    mult = np.array([[0.865, 0.875, 0.895], [0.955, 0.958, 0.965], [1.03, 1.03, 1.03]])
+    mult = np.array([[0.84, 0.87, 0.94], [0.97, 0.975, 0.985], [1.10, 1.10, 1.09]])      # compacted snow is cooler and darker, loose snow lighter
     img *= mult[tone]
     # small irregular clusters of single pixels, lighter and darker
     for _ in range(520):
         x, y = rng.integers(0, n, 2)
         w, h = rng.integers(1, 4, 2)
-        k = 1.0 + rng.choice([-1, 1]) * rng.uniform(0.03, 0.065)
+        k = 1.0 + rng.choice([-1, 1]) * rng.uniform(0.06, 0.13)
         for dx in range(w):
             for dy in range(h):
                 if rng.random() < 0.7:
                     img[(y + dy) % n, (x + dx) % n] *= k
     # a few darker specks of grit (never black marks)
-    for _ in range(50):
+    for _ in range(90):
         x, y = rng.integers(0, n, 2)
-        img[y, x] *= 0.86
+        img[y, x] *= 0.72
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
-def bark(n=64):
+def road(n=128):
+    """Compacted snow on a track: mid grey-white with cooler packed patches, warm brown-grey slush, grit and a few bright flecks."""
+    img = np.ones((n, n, 3)) * np.array([0.66, 0.66, 0.675])
+    broad = blocky(n, 32, 4, rng) * 0.6 + blocky(n, 32, 8, rng) * 0.4
+    tone = np.digitize(broad, [0.34, 0.66])
+    mult = np.array([[0.80, 0.78, 0.78], [1.0, 1.0, 1.0], [1.12, 1.12, 1.13]])
+    img *= mult[tone]
+    slush = blocky(n, 64, 6, rng) > 0.72
+    img[slush] *= np.array([0.9, 0.84, 0.78])
+    for _ in range(420):
+        x, y = rng.integers(0, n, 2)
+        w, h = rng.integers(1, 4, 2)
+        k = 1.0 + rng.choice([-1, 1]) * rng.uniform(0.06, 0.14)
+        for dx in range(w):
+            for dy in range(h):
+                if rng.random() < 0.7:
+                    img[(y + dy) % n, (x + dx) % n] *= k
+    for _ in range(120):
+        x, y = rng.integers(0, n, 2)
+        img[y, x] *= 0.8
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
+def bark(n=64, base=(0.50, 0.35, 0.22), dark=(0.30, 0.20, 0.13), light=(0.66, 0.50, 0.34)):
     """Pixel-art pine bark: long vertical furrows (dark), flat plates between them (mid brown) and a few lighter ridges, wrapping seamlessly."""
     cols = n // 4
     x = np.arange(n)
     # furrow lines: a wobbling vertical line every few pixels
     img = np.zeros((n, n, 3))
-    base = np.array([0.50, 0.35, 0.22])
-    dark = np.array([0.30, 0.20, 0.13])
-    light = np.array([0.66, 0.50, 0.34])
+    base = np.array(base)
+    dark = np.array(dark)
+    light = np.array(light)
     phase = rng.random(cols) * 6.28
     wob = tiled_noise(n, 8, rng)
     for xx in range(n):
@@ -80,6 +102,30 @@ def bark(n=64):
             img[y0 % n, (x0 + dx) % n] *= 0.7
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
+def shingles(n=64):
+    """Weathered roof shakes: rows of boards with staggered joints, grey-brown, dark gaps, wrapping seamlessly."""
+    img = np.zeros((n, n, 3))
+    base = np.array([0.34, 0.28, 0.23])
+    row_h = 8
+    for ry in range(n // row_h):
+        off = int(rng.integers(0, 8))
+        tone = rng.uniform(0.86, 1.1)
+        for xx in range(n):
+            seg = (xx + off) // 8
+            k = tone * (0.9 + 0.1 * ((seg * 7 + ry * 3) % 5) / 4.0)
+            for yy in range(row_h):
+                col = base * k * (0.8 + 0.2 * yy / (row_h - 1))
+                if (xx + off) % 8 == 0:
+                    col = base * 0.45
+                if yy == 0:
+                    col = col * 0.6
+                img[ry * row_h + yy, xx] = col
+    img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.16)
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
 Image.fromarray(bark(64), "RGB").save(os.path.join(OUT, "T_bark_pixel.png"))
 Image.fromarray(snow(128), "RGB").save(os.path.join(OUT, "T_snow_pixel.png"))
+Image.fromarray(road(128), "RGB").save(os.path.join(OUT, "T_road_pixel.png"))
+Image.fromarray(bark(64, base=(0.72, 0.6, 0.47), dark=(0.45, 0.37, 0.29), light=(0.86, 0.75, 0.6)), "RGB").save(os.path.join(OUT, "T_log_weathered_pixel.png"))
+Image.fromarray(shingles(64), "RGB").save(os.path.join(OUT, "T_shingle_pixel.png"))
 print("ok")

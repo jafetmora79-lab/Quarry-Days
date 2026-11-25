@@ -77,6 +77,7 @@ func _build_axe() -> Node3D:
 		pivot.add_child(model)
 		pivot.rotation_degrees = Vector3(0, 0, -6)
 		Kit.pixelate_node(model, 256)                          ## crisp pixels, matte steel, wool and leather
+		Kit.grade_node(model, 0.78, 0.9)                              ## the plaid, leather and steel share the environment's muted palette
 		return pivot
 	var root := Node3D.new()
 	root.position = Vector3(0.32, -0.34, -0.55)

@@ -39,21 +39,28 @@ func _unshaded(color: Color) -> StandardMaterial3D:
 
 # ---- clouds -------------------------------------------------------------------------------------------------------------------
 
-## One cloud: a cluster of flattened low-poly puffs, white on top and blue-grey underneath.
+## One cloud: a long, low bank of lumpy puffs with a flat grey-blue base, brighter on top and in the middle, not a heap of white balls. The puffs are noise-displaced so no two look alike.
 func _cloud_mesh(seed_v: int) -> ArrayMesh:
 	var r := RandomNumberGenerator.new()
 	r.seed = seed_v
+	var nz := FastNoiseLite.new()
+	nz.seed = seed_v
+	nz.frequency = 1.3
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var top := Color(1.0, 1.0, 1.0)
-	var under := Color(0.62, 0.7, 0.84)
-	var puffs := r.randi_range(6, 10)
+	var top := Color(0.93, 0.95, 0.98)
+	var under := Color(0.6, 0.67, 0.77)
+	var puffs := r.randi_range(11, 17)
+	var length := r.randf_range(110.0, 190.0)
+	var bend := r.randf_range(-30.0, 30.0)
 	for p in puffs:
-		var centre := Vector3(r.randf_range(-130.0, 130.0), r.randf_range(-6.0, 14.0), r.randf_range(-50.0, 50.0))
-		var rad := r.randf_range(38.0, 76.0) * (1.25 - absf(centre.x) / 260.0)
+		var u := r.randf_range(-1.0, 1.0)
+		var mid := 1.0 - absf(u)                                   ## biggest and tallest in the middle of the bank
+		var centre := Vector3(u * length, r.randf_range(-3.0, 5.0) + mid * 7.0, bend * u * u + r.randf_range(-16.0, 16.0))
+		var rad := r.randf_range(15.0, 32.0) * (0.55 + 0.7 * mid)
 		var sm := SphereMesh.new()
-		sm.radial_segments = 7
-		sm.rings = 4
+		sm.radial_segments = 10
+		sm.rings = 5
 		sm.radius = 1.0
 		sm.height = 2.0
 		var arr := sm.get_mesh_arrays()
@@ -62,9 +69,11 @@ func _cloud_mesh(seed_v: int) -> ArrayMesh:
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		for i in idx:
 			var v := verts[i]
-			var c := under.lerp(top, smoothstep(-0.35, 0.75, norms[i].y))
+			v *= 1.0 + 0.22 * nz.get_noise_3dv(v * 1.7 + centre * 0.05)
+			v.y = maxf(v.y, -0.3)                                      ## a flat base
+			var c := under.lerp(top, smoothstep(-0.3, 0.7, norms[i].y))
 			st.set_color(c)
-			st.add_vertex(centre + Vector3(v.x * rad, v.y * rad * 0.42, v.z * rad * 0.8))
+			st.add_vertex(centre + Vector3(v.x * rad, v.y * rad * 0.5, v.z * rad * 0.85))
 	return st.commit()
 
 func _build_clouds() -> void:
@@ -86,7 +95,7 @@ func _build_clouds() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var ang := (float(i) + r.randf_range(-0.4, 0.4)) / CLOUD_COUNT * TAU
 		var dist := r.randf_range(900.0, 2700.0)
-		var sc := r.randf_range(1.3, 2.8)
+		var sc := r.randf_range(0.8, 1.7)
 		mi.position = Vector3(sin(ang) * dist, r.randf_range(680.0, 1050.0), -cos(ang) * dist)
 		mi.rotation.y = r.randf() * TAU
 		mi.scale = Vector3(sc, sc * r.randf_range(0.8, 1.2), sc)
@@ -188,7 +197,7 @@ func update(delta: float) -> void:
 	clouds.rotation.y = drift
 	# the colour of the clouds: white by day, pink at dusk and dawn, dark blue at night, grey in a storm
 	var dusk := clampf(1.0 - absf(day - 0.12) / 0.2, 0.0, 1.0) if day < 0.35 else 0.0
-	var tint := Color(0.1, 0.13, 0.26).lerp(Color(1.0, 1.0, 1.0), k)
+	var tint := Color(0.1, 0.13, 0.26).lerp(Color(0.95, 0.96, 0.98), k)
 	tint = tint.lerp(Color(1.0, 0.72, 0.62), dusk * 0.55 * (1.0 - night))
 	tint = tint.lerp(Color(0.74, 0.76, 0.8) * (0.2 + 0.8 * k), clampf(storm * 1.2 + (0.35 if g.weather_kind in ["heavy", "blizzard"] else 0.0), 0.0, 0.9))
 	cloud_mat.albedo_color = tint

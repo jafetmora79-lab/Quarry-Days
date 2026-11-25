@@ -65,3 +65,18 @@ forest; the pixel textures themselves cost nothing).
 The Meshy textures arrive at 1024 px or more but are used at 64 to 256 px, so their `.import` files carry `process/size_limit=256` (this cut the playtest zip from 103 MB to 58 MB,
 under GitHub's 100 MB file limit). The `.import` files are git-ignored, so after a fresh checkout set that option again (Import dock, Max Size 256) for `assets/furniture`,
 `assets/forest_floor`, `assets/tools`, `assets/mountains/MTN_meshy_range_0.png` and `assets/world/TREE_meshy_pine_0.png` before building a release.
+
+## Art Direction Polish V4
+
+Goal: cozy, semi-realistic low-poly with pixel textures and natural colours; materials corrected one by one (no global darkening).
+
+- Snow: `T_snow_pixel.png` regenerated with real contrast (mean ~0.77, tones from cool compacted to loose); terrain vertex snow 0.58, so lit snow lands near 215/255 instead of clipping; world-space triplanar at 0.09 (about 9 cm pixels). Ploughed banks (`_bank_mat`), the road-snow overlay, cabin roof snow and the painted-in snow on batched imported models (`StaticBatcher`, x0.74) use the same snow level.
+- Pines: `Kit.grade` recolours the Meshy pine texture (green hue pulled to 0.36, half saturation, 0.74 value, snow x0.84); `_pine_palette` reads the graded texture so the far copies match.
+- Mountains: `mountain_tex.gdshader` pushes exposed rock to slate (`rock_contrast`) and caps snow glare; foothill rock/snow colours separated. Haze: fog density 0.0007, `fog_cap` 0.2 (peaks) / 0.3 (foothills), `haze_max` 0.3 in clear weather (storms still go to 1.0).
+- Shadows: `shadow_blur` 2.6 and `shadow_opacity` 0.72 (filter settings only, no extra cascades).
+- Roads: `T_road_pixel.png` compacted snow (triplanar, world space), wandering edges, a feathered snowbank beyond the edge; the cabin driveway uses it. Clearing mechanics untouched.
+- Clouds: long low lumpy banks with a flat grey-blue base, smaller than before.
+- Cabin: one textured mesh per log wall (`Kit.log_wall(... textured)`, `T_log_weathered_pixel.png`), shingle roof (`T_shingle_pixel.png`) under pixel snow, stone plinth, ridge board, eave fascia, window lintels and muted-green shutters; windows glow 0.9 (amber 1.0, 0.64, 0.3), lamps 0.55-0.8. Collision, interior and the six upgrade stages are unchanged.
+- Dry grass: shorter, duller straw, 7 blades per tuft, noise-driven clumping (fewer tufts, varied height).
+- Axe and arms: `Kit.grade_node(model, 0.78, 0.9)`.
+
