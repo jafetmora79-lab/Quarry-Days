@@ -137,6 +137,7 @@ func _ready() -> void:
 	add_child(mountains)
 	_update_sky()
 	_build_scatter()
+	_build_road_details()
 	_build_dry_grass()
 	_build_town_vegetation()
 	_build_road_blocks()
@@ -974,11 +975,16 @@ func _set_tree(i: int, t: Transform3D) -> void:
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:
 	var specs := [
-		["res://assets/world/WLD_QD_bush.glb", 420, 1.0, 1.7],
+		["res://assets/nature/BUSH_evergreen.glb", 150, 0.9, 1.6],
+		["res://assets/nature/BUSH_berry.glb", 60, 0.9, 1.4],
+		["res://assets/nature/BUSH_twig.glb", 110, 0.9, 1.5],
+		["res://assets/nature/BUSH_juniper.glb", 100, 0.9, 1.6],
 		["res://assets/world/WLD_QD_fern.glb", 250, 0.9, 1.4],
 		["res://assets/world/WLD_QD_grass.glb", 500, 0.9, 1.5],
-		["res://assets/world/WLD_QD_mossy_stone.glb", 280, 1.2, 2.6],
-		["res://assets/world/WLD_QD_field_stone.glb", 220, 1.2, 2.4],
+		["res://assets/nature/ROCK_a.glb", 100, 0.7, 2.0],
+		["res://assets/nature/ROCK_b.glb", 90, 0.8, 2.2],
+		["res://assets/nature/ROCK_c.glb", 90, 0.7, 1.8],
+		["res://assets/nature/ROCK_d.glb", 80, 0.9, 2.4],
 		["res://assets/world/WLD_QD_stump.glb", 150, 1.0, 1.6],
 		["res://assets/world/WLD_QD_log.glb", 90, 1.2, 1.8],
 	]
@@ -1012,6 +1018,8 @@ func _build_scatter() -> void:
 		mmi.multimesh = mm
 		mmi.visibility_range_end = 130.0
 		mmi.visibility_range_end_margin = 20.0
+		if String(spec[0]).contains("/nature/"):
+			mmi.material_override = _nature_mat()
 		add_child(mmi)
 
 ## Tufts of dry golden grass standing up through the snow: round the cabin yard (thick along the fences and the driveway), and thinner across the open slopes nearby.
@@ -1094,14 +1102,162 @@ func _build_dry_grass() -> void:
 	mmi.visibility_range_end_margin = 20.0
 	add_child(mmi)
 
+var _nature: StandardMaterial3D
+
+## The shared material of the painted rocks and shrubs (their colours are in the vertices).
+func _nature_mat() -> StandardMaterial3D:
+	if _nature == null:
+		_nature = StandardMaterial3D.new()
+		_nature.vertex_color_use_as_albedo = true
+		_nature.roughness = 0.95
+		_nature.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _nature
+
+## Snow banks along both sides of the cabin road (heaped by the ploughs, uneven, with gaps), reflector posts every few metres (white on the left, red on the right) and a
+## yellow warning sign before each sharp bend.
+func _build_road_details() -> void:
+	var len_total := road_length()
+	var gn := FastNoiseLite.new()
+	gn.seed = 61
+	gn.frequency = 0.09
+	var half := 2.3
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white := Color(0.97, 0.98, 1.0)
+	var blue := Color(0.8, 0.87, 0.97)
+	for sgn: float in [-1.0, 1.0]:
+		var prev: Array = []
+		var s_d := 0.0
+		while s_d < len_total:
+			var rp := road_point(s_d)
+			var pos: Vector2 = rp["pos"]
+			var tg: Vector2 = rp["tan"]
+			var nr := Vector2(-tg.y, tg.x) * sgn
+			var amp := gn.get_noise_1d(s_d * 1.0 + sgn * 100.0)
+			if amp < -0.45 or road_distance(pos) > 3.0:         ## gaps where the plough left the verge bare
+				prev = []
+				s_d += 3.0
+				continue
+			var hgt := 0.35 + 0.32 * (amp + 1.0) * 0.5 + 0.12 * gn.get_noise_1d(s_d * 3.0)
+			var c0 := pos + nr * (half + 0.15)
+			var c1 := pos + nr * (half + 0.85)
+			var c2 := pos + nr * (half + 1.7)
+			var row := [Vector3(c0.x, ground_at(c0.x, c0.y) + 0.02, c0.y), Vector3(c1.x, ground_at(c1.x, c1.y) + hgt, c1.y), Vector3(c2.x, ground_at(c2.x, c2.y) - 0.05, c2.y)]
+			if prev.size() == 3:
+				for k in 2:
+					var a: Vector3 = prev[k]
+					var b: Vector3 = prev[k + 1]
+					var c: Vector3 = row[k]
+					var d: Vector3 = row[k + 1]
+					var col_a := blue if k == 0 else white
+					var col_b := white if k == 0 else blue
+					for tri: Array in [[a, c, b, col_a, col_a, col_b], [b, c, d, col_b, col_a, col_b]]:
+						var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
+						if n.y < 0.0:
+							n = -n
+							var t1: Vector3 = tri[1]
+							tri[1] = tri[2]
+							tri[2] = t1
+							var t2: Color = tri[4]
+							tri[4] = tri[5]
+							tri[5] = t2
+						for j in 3:
+							st.set_normal(n)
+							st.set_color(tri[3 + j])
+							st.add_vertex(tri[j])
+			prev = row
+			s_d += 3.0
+	var bank := MeshInstance3D.new()
+	bank.name = "SnowBanks"
+	bank.mesh = st.commit()
+	bank.material_override = _nature_mat()
+	add_child(bank)
+	# reflector posts
+	var wood := Color(0.36, 0.25, 0.16)
+	var pm := BoxMesh.new()
+	pm.size = Vector3(0.12, 1.3, 0.12)
+	var post_mm := MultiMesh.new()
+	post_mm.transform_format = MultiMesh.TRANSFORM_3D
+	post_mm.mesh = pm
+	var refl_mm := MultiMesh.new()
+	refl_mm.transform_format = MultiMesh.TRANSFORM_3D
+	var rq := BoxMesh.new()
+	rq.size = Vector3(0.16, 0.16, 0.03)
+	refl_mm.mesh = rq
+	var posts: Array[Transform3D] = []
+	var refl: Array[Transform3D] = []
+	var refl_col: Array[Color] = []
+	var d := 14.0
+	var side := 1.0
+	while d < len_total - 10.0:
+		var rp2 := road_point(d)
+		var pp: Vector2 = rp2["pos"]
+		var tt: Vector2 = rp2["tan"]
+		var nn := Vector2(-tt.y, tt.x) * side
+		var q := pp + nn * (half + 0.45)
+		if road_distance(pp) < 3.0:
+			var gy := ground_at(q.x, q.y)
+			var yaw := atan2(tt.x, tt.y)
+			posts.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, gy + 0.65, q.y)))
+			refl.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, gy + 1.0, q.y) - Vector3(tt.x, 0, tt.y) * 0.0 + Vector3(0, 0, 0)))
+			refl_col.append(Color(0.9, 0.12, 0.1) if side > 0.0 else Color(0.95, 0.95, 0.9))
+		side = -side
+		d += 22.0
+	post_mm.instance_count = posts.size()
+	refl_mm.use_colors = true
+	refl_mm.instance_count = refl.size()
+	for i in posts.size():
+		post_mm.set_instance_transform(i, posts[i])
+		refl_mm.set_instance_transform(i, refl[i])
+		refl_mm.set_instance_color(i, refl_col[i])
+	var pmi := MultiMeshInstance3D.new()
+	pmi.multimesh = post_mm
+	pmi.material_override = Kit.mat(wood)
+	pmi.visibility_range_end = 180.0
+	add_child(pmi)
+	var rmi := MultiMeshInstance3D.new()
+	rmi.multimesh = refl_mm
+	var rm := StandardMaterial3D.new()
+	rm.vertex_color_use_as_albedo = true
+	rm.emission_enabled = true
+	rm.emission = Color(0.6, 0.3, 0.3)
+	rm.emission_energy_multiplier = 0.25
+	rmi.material_override = rm
+	rmi.visibility_range_end = 180.0
+	add_child(rmi)
+	# warning signs before the sharp bends
+	var s_w := 20.0
+	var last_sign := -100.0
+	while s_w < len_total - 30.0:
+		var ta: Vector2 = road_point(s_w)["tan"]
+		var tb: Vector2 = road_point(s_w + 26.0)["tan"]
+		if absf(ta.angle_to(tb)) > 0.8 and s_w - last_sign > 40.0:
+			last_sign = s_w
+			var rp3 := road_point(s_w)
+			var p3: Vector2 = rp3["pos"]
+			var nrm3 := Vector2(-ta.y, ta.x) * (-1.0 if ta.angle_to(tb) > 0.0 else 1.0)
+			var sp := p3 + nrm3 * (half + 0.9)
+			var sy := ground_at(sp.x, sp.y)
+			var sign_root := Node3D.new()
+			sign_root.position = Vector3(sp.x, sy, sp.y)
+			sign_root.rotation.y = atan2(ta.x, ta.y) + PI
+			add_child(sign_root)
+			Kit.box(sign_root, Vector3(0, 1.0, 0), Vector3(0.1, 2.0, 0.1), Color(0.32, 0.32, 0.34), false)
+			var dia := Kit.box(sign_root, Vector3(0, 2.1, 0.07), Vector3(0.75, 0.75, 0.04), Color(0.95, 0.75, 0.12), false)
+			dia.rotation_degrees.z = 45.0
+			var arrow := Kit.box(sign_root, Vector3(0, 2.1, 0.1), Vector3(0.1, 0.42, 0.02), Color(0.1, 0.1, 0.1), false)
+			arrow.rotation_degrees.z = -35.0 if ta.angle_to(tb) > 0.0 else 35.0
+			Kit.box(sign_root, Vector3(0, 2.48, 0.07), Vector3(0.42, 0.06, 0.05), Color(0.97, 0.98, 1.0), false)
+		s_w += 6.0
+
 ## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
 func _build_town_vegetation() -> void:
 	var specs := {
-		"bush": ["res://assets/world/WLD_QD_bush.glb", 1.4, 2.2],
+		"bush": ["res://assets/nature/BUSH_evergreen.glb", 1.0, 1.7],
 		"fern": ["res://assets/world/WLD_QD_fern.glb", 1.3, 1.9],
 		"grass": ["res://assets/world/WLD_QD_grass.glb", 1.2, 1.8],
-		"mossy": ["res://assets/world/WLD_QD_mossy_stone.glb", 1.5, 2.8],
-		"stone": ["res://assets/world/WLD_QD_field_stone.glb", 1.4, 2.4],
+		"mossy": ["res://assets/nature/ROCK_b.glb", 1.0, 2.2],
+		"stone": ["res://assets/nature/ROCK_a.glb", 1.0, 2.0],
 		"stump": ["res://assets/world/WLD_QD_stump.glb", 1.3, 1.9],
 		"log": ["res://assets/world/WLD_QD_log.glb", 1.2, 1.7],
 	}
@@ -1155,6 +1311,8 @@ func _build_town_vegetation() -> void:
 			material = tree_mat
 		else:
 			mesh = Kit.merged_mesh(String((specs[kind] as Array)[0]))
+			if String((specs[kind] as Array)[0]).contains("/nature/"):
+				material = _nature_mat()
 		if mesh == null:
 			continue
 		var mm := MultiMesh.new()

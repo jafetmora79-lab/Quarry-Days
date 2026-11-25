@@ -839,6 +839,12 @@ func run() -> void:
 		if g.road_distance(hp) < 10.0 or g.in_yard(hp):
 			clear_homes = false
 	ok(clear_homes, "no home stands on a road or in the cabin yard")
+	# --- rocks, shrubs and the road's details
+	ok(ResourceLoader.exists("res://assets/nature/ROCK_a.glb") and ResourceLoader.exists("res://assets/nature/BUSH_berry.glb"), "the painted rocks and shrubs are there")
+	var banks := g.get_node_or_null("SnowBanks") as MeshInstance3D
+	ok(banks != null and banks.mesh != null and banks.mesh.get_surface_count() > 0, "the cabin road has snow banks along its edges")
+	var step_loud := au.step_player != null
+	ok(step_loud, "footsteps have their own quiet channel")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

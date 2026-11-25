@@ -150,7 +150,7 @@ func footstep(sprint: bool, indoors: bool) -> void:
 	var bank := steps_wood if indoors else steps_snow
 	if bank.is_empty():
 		return
-	_play_one(step_player, bank[rng.randi() % bank.size()], -6.0 if not sprint else -2.5, rng.randf_range(0.9, 1.1))
+	_play_one(step_player, bank[rng.randi() % bank.size()], -19.0 if not sprint else -14.0, rng.randf_range(0.9, 1.1))
 
 func chop() -> void:
 	if chops.is_empty():
