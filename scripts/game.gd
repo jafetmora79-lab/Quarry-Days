@@ -101,6 +101,7 @@ var tree_far_meshes: Array[ArrayMesh] = []
 var tree_stump_meshes: Array[ArrayMesh] = []
 var tree_fall_meshes: Array[ArrayMesh] = []
 var stumps_node: Node3D
+var ring_tex: ImageTexture
 var stump_count := 0
 var tree_far_mats: Array[Material] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
@@ -1052,6 +1053,10 @@ func _clip_mesh(src: ArrayMesh, cut: float, keep_above: bool, cap_col: Color, sh
 		edge.sort_custom(func(a: Vector3, b: Vector3) -> bool: return atan2(a.z - cen.z, a.x - cen.x) < atan2(b.z - cen.z, b.x - cen.x))
 		var cv := PackedVector3Array()
 		var cn := PackedVector3Array()
+		var cuv := PackedVector2Array()
+		var reach := 0.01
+		for e in edge:
+			reach = maxf(reach, Vector2(e.x - cen.x, e.z - cen.z).length())
 		var up := Vector3.UP if not keep_above else Vector3.DOWN              ## stump top faces up; the felled piece's cut end faces down
 		var c0 := Vector3(cen.x, cut + shift_y, cen.z)
 		for i in edge.size():
@@ -1062,19 +1067,59 @@ func _clip_mesh(src: ArrayMesh, cut: float, keep_above: bool, cap_col: Color, sh
 			cv.append(c0)
 			cv.append(Vector3(pa.x, cut + shift_y, pa.z))
 			cv.append(Vector3(pb.x, cut + shift_y, pb.z))
+			cuv.append(Vector2(0.5, 0.5))
+			cuv.append(Vector2(0.5 + (pa.x - cen.x) / (2.0 * reach), 0.5 + (pa.z - cen.z) / (2.0 * reach)))
+			cuv.append(Vector2(0.5 + (pb.x - cen.x) / (2.0 * reach), 0.5 + (pb.z - cen.z) / (2.0 * reach)))
 			for k in 3:
 				cn.append(up)
 		var a1 := []
 		a1.resize(Mesh.ARRAY_MAX)
 		a1[Mesh.ARRAY_VERTEX] = cv
 		a1[Mesh.ARRAY_NORMAL] = cn
+		a1[Mesh.ARRAY_TEX_UV] = cuv
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a1)
 		var wm := StandardMaterial3D.new()
 		wm.albedo_color = cap_col
+		wm.albedo_texture = _ring_texture()
 		wm.roughness = 0.95
 		wm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		out.surface_set_material(1, wm)
 	return out
+
+## The cut face of a trunk: growth rings (pale spring wood, darker summer wood, a little wobble), a dark pith in the middle, a few radial cracks and a rim of bark.
+func _ring_texture() -> ImageTexture:
+	if ring_tex != null:
+		return ring_tex
+	var n := 256
+	var img := Image.create(n, n, true, Image.FORMAT_RGB8)
+	var wob := FastNoiseLite.new()
+	wob.seed = 11
+	wob.frequency = 0.012
+	var crack := FastNoiseLite.new()
+	crack.seed = 5
+	crack.frequency = 0.03
+	var light := Color(0.86, 0.74, 0.56)
+	var dark := Color(0.7, 0.52, 0.34)
+	var bark := Color(0.27, 0.18, 0.12)
+	for y in n:
+		for x in n:
+			var dx := (float(x) + 0.5) / float(n) - 0.5
+			var dy := (float(y) + 0.5) / float(n) - 0.5
+			var r := sqrt(dx * dx + dy * dy) * 2.0                         ## 0 centre, 1 the edge of the disc
+			var rr := r + 0.025 * wob.get_noise_2d(float(x), float(y))
+			var band := 0.5 + 0.5 * sin(rr * 34.0)
+			band = smoothstep(0.25, 0.8, band)
+			var c := light.lerp(dark, band * 0.85)
+			c = c.lerp(dark.darkened(0.25), smoothstep(0.1, 0.0, rr))      ## the pith
+			var ang := atan2(dy, dx)
+			var cr := crack.get_noise_2d(cos(ang) * 40.0, sin(ang) * 40.0)
+			if cr > 0.45 and rr > 0.12 and rr < 0.85:
+				c = c.darkened(0.3)
+			c = c.lerp(bark, smoothstep(0.86, 0.94, rr))                   ## bark at the rim
+			img.set_pixel(x, y, c)
+	img.generate_mipmaps()
+	ring_tex = ImageTexture.create_from_image(img)
+	return ring_tex
 
 ## What a felled tree leaves: a stump (the real trunk, cut flat, its top the colour of fresh wood) and the tree itself without the stump, hinged at the cut.
 func _make_felled_meshes() -> void:
