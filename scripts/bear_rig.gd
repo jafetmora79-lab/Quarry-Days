@@ -53,8 +53,13 @@ static func _find_ap(n: Node) -> AnimationPlayer:
 			return r
 	return null
 
-## The bear with an AnimationPlayer holding: idle, walk, run, rear. Null when a file is missing.
+## The bear with an AnimationPlayer holding: idle, walk, run, rear. Null when a file is missing. The Meshy-animated bear (its own walk and run) is preferred; the older
+## unanimated model with wolf-retargeted clips is the fallback.
+const BEAR_ANIM := "res://assets/animals/polar_bear_animated.glb"
+
 static func build() -> Node3D:
+	if ResourceLoader.exists(BEAR_ANIM):
+		return _build_animated()
 	if not ResourceLoader.exists(BEAR) or not ResourceLoader.exists(WOLF):
 		return null
 	var bear := (load(BEAR) as PackedScene).instantiate() as Node3D
@@ -84,6 +89,94 @@ static func build() -> Node3D:
 	ap.add_animation_library("", lib)
 	wolf.free()
 	return bear
+
+static func _loopify(src: Animation) -> Animation:
+	var an := src.duplicate() as Animation
+	var step := 1.0 / 30.0
+	var cut := an.length - step * 0.5
+	for t in an.get_track_count():
+		var n := an.track_get_key_count(t)
+		if n > 2 and an.track_get_key_time(t, n - 1) > cut:
+			an.track_remove_key(t, n - 1)
+	an.length -= step
+	an.loop_mode = Animation.LOOP_LINEAR
+	return an
+
+static func _build_animated() -> Node3D:
+	var bear := (load(BEAR_ANIM) as PackedScene).instantiate() as Node3D
+	var ap := _find_ap(bear)
+	var sk := _find_skel(bear)
+	var lib := ap.get_animation_library("")
+	var walk := _loopify(ap.get_animation("dog_walk"))
+	var run := _loopify(ap.get_animation("dog_run"))
+	for n in ["dog_walk", "dog_run", "cat_sajiao"]:
+		if lib.has_animation(n):
+			lib.remove_animation(n)
+	lib.add_animation("walk", walk)
+	lib.add_animation("run", run)
+	var idle := _idle_from(walk, sk)
+	var rear := _rear()
+	lib.add_animation("idle", idle)
+	lib.add_animation("rear", rear)
+	_flatten_paws(walk, sk)
+	_flatten_paws(run, sk)
+	_flatten_paws(idle, sk)
+	_flatten_paws(rear, sk)
+	return bear
+
+## Standing still on the new rig: the walk frame where all four legs are closest together, held, with the breathing of _idle() laid over the ribs, neck and head.
+static func _idle_from(walk: Animation, sk: Skeleton3D) -> Animation:
+	var feet: Array = []
+	for n in ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R"]:
+		feet.append(sk.find_bone(n))
+	var best_t := 0.0
+	var best := 1e9
+	for k in 30:
+		var tm := walk.length * float(k) / 30.0
+		sk.reset_bone_poses()
+		for t in walk.get_track_count():
+			var b := sk.find_bone(str(walk.track_get_path(t)).get_slice(":", 1))
+			if b < 0:
+				continue
+			if walk.track_get_type(t) == Animation.TYPE_ROTATION_3D:
+				sk.set_bone_pose_rotation(b, walk.rotation_track_interpolate(t, tm))
+			elif walk.track_get_type(t) == Animation.TYPE_POSITION_3D:
+				sk.set_bone_pose_position(b, walk.position_track_interpolate(t, tm))
+		sk.force_update_all_bone_transforms()
+		var spread := absf(sk.get_bone_global_pose(feet[0]).origin.z - sk.get_bone_global_pose(feet[1]).origin.z) + absf(sk.get_bone_global_pose(feet[2]).origin.z - sk.get_bone_global_pose(feet[3]).origin.z)
+		if spread < best:
+			best = spread
+			best_t = tm
+	var an := Animation.new()
+	an.length = 4.0
+	an.loop_mode = Animation.LOOP_LINEAR
+	var breath := _idle()
+	for t in walk.get_track_count():
+		var type := walk.track_get_type(t)
+		if type != Animation.TYPE_ROTATION_3D and type != Animation.TYPE_POSITION_3D:
+			continue
+		var path := walk.track_get_path(t)
+		var bone := str(path).get_slice(":", 1)
+		var ti := an.add_track(type)
+		an.track_set_path(ti, path)
+		an.track_set_interpolation_type(ti, Animation.INTERPOLATION_LINEAR)
+		if type == Animation.TYPE_POSITION_3D:
+			var pv: Vector3 = walk.position_track_interpolate(t, best_t)
+			an.position_track_insert_key(ti, 0.0, pv)
+			an.position_track_insert_key(ti, an.length, pv)
+			continue
+		var base: Quaternion = walk.rotation_track_interpolate(t, best_t)
+		var bt := breath.find_track(path, Animation.TYPE_ROTATION_3D)
+		for k in 9:
+			var tm := an.length * float(k) / 8.0
+			var q := base
+			if bt >= 0:
+				q = base * breath.rotation_track_interpolate(bt, tm)
+			an.rotation_track_insert_key(ti, tm, q)
+	return an
+
+static func _flatten_paws(an: Animation, sk: Skeleton3D) -> void:
+	_flat_paw_fit(an, sk)
 
 ## A wolf clip put onto the bear: bone by bone through bone_map(), rotations scaled by the per-bone amplitude times `amp` (1.0 as the wolf moves), the root's up-and-down
 ## and forward drift scaled by `drift`. The wolf's clips repeat on their first frame, so the duplicate last key is dropped and the clip loops without a hitch.
@@ -178,11 +271,14 @@ static func _stance(an: Animation) -> void:
 ## Keeps the paws on the ground. The vertices that belong to the paws are skinned on the CPU for each frame of the clip (30 per second); the root is then raised or
 ## lowered so the lowest paw vertex sits exactly on the ground (y = -FOOT_LIFT in model space): never below it, and one paw always planted.
 static func _foot_vertices(sk: Skeleton3D) -> Array:
-	var feet := {}
-	for n in ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R", "frontToe.L", "frontToe.R", "rearToe.L", "rearToe.R"]:
+	var feet := {}                            ## bone -> the paw (foot) bone it belongs to
+	for n in ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R"]:
 		var i := sk.find_bone(n)
 		if i >= 0:
-			feet[i] = true
+			feet[i] = i
+			var ti := sk.find_bone(n.replace("Foot", "Toe"))
+			if ti >= 0:
+				feet[ti] = i
 	var out := []
 	for c in sk.get_children():
 		var mi := c as MeshInstance3D
@@ -207,16 +303,154 @@ static func _foot_vertices(sk: Skeleton3D) -> Array:
 			var per := bones.size() / verts.size()
 			for v in verts.size():
 				var foot_w := 0.0
+				var paw := -1
 				for k in per:
 					if feet.has(slot_bone[bones[v * per + k]]):
 						foot_w += wts[v * per + k]
+						paw = int(feet[slot_bone[bones[v * per + k]]])
 				if foot_w > 0.5:
 					var infl := []
 					for k in per:
 						if wts[v * per + k] > 0.0:
 							infl.append([slot_bone[bones[v * per + k]], slot_bind[bones[v * per + k]], wts[v * per + k]])
-					out.append([mi.transform * verts[v], infl])
+					out.append([mi.transform * verts[v], infl, paw])
 	return out
+
+## A bear walks on the whole sole, not on its toes like the dog the clips were made for. For every frame the paws are solved on the CPU: each paw is turned about the
+## side-to-side axis until its own vertices are as flat as they can be (the full sole on the floor), and while the leg is in the air it hangs a little toe-down.
+## Then the root is raised or lowered so the lowest paw vertex sits exactly on the ground.
+static func _skin(sk: Skeleton3D, item: Array) -> Vector3:
+	var p := Vector3.ZERO
+	for inf in item[1]:
+		p += float(inf[2]) * ((sk.get_bone_global_pose(int(inf[0])) * (inf[1] as Transform3D)) * (item[0] as Vector3))
+	return p
+
+static func _pose_at(sk: Skeleton3D, an: Animation, clip_rot: Dictionary, root: int, root_track: int, tm: float, skip: Array) -> void:
+	sk.reset_bone_poses()
+	for b in clip_rot:
+		if not skip.has(b):
+			sk.set_bone_pose_rotation(b, an.rotation_track_interpolate(clip_rot[b], tm))
+	if root_track >= 0:
+		sk.set_bone_pose_position(root, an.position_track_interpolate(root_track, tm))
+
+static func _flat_paw_fit(an: Animation, sk: Skeleton3D) -> void:
+	var fv := _foot_vertices(sk)
+	var root := sk.find_bone("root")
+	if fv.is_empty() or root < 0:
+		return
+	var paw_names := ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R"]
+	var root_track := an.find_track(NodePath("%s:root" % SKEL), Animation.TYPE_POSITION_3D)
+	var clip_rot := {}
+	var paws: Array = []
+	for nm in paw_names:
+		paws.append(sk.find_bone(nm))
+	for t in an.get_track_count():
+		var bone := sk.find_bone(str(an.track_get_path(t)).get_slice(":", 1))
+		if bone >= 0 and an.track_get_type(t) == Animation.TYPE_ROTATION_3D:
+			clip_rot[bone] = t
+	var steps := maxi(2, int(round(an.length * 30.0)))
+	var low_y := {}
+	for p in paws:
+		low_y[p] = []
+	# pass 1: where each paw is with the clip's own rotations
+	for k in steps:
+		_pose_at(sk, an, clip_rot, root, root_track, an.length * float(k) / float(steps), [])
+		sk.force_update_all_bone_transforms()
+		var lows := {}
+		for p in paws:
+			lows[p] = 1e9
+		for item in fv:
+			lows[item[2]] = minf(lows[item[2]], _skin(sk, item).y)
+		for p in paws:
+			low_y[p].append(lows[p])
+	var floor_y := {}
+	for p in paws:
+		var m := 1e9
+		for v in low_y[p]:
+			m = minf(m, v)
+		floor_y[p] = m
+	# pass 2: flatten, with the paw hanging a little while it is lifted
+	var rot_keys := {}
+	for p in paws:
+		rot_keys[p] = []
+	var lows_all := []
+	for k in steps:
+		_pose_at(sk, an, clip_rot, root, root_track, an.length * float(k) / float(steps), [])
+		sk.force_update_all_bone_transforms()
+		for p in paws:
+			var pts: Array = []
+			for item in fv:
+				if int(item[2]) == p:
+					pts.append(_skin(sk, item))
+			var o := sk.get_bone_global_pose(p).origin
+			var best := 0.0
+			var best_n := -1
+			for ai in 49:
+				var th := deg_to_rad(-60.0 + 2.5 * float(ai))
+				var rb := Basis(Vector3.RIGHT, th)
+				var ys: Array = []
+				var lo := 1e9
+				for q in pts:
+					var y: float = (o + rb * ((q as Vector3) - o)).y
+					ys.append(y)
+					lo = minf(lo, y)
+				var n := 0                      ## how many paw vertices lie on the lowest plane: the flatter the sole, the more
+				for y in ys:
+					if float(y) < lo + 0.012:
+						n += 1
+				if n > best_n or (n == best_n and absf(th) < absf(best)):
+					best_n = n
+					best = th
+			var lift := clampf((float(low_y[p][k]) - float(floor_y[p])) / 0.07, 0.0, 1.0)
+			var rw := Basis(Vector3.RIGHT, best + deg_to_rad(26.0) * lift)
+			var par := sk.get_bone_parent(p)
+			var target := rw * sk.get_bone_global_pose(p).basis
+			var pg := sk.get_bone_global_pose(par).basis * sk.get_bone_rest(p).basis
+			var local := (pg.inverse() * target).get_rotation_quaternion()
+			rot_keys[p].append(local)
+			sk.set_bone_pose_rotation(p, local)
+			var tb := sk.find_bone(sk.get_bone_name(p).replace("Foot", "Toe"))
+			if tb >= 0:
+				sk.set_bone_pose_rotation(tb, Quaternion.IDENTITY)
+		sk.force_update_all_bone_transforms()
+		var low := 1e9
+		for item in fv:
+			low = minf(low, _skin(sk, item).y)
+		lows_all.append(low)
+	# write the tracks: paws, toes, and the root raised or lowered to the ground
+	var oldpos := []
+	if root_track >= 0:
+		for k in steps:
+			oldpos.append(an.position_track_interpolate(root_track, an.length * float(k) / float(steps)))
+	else:
+		for k in steps:
+			oldpos.append(sk.get_bone_rest(root).origin)
+	for p in paws:
+		var nm := sk.get_bone_name(p)
+		for bn in [nm, nm.replace("Foot", "Toe")]:
+			var tr := an.find_track(NodePath("%s:%s" % [SKEL, bn]), Animation.TYPE_ROTATION_3D)
+			if tr >= 0:
+				an.remove_track(tr)
+	var rp := an.find_track(NodePath("%s:root" % SKEL), Animation.TYPE_POSITION_3D)
+	if rp >= 0:
+		an.remove_track(rp)
+	var rt := an.add_track(Animation.TYPE_POSITION_3D)
+	an.track_set_path(rt, NodePath("%s:root" % SKEL))
+	an.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
+	for k in steps:
+		an.position_track_insert_key(rt, an.length * float(k) / float(steps), (oldpos[k] as Vector3) + Vector3(0, -FOOT_LIFT - float(lows_all[k]), 0))
+	for p in paws:
+		var nm := sk.get_bone_name(p)
+		var tf := an.add_track(Animation.TYPE_ROTATION_3D)
+		an.track_set_path(tf, NodePath("%s:%s" % [SKEL, nm]))
+		var tt := an.add_track(Animation.TYPE_ROTATION_3D)
+		an.track_set_path(tt, NodePath("%s:%s" % [SKEL, nm.replace("Foot", "Toe")]))
+		for k in steps:
+			var tm := an.length * float(k) / float(steps)
+			an.rotation_track_insert_key(tf, tm, rot_keys[p][k])
+			an.rotation_track_insert_key(tt, tm, Quaternion.IDENTITY)
+	sk.reset_bone_poses()
+	sk.force_update_all_bone_transforms()
 
 static func _ground_fit(an: Animation, sk: Skeleton3D) -> void:
 	var fv := _foot_vertices(sk)
