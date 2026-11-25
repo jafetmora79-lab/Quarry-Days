@@ -226,11 +226,30 @@ static func _ground_fit(an: Animation, sk: Skeleton3D) -> void:
 	var old := an.find_track(NodePath("%s:root" % SKEL), Animation.TYPE_POSITION_3D)
 	if old >= 0:
 		an.remove_track(old)                  ## removed first, so the other track indices stay valid
+	## the paws are driven from here: flat on the ground when planted, hanging a little toe-down while the leg is in the air (never cocked up)
+	var paw_names := ["frontFoot.L", "frontFoot.R", "rearFoot.L", "rearFoot.R"]
+	var toe_names := ["frontToe.L", "frontToe.R", "rearToe.L", "rearToe.R"]
+	for nm in paw_names + toe_names:
+		var tr := an.find_track(NodePath("%s:%s" % [SKEL, nm]), Animation.TYPE_ROTATION_3D)
+		if tr >= 0:
+			an.remove_track(tr)
 	var rot_tracks: Dictionary = {}
 	for t in an.get_track_count():
 		var bone := sk.find_bone(str(an.track_get_path(t)).get_slice(":", 1))
 		if bone >= 0 and an.track_get_type(t) == Animation.TYPE_ROTATION_3D:
 			rot_tracks[bone] = t
+	sk.reset_bone_poses()
+	for b in rot_tracks:
+		if str(sk.get_bone_name(b)) == "hips":
+			sk.set_bone_pose_rotation(b, an.rotation_track_interpolate(rot_tracks[b], 0.0))
+	sk.force_update_all_bone_transforms()
+	var paws := {}
+	for nm in paw_names:
+		var bi := sk.find_bone(nm)
+		var g := sk.get_bone_global_pose(bi)
+		paws[bi] = [g.basis.orthonormalized(), g.origin.y, an.add_track(Animation.TYPE_ROTATION_3D), sk.find_bone(toe_names[paw_names.find(nm)]), an.add_track(Animation.TYPE_ROTATION_3D)]
+		an.track_set_path(paws[bi][2], NodePath("%s:%s" % [SKEL, nm]))
+		an.track_set_path(paws[bi][4], NodePath("%s:%s" % [SKEL, toe_names[paw_names.find(nm)]]))
 	var rt := an.add_track(Animation.TYPE_POSITION_3D)
 	an.track_set_path(rt, NodePath("%s:root" % SKEL))
 	an.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
@@ -241,6 +260,19 @@ static func _ground_fit(an: Animation, sk: Skeleton3D) -> void:
 		sk.reset_bone_poses()
 		for b in rot_tracks:
 			sk.set_bone_pose_rotation(b, an.rotation_track_interpolate(rot_tracks[b], tm))
+		sk.force_update_all_bone_transforms()
+		for bi in paws:
+			var pw: Array = paws[bi]
+			var lift := clampf((sk.get_bone_global_pose(bi).origin.y - float(pw[1])) / 0.08, 0.0, 1.0)
+			var target: Basis = Basis(Vector3.RIGHT, deg_to_rad(28.0) * lift) * (pw[0] as Basis)
+			var par := sk.get_bone_parent(bi)
+			var pg := sk.get_bone_global_pose(par).basis * sk.get_bone_rest(bi).basis
+			var local := (pg.inverse() * target).get_rotation_quaternion()
+			sk.set_bone_pose_rotation(bi, local)
+			sk.set_bone_pose_rotation(int(pw[3]), Quaternion.IDENTITY)
+			an.rotation_track_insert_key(pw[2], tm, local)
+			an.rotation_track_insert_key(pw[4], tm, Quaternion.IDENTITY)
+			sk.force_update_all_bone_transforms()
 		var low := 1e9
 		for item in fv:
 			var p := Vector3.ZERO
