@@ -84,6 +84,7 @@ var rng := RandomNumberGenerator.new()
 var loop_world: Array[Vector2] = []
 var tree_meshes: Array[ArrayMesh] = []       ## 0 spruce, 1 slim pine, 2 dead snag
 var tree_mat: StandardMaterial3D
+var tree_mats: Array[Material] = []            ## the material of each tree mesh slot
 var mm_list: Array[MultiMesh] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
 var tree_grid: Dictionary = {}                           ## 50 m cells -> the trees in them
@@ -369,18 +370,18 @@ func _build_environment() -> void:
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR      ## a violet-blue fill: shadows on the snow come out blue, the sun side stays warm
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
 	env.fog_enabled = true
-	env.fog_density = 0.0075
+	env.fog_density = 0.0085
 	env.fog_sky_affect = 0.25
 	env.glow_enabled = true
 	env.glow_intensity = 0.25
 	env.glow_bloom = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.07
-	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 1.18
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -398,8 +399,8 @@ func _update_sky() -> void:
 	var d := s.daylight()
 	var t := s.time_of_day()
 	var dusk := maxf(1.0 - clampf(absf(t - s.sunrise()) / 80.0, 0.0, 1.0), 1.0 - clampf(absf(t - s.sunset()) / 80.0, 0.0, 1.0))
-	var day_top := Color(0.32, 0.5, 0.78)
-	var day_hor := Color(0.78, 0.85, 0.93)
+	var day_top := Color(0.28, 0.44, 0.76)
+	var day_hor := Color(0.72, 0.79, 0.93)
 	var night_top := Color(0.015, 0.025, 0.06)
 	var night_hor := Color(0.04, 0.06, 0.12)
 	var k := clampf(d * 2.0, 0.0, 1.0)
@@ -413,10 +414,13 @@ func _update_sky() -> void:
 	sky_mat.ground_bottom_color = top.darkened(0.4)
 	sky_mat.sun_angle_max = 18.0
 	env.fog_light_color = hor
-	env.ambient_light_energy = lerpf(0.35, 1.0, k)
-	sun.light_energy = lerpf(0.05, 1.25, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
-	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.95, 0.88), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
-	sun.rotation_degrees.x = -(6.0 + 34.0 * d) if d > 0.0 else -35.0
+	var amb := Color(0.12, 0.16, 0.36).lerp(Color(0.56, 0.64, 0.98), k)
+	amb = amb.lerp(Color(0.62, 0.64, 0.7), storm * 0.7)
+	env.ambient_light_color = amb
+	env.ambient_light_energy = lerpf(0.4, 0.82, k)
+	sun.light_energy = lerpf(0.05, 1.4, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
+	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
+	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
 
 # ---- the cabin and its yard -----------------------------------------------------------------------------------------
@@ -723,6 +727,52 @@ func _make_tree_meshes() -> void:
 	tree_mat.roughness = 0.95
 	tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	tree_mat.disable_receive_shadows = true         ## trees cast shadows on the snow but do not speckle themselves
+	tree_mats.clear()
+	for i in tree_meshes.size():
+		tree_mats.append(tree_mat)
+	# the pines are the Meshy snowy pine itself (its painted texture); only its highlights are tamed (matte, no shine, a touch of shade)
+	var meshy := _meshy_pine(12.5, 1.0)
+	if meshy != null:
+		var mm: StandardMaterial3D = (meshy.surface_get_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
+		mm.roughness = 1.0
+		mm.metallic = 0.0
+		mm.metallic_specular = 0.0
+		mm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mm.disable_receive_shadows = true
+		mm.albedo_color = Color(0.58, 0.7, 0.8)
+		var tall := _meshy_pine(16.5, 0.85)
+		var young := _meshy_pine(7.5, 1.0)
+		tree_meshes[0] = meshy
+		tree_meshes[1] = tall
+		tree_meshes[3] = young
+		for slot in [0, 1, 3]:
+			tree_mats[slot] = mm
+
+## The Meshy snowy pine, scaled to `height` metres (and thinned by `slim`), standing on its own base 0.25 m into the ground, baked into a mesh.
+func _meshy_pine(height: float, slim: float) -> ArrayMesh:
+	var src := Kit.merged_mesh("res://assets/world/TREE_meshy_pine.glb")
+	if src == null or src.get_surface_count() == 0:
+		return null
+	var bb := src.get_aabb()
+	var k := height / bb.size.y
+	var xf := Transform3D(Basis.from_scale(Vector3(k * slim, k, k * slim)), Vector3(-(bb.position.x + bb.size.x * 0.5) * k * slim, -bb.position.y * k - 0.25, -(bb.position.z + bb.size.z * 0.5) * k * slim))
+	var out := ArrayMesh.new()
+	for si in src.get_surface_count():
+		var arr := src.surface_get_arrays(si)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in verts.size():
+			verts[i] = xf * verts[i]
+		arr[Mesh.ARRAY_VERTEX] = verts
+		if arr[Mesh.ARRAY_NORMAL] != null:
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var nb := xf.basis.inverse().transposed()
+			for i in norms.size():
+				norms[i] = (nb * norms[i]).normalized()
+			arr[Mesh.ARRAY_NORMAL] = norms
+		arr[Mesh.ARRAY_TANGENT] = null
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(si, src.surface_get_material(si))
+	return out
 
 func _forest_ok(p: Vector2) -> bool:
 	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
@@ -830,7 +880,7 @@ func _build_forest() -> void:
 			mm.set_instance_transform(n, _tree_xform(tj))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = tree_mat
+		mmi.material_override = tree_mats[key.z]
 		mmi.visibility_range_end = 300.0
 		mmi.visibility_range_end_margin = 30.0
 		add_child(mmi)
@@ -940,7 +990,7 @@ func _build_town_vegetation() -> void:
 		var material: Material = null
 		if kind == "spruce":
 			mesh = tree_meshes[0]
-			material = tree_mat
+			material = tree_mats[0]
 		elif kind == "snag":
 			mesh = tree_meshes[2]
 			material = tree_mat
@@ -1031,7 +1081,7 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	tree.queue_free()
 	var fall := MeshInstance3D.new()
 	fall.mesh = tree_meshes[tree_slot[i]]
-	fall.material_override = tree_mat
+	fall.material_override = tree_mats[tree_slot[i]]
 	fall.transform = base
 	add_child(fall)
 	var axis := Vector3.UP.cross(away).normalized()
@@ -1798,7 +1848,7 @@ func _build_road_blocks() -> void:
 		var pos: Vector2 = rp["pos"]
 		var tg: Vector2 = rp["tan"]
 		var b := RoadBlock.new()
-		b.setup(String(spec[0]), String(spec[2]), tree_meshes[0], tree_mat)
+		b.setup(String(spec[0]), String(spec[2]), tree_meshes[0], tree_mats[0])
 		add_child(b)
 		b.position = Vector3(pos.x, ground_at(pos.x, pos.y), pos.y)
 		b.rotation.y = atan2(-tg.x, -tg.y)
