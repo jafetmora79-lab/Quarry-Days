@@ -10,6 +10,11 @@ const PLATEAU := 20.0
 const H_TOP := 48.0                      ## the cabin's height above the valley floor
 const CABIN_HALF := Vector2(3.0, 2.5)
 const CABIN_H := 2.6
+const STOVE_OFFSET := Vector3(0.10, 0.10, 0.0)
+const STOVE_YAW := 0.0
+const BED_YAW := 0.0
+const BED_SCALE := 1.95
+const STOVE_SCALE := 1.45
 const AXE_DAMAGE := 25.0
 const AXE_COST := 8.0
 const LOG_CAP := 3                       ## a grown man carries three logs
@@ -157,6 +162,7 @@ func _ready() -> void:
 	add_child(mountains)
 	_update_sky()
 	_build_scatter()
+	_build_forest_floor()
 	_build_road_details()
 	_build_town_streets()
 	_build_dry_grass()
@@ -298,7 +304,7 @@ func _build_terrain() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	terrain_h = hs
 	terrain_n = n
-	var snow := Color(0.92, 0.95, 1.0)
+	var snow := Color(0.66, 0.67, 0.7)                      ## the pixel snow texture carries the variation; the vertices only say rock or snow
 	var rock := Color(0.36, 0.34, 0.33)
 	var nrm: Array[Vector3] = []
 	var col: Array[Color] = []
@@ -331,33 +337,15 @@ func _build_terrain() -> void:
 	mi.mesh = mesh
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.74                                       ## a little sheen, so the low sun glints off the snow
-	var gr := Gradient.new()
-	gr.set_color(0, Color(0.66, 0.75, 0.93))
-	gr.set_color(1, Color(0.95, 0.97, 1.0))
-	var nt := NoiseTexture2D.new()
-	var fn := FastNoiseLite.new()
-	fn.frequency = 0.03
-	nt.noise = fn
-	nt.color_ramp = gr
-	nt.seamless = true
-	nt.width = 256
-	nt.height = 256
-	m.albedo_texture = nt
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3(0.12, 0.12, 0.12)
-	m.normal_enabled = true
-	var nn := NoiseTexture2D.new()
-	var fn2 := FastNoiseLite.new()
-	fn2.frequency = 0.07
-	nn.noise = fn2
-	nn.as_normal_map = true
-	nn.bump_strength = 3.0
-	nn.seamless = true
-	nn.width = 256
-	nn.height = 256
-	m.normal_texture = nn
-	m.normal_scale = 1.0
+	m.roughness = 1.0                                        ## matte: snow does not shine
+	m.metallic = 0.0
+	m.metallic_specular = 0.0
+	var snow_tex := load("res://assets/textures/T_snow_pixel.png") as Texture2D
+	if snow_tex != null:
+		m.albedo_texture = snow_tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(0.05, 0.05, 0.05)            ## 128 pixels over about 20 m: chunky pixels, about 16 cm each
 	mi.material_override = m
 	add_child(mi)
 	var body := StaticBody3D.new()
@@ -470,26 +458,24 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR      ## a violet-blue fill: shadows on the snow come out blue, the sun side stays warm
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.93
+	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_density = 0.0085
-	env.fog_sky_affect = 0.25
-	env.glow_enabled = true
-	env.glow_intensity = 0.25
-	env.glow_bloom = 0.0
+	env.fog_density = 0.0010                 ## almost no haze close by in clear weather (the weather raises it); distant forests soften through it
+	env.fog_sky_affect = 0.2
+	env.glow_enabled = false                 ## glow only bloomed the snow: off, so daylight is calibrated on its own
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.1
-	env.adjustment_saturation = 1.18
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 0.94
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-30, 35, 0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 70.0
-	sun.shadow_blur = 1.5
-	sun.shadow_bias = 0.12                   ## no speckled self-shadowing on the tree crowns
-	sun.shadow_normal_bias = 2.5
+	sun.directional_shadow_max_distance = 110.0
+	sun.shadow_blur = 1.2
+	sun.shadow_bias = 0.08
+	sun.shadow_normal_bias = 1.6
 	add_child(sun)
 	_update_sky()
 
@@ -512,17 +498,17 @@ func _update_sky() -> void:
 	sky_mat.ground_bottom_color = top.darkened(0.4)
 	sky_mat.sun_angle_max = 22.0
 	sky_mat.sun_curve = 0.08                                ## a wide, soft glow round the sun
-	env.fog_light_color = hor
-	var amb := Color(0.21, 0.26, 0.4).lerp(Color(0.56, 0.64, 0.98), k)
-	amb = amb.lerp(Color(0.62, 0.64, 0.7), storm * 0.7)
+	env.fog_light_color = hor.lerp(Color(0.5, 0.58, 0.68), 0.5 * (1.0 - storm) * k)      ## muted blue-grey haze, not a bright white-blue veil
+	var amb := Color(0.21, 0.26, 0.4).lerp(Color(0.72, 0.78, 0.86), k)           ## a soft cool grey-blue sky fill: shadows are shade, not blue paint
+	amb = amb.lerp(Color(0.64, 0.66, 0.7), storm * 0.7)
 	env.ambient_light_color = amb
-	env.ambient_light_energy = lerpf(0.58, 0.82, k)
+	env.ambient_light_energy = lerpf(0.58, 0.5, k)
 	if mountains != null:
 		Mountains.apply_light(mountains, hor, top, storm)
 	if bunker != null and bunker.inside:
 		env.ambient_light_energy = 0.1
-	sun.light_energy = lerpf(0.3, 1.3, clampf(d * 1.6, 0.0, 1.0))      ## the 0.3 at night is the moon * (1.0 - 0.65 * storm)
-	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
+	sun.light_energy = lerpf(0.3, 0.98, clampf(d * 1.6, 0.0, 1.0))      ## the 0.3 at night is the moon * (1.0 - 0.65 * storm)
+	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.95, 0.87), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
 
@@ -600,17 +586,37 @@ func _build_cabin() -> void:
 	lamp.light_energy = 1.2
 	lamp.omni_range = 7.0
 	r.add_child(lamp)
-	furnace = Kit.box(r, Vector3(-2.2, 0.55, -1.7), Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18))
+	var stove_model := ResourceLoader.exists("res://assets/furniture/FURN_stove.glb")
+	furnace = Kit.box(r, Vector3(-2.2, 0.55, -1.7), Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18), true, not stove_model)
 	furnace.add_to_group("furnace")
+	if stove_model:
+		# the Meshy cast-iron stove with its firewood rack and kettle (the box above stays as its collider)
+		var sm_ := Kit.model(furnace, "res://assets/furniture/FURN_stove.glb", Vector3(STOVE_OFFSET.x, STOVE_OFFSET.y, STOVE_OFFSET.z), STOVE_YAW, STOVE_SCALE)
+		if sm_ != null:
+			var low_ := 1e9
+			for mi2 in sm_.find_children("*", "MeshInstance3D", true, false):
+				low_ = minf(low_, ((mi2 as MeshInstance3D).get_aabb()).position.y)
+			sm_.position.y = (0.1 - furnace.position.y) - low_ * STOVE_SCALE
+		if sm_ != null:
+			for mi_ in sm_.find_children("*", "MeshInstance3D", true, false):
+				(mi_ as MeshInstance3D).set_meta("no_batch", true)
+		# the brick chimney comes down from the roof to meet the stove's own pipe, with a dark collar where they join
+		var breast := Kit.box(r, Vector3(-2.2, 0.0, -1.7), Vector3(0.6, 1.0, 0.6), Color(0.5, 0.24, 0.19), false)
+		var top_y := CABIN_H + 2.2
+		var bot_y := 1.2
+		breast.position.y = (top_y + bot_y) * 0.5
+		(breast.get_child(0) as MeshInstance3D).scale = Vector3(1.0, (top_y - bot_y) / 1.0, 1.0)
+		var collar := Kit.cyl(r, Vector3(-2.2 + sm_.position.x * 0.0, bot_y - 0.02, -1.7), 0.16, 0.08, Color(0.2, 0.15, 0.18), Vector3.ZERO, -1.0, 10)
+		collar.set_meta("no_batch", true)
 	var glow := MeshInstance3D.new()
 	var gm := BoxMesh.new()
-	gm.size = Vector3(0.5, 0.35, 0.05)
+	gm.size = Vector3(0.4, 0.24, 0.02) if stove_model else Vector3(0.5, 0.35, 0.05)
 	glow.mesh = gm
-	glow.position = Vector3(0.0, -0.05, 0.4)
+	glow.position = Vector3(0.0, 0.075, 0.325) if stove_model else Vector3(0.0, -0.05, 0.4)
 	furnace_mat = StandardMaterial3D.new()
 	furnace_mat.albedo_color = Color(0.1, 0.05, 0.03)
 	furnace_mat.emission_enabled = true
-	furnace_mat.emission = Color(1.0, 0.45, 0.1)
+	furnace_mat.emission = Color(1.0, 0.36, 0.06)
 	furnace_mat.emission_energy_multiplier = 0.0
 	glow.material_override = furnace_mat
 	furnace.add_child(glow)
@@ -620,8 +626,11 @@ func _build_cabin() -> void:
 	furnace_light.omni_range = 7.0
 	furnace_light.light_energy = 0.0
 	furnace.add_child(furnace_light)
-	bed = Kit.box(r, Vector3(2.0, 0.35, -1.4), Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22))
+	var bed_model := ResourceLoader.exists("res://assets/furniture/FURN_bed.glb")
+	bed = Kit.box(r, Vector3(2.0, 0.35, -1.4), Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22), true, not bed_model)
 	bed.add_to_group("bed")
+	if bed_model:
+		Kit.model_on(bed, "res://assets/furniture/FURN_bed.glb", Vector2(0.0, 0.0), 0.1 - bed.position.y, BED_YAW, BED_SCALE)
 	food = Kit.box(r, Vector3(2.4, 0.3, 1.5), Vector3(0.6, 0.5, 0.6), Color(0.6, 0.5, 0.3))
 	food.add_to_group("food")
 	Kit.box(r, Vector3(-1.9, 0.45, 1.3), Vector3(1.0, 0.07, 0.7), Color(0.3, 0.2, 0.12))
@@ -687,8 +696,17 @@ func _build_cabin_details() -> void:
 	lan.omni_range = 6.5
 	lan.shadow_enabled = false
 	r.add_child(lan)
-	# firewood stacked against the west wall by the door
-	Kit.log_stack(r, Vector3(-3.75, 0, 1.15), 0.0, 2.3, 3, 4)
+	# firewood stacked against the west wall by the door: the Meshy woodshed with its snowy roof and chopping block
+	if ResourceLoader.exists("res://assets/furniture/FURN_firewood_shelter.glb"):
+		var shed := Kit.model_on(r, "res://assets/furniture/FURN_firewood_shelter.glb", Vector2(-4.0, 0.8), ground_at(-4.0, 0.8) - cabin_y - 0.03, -PI * 0.5, 2.0)
+		Kit.box(r, Vector3(-4.0, 0.6, 0.8), Vector3(1.0, 1.2, 1.9), Color(0.4, 0.3, 0.2), true, false)
+	else:
+		Kit.log_stack(r, Vector3(-3.75, 0, 1.15), 0.0, 2.3, 3, 4)
+	# the snow shovel stuck in the snow by the door
+	if ResourceLoader.exists("res://assets/tools/TOOL_shovel.glb"):
+		var sh_ := Kit.model(r, "res://assets/tools/TOOL_shovel.glb", Vector3(1.55, 0.55, cz + 0.55), 0.6, 1.1)
+		if sh_ != null:
+			sh_.rotation_degrees = Vector3(0.0, 35.0, 80.0)
 
 ## The fenced yard around the cabin: a driveway, a woodpile, stumps and logs from the chopped trees, trash, an old bicycle under the snow.
 func _build_cabin_yard() -> void:
@@ -804,7 +822,7 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Co
 	st.add_vertex(c)
 
 ## A conifer: a tapering trunk and tiers of drooping branches, each closed underneath so the crown is never hollow from below.
-func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trunk_h: float, seed_v: int) -> ArrayMesh:
+func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trunk_h: float, seed_v: int, snow_k: float = 1.0) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r := RandomNumberGenerator.new()
@@ -830,7 +848,7 @@ func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trun
 		var apex_y := y + lerpf(3.2, 1.8, f)
 		var green := Color(0.05, 0.3, 0.08).lerp(Color(0.1, 0.42, 0.12), r.randf())
 		var tip := green.darkened(0.12)                       ## inner part, near the trunk: the darkest, like it is shaded by the branches above
-		var ring := green.lerp(Color(0.9, 0.95, 0.96), lerpf(0.22, 0.5, f))   ## outer edge: where the snow lies on the branches
+		var ring := green.lerp(Color(0.9, 0.93, 0.94), lerpf(0.22, 0.5, f) * snow_k)   ## outer edge: where the snow lies on the branches (less of it on the far copies)
 		var under := green.darkened(0.2)
 		var pts: Array[Vector3] = []
 		for i in 9:
@@ -893,7 +911,7 @@ func _make_tree_meshes() -> void:
 	tree_mat.vertex_color_use_as_albedo = true
 	tree_mat.roughness = 0.95
 	tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	tree_mat.disable_receive_shadows = true         ## trees cast shadows on the snow but do not speckle themselves
+	tree_mat.metallic_specular = 0.0
 	tree_mats.clear()
 	for i in tree_meshes.size():
 		tree_mats.append(tree_mat)
@@ -905,8 +923,9 @@ func _make_tree_meshes() -> void:
 		mm.metallic = 0.0
 		mm.metallic_specular = 0.0
 		mm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mm.disable_receive_shadows = true
-		mm.albedo_color = Color(0.58, 0.7, 0.8)
+		mm.albedo_color = Color(0.82, 0.86, 0.82)         ## a little darker and calmer than the painted texture: deep forest green (no blue tint: that was making the pines pale)
+		mm = Kit.pixelate(mm, 128) as StandardMaterial3D
+		mm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var tall := _meshy_pine(16.5, 0.85)
 		var young := _meshy_pine(7.5, 1.0)
 		tree_meshes[0] = meshy
@@ -979,15 +998,16 @@ func _make_far_trees() -> void:
 	tree_far_mats.clear()
 	var far_green := StandardMaterial3D.new()
 	far_green.vertex_color_use_as_albedo = true
-	far_green.albedo_color = Color(0.5, 0.64, 0.6)
+	far_green.vertex_color_is_srgb = true                 ## the greens are written as sRGB colours: without this they came out as pale mint
+	far_green.albedo_color = Color(0.9, 0.94, 0.9)
 	far_green.roughness = 1.0
 	far_green.cull_mode = BaseMaterial3D.CULL_DISABLED
-	far_green.disable_receive_shadows = true
+	far_green.metallic_specular = 0.0
 	var far_autumn: StandardMaterial3D = far_green.duplicate() as StandardMaterial3D
-	far_autumn.albedo_color = Color(2.0, 1.2, 0.7)
-	var pine_a := _make_pine(5, 3.0, 0.5, 3.2, 12.5, 13.0, 5)
-	var pine_b := _make_pine(6, 1.9, 0.4, 4.0, 16.5, 17.0, 9)
-	var pine_c := _make_pine(4, 2.0, 0.4, 2.0, 7.5, 7.9, 3)
+	far_autumn.albedo_color = Color(1.0, 0.78, 0.55)               ## a gentle autumn tint on the dark vertex greens
+	var pine_a := _make_pine(5, 3.0, 0.5, 3.2, 12.5, 13.0, 5, 0.45)
+	var pine_b := _make_pine(6, 1.9, 0.4, 4.0, 16.5, 17.0, 9, 0.45)
+	var pine_c := _make_pine(4, 2.0, 0.4, 2.0, 7.5, 7.9, 3, 0.45)
 	var snag := _make_snag()
 	tree_far_meshes.append_array([pine_a, pine_b, snag, pine_c, pine_a, snag])
 	for i in 6:
@@ -1436,19 +1456,86 @@ func _build_scatter() -> void:
 				continue
 			var sc := rng.randf_range(float(spec[2]), float(spec[3]))
 			xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, h - 0.05, z)))
+		_add_tiled_multimesh(mesh, xs, 130.0, _nature_mat() if String(spec[0]).contains("/nature/") else null)
+
+## Adds instances of `mesh` as MultiMeshes in tiles of `tile` metres, each visible only within `range_end` metres of its own middle. (One MultiMesh for the whole map has its middle in
+## the middle of the map, so a visibility range on it would hide everything whenever you are far from the centre.)
+func _add_tiled_multimesh(mesh: Mesh, xs: Array[Transform3D], range_end: float, material: Material = null, shadows: bool = true, tile: float = 120.0) -> void:
+	var buckets := {}
+	for t: Transform3D in xs:
+		var key := Vector2i(int(floor(t.origin.x / tile)), int(floor(t.origin.z / tile)))
+		if not buckets.has(key):
+			buckets[key] = []
+		(buckets[key] as Array).append(t)
+	for key: Vector2i in buckets:
+		var lst: Array = buckets[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mesh
-		mm.instance_count = xs.size()
-		for i in xs.size():
-			mm.set_instance_transform(i, xs[i])
+		mm.instance_count = lst.size()
+		for i in lst.size():
+			mm.set_instance_transform(i, lst[i])
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.visibility_range_end = 130.0
-		mmi.visibility_range_end_margin = 20.0
-		if String(spec[0]).contains("/nature/"):
-			mmi.material_override = _nature_mat()
+		mmi.visibility_range_end = range_end + tile * 0.75
+		mmi.visibility_range_end_margin = 10.0
+		if material != null:
+			mmi.material_override = material
+		if not shadows:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
+
+## Things from the forest floor (modelled by Meshy, cut out of one patch of ground): rocks, bundles of sticks, pinecones and three kinds of mushroom, scattered over the map. Most lie
+## at the foot of a tree (that is where the snow is thin and things gather), the rest out in the open. Each is a MultiMesh, so they cost next to nothing.
+const FOREST_FLOOR := [
+	["res://assets/forest_floor/FF_rock.glb", 140, 2.0, 5.5, 0.35, 85.0],
+	["res://assets/forest_floor/FF_sticks.glb", 170, 1.6, 3.2, 0.7, 70.0],
+	["res://assets/forest_floor/FF_pinecone.glb", 260, 1.4, 2.4, 0.9, 45.0],
+	["res://assets/forest_floor/FF_mushroom_orange_a.glb", 90, 1.8, 2.8, 0.95, 55.0],
+	["res://assets/forest_floor/FF_mushroom_orange_b.glb", 90, 1.8, 2.8, 0.95, 55.0],
+	["res://assets/forest_floor/FF_mushroom_red.glb", 110, 1.8, 2.8, 0.95, 55.0],
+]
+var forest_floor_counts: Dictionary = {}
+var forest_floor_samples: Dictionary = {}     ## one position of each kind (for tests and screenshots)
+
+func _build_forest_floor() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 4401
+	var limit := WORLD * 0.5 - 20.0
+	for spec: Array in FOREST_FLOOR:
+		var mesh := Kit.merged_mesh(String(spec[0]))
+		if mesh == null:
+			continue
+		var count: int = spec[1]
+		var near_tree: float = spec[4]
+		var xs: Array[Transform3D] = []
+		var tries := 0
+		while xs.size() < count and tries < count * 20:
+			tries += 1
+			var x: float
+			var z: float
+			if tree_pos.size() > 0 and r.randf() < near_tree:
+				var ti := r.randi() % tree_pos.size()
+				var a := r.randf() * TAU
+				var d := r.randf_range(1.0, 3.2)
+				x = tree_pos[ti].x + cos(a) * d
+				z = tree_pos[ti].z + sin(a) * d
+			else:
+				x = r.randf_range(-limit, limit)
+				z = r.randf_range(-limit, limit)
+			var p := Vector2(x, z)
+			if absf(x) > limit or absf(z) > limit or not _forest_ok(p) or tree_near(p, 0.9):
+				continue
+			var h := ground_at(x, z)
+			if h > 120.0:
+				continue
+			var sc := r.randf_range(float(spec[2]), float(spec[3]))
+			var tilt := Basis(Vector3.RIGHT, r.randf_range(-0.12, 0.12)) * Basis(Vector3.BACK, r.randf_range(-0.12, 0.12))
+			xs.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU) * tilt * Basis.from_scale(Vector3(sc, sc, sc)), Vector3(x, h - 0.03 * sc, z)))
+		_add_tiled_multimesh(mesh, xs, float(spec[5]), Kit.pixelate(mesh.surface_get_material(0), 64), false)
+		forest_floor_counts[String(spec[0])] = xs.size()
+		if xs.size() > 0:
+			forest_floor_samples[String(spec[0])] = xs[0].origin
 
 ## Tufts of dry golden grass standing up through the snow: round the cabin yard (thick along the fences and the driveway), and thinner across the open slopes nearby.
 func _dry_grass_mesh() -> ArrayMesh:
@@ -2571,10 +2658,14 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(-1.62, 0.58, 1.235), Vector3(0.18, 0.12, 0.01), Color(0.75, 0.7, 0.5), false)
 				Kit.cyl(n, Vector3(-1.45, 0.58, 1.24), 0.03, 0.02, Color(0.8, 0.8, 0.8), Vector3(90, 0, 0))
 			"armchair":
-				Kit.box(n, Vector3(-0.9, 0.3, -1.4), Vector3(0.8, 0.4, 0.8), Color(0.5, 0.22, 0.2))
-				Kit.box(n, Vector3(-0.9, 0.75, -1.75), Vector3(0.8, 0.6, 0.15), Color(0.45, 0.2, 0.18), false)
-				for sx in [-0.45, 0.45]:
-					Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
+				if ResourceLoader.exists("res://assets/furniture/FURN_armchair.glb"):
+					Kit.box(n, Vector3(-0.9, 0.3, -1.4), Vector3(0.8, 0.4, 0.8), Color(0.5, 0.22, 0.2), true, false)
+					Kit.model_on(n, "res://assets/furniture/FURN_armchair.glb", Vector2(-0.9, -1.4), 0.1, 0.35, 1.25)
+				else:
+					Kit.box(n, Vector3(-0.9, 0.3, -1.4), Vector3(0.8, 0.4, 0.8), Color(0.5, 0.22, 0.2))
+					Kit.box(n, Vector3(-0.9, 0.75, -1.75), Vector3(0.8, 0.6, 0.15), Color(0.45, 0.2, 0.18), false)
+					for sx in [-0.45, 0.45]:
+						Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
 
 			"bedroom":
 				# the sleeping corner becomes a room of its own: a hanging curtain wall with a doorway, a nightstand with a lamp, a quilt and a rug by the bed
@@ -3037,7 +3128,7 @@ func _update_weather(delta: float) -> void:
 	var target := Weather.intensity(weather_kind, minute, day)
 	storm = move_toward(storm, target, delta * 0.12)
 	s.outside_cold = s.base_cold() * Weather.cold_factor(weather_kind, storm)
-	env.fog_density = 0.0075 + 0.06 * storm * storm
+	env.fog_density = 0.0010 + 0.058 * storm * storm
 	storm_snow.emitting = storm > 0.45
 	## what you can see of the weather: no flakes at all on a clear day, a light fall, a heavy straight fall, a gusting wind, a wind-driven white-out
 	var blizz := clampf((storm - 0.55) / 0.45, 0.0, 1.0)
@@ -3182,7 +3273,7 @@ func _physics_process(delta: float) -> void:
 		firewood -= (firewood + 1) / 2
 		hud.say("You collapsed from the cold. You woke %s at dawn, $%d short and with half the wood you carried gone%s." % ["on the old bunk in the shelter" if near_shelter else "by the bed", lost, " (the stash is safe)" if near_shelter and (bunker.stash_firewood + bunker.stash_logs) > 0 else ""])
 	var on := s.furnace_burning()
-	furnace_mat.emission_energy_multiplier = (1.6 + sin(Time.get_ticks_msec() * 0.02) * 0.2) if on else 0.0
+	furnace_mat.emission_energy_multiplier = (0.7 + sin(Time.get_ticks_msec() * 0.02) * 0.12) if on else 0.0
 	furnace_light.light_energy = (1.4 + sin(Time.get_ticks_msec() * 0.017) * 0.15) if on else 0.0
 	smoke.emitting = on
 	sparks.emitting = on

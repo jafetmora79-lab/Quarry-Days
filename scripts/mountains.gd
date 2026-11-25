@@ -107,11 +107,12 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 # ---- decorative far forest (a cheap cone pine) ---------------------------------------------------------------------------------
 
 static func _pine_mesh() -> ArrayMesh:
+	# dark green boughs with a separate cap of snow near the top of each tier (not snow mixed through the green), so the far forest is the same colour as the near one
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var green := _lin(Color(0.26, 0.4, 0.38))
-	var green_b := _lin(Color(0.32, 0.47, 0.42))
-	var snow := _lin(Color(0.8, 0.86, 0.95))
+	var green := _lin(Color(0.1, 0.24, 0.16))
+	var green_b := _lin(Color(0.14, 0.3, 0.19))
+	var snow := _lin(Color(0.84, 0.87, 0.9))
 	var sides := 7
 	for tier in 3:
 		var y0 := 2.0 + tier * 3.0
@@ -122,9 +123,12 @@ static func _pine_mesh() -> ArrayMesh:
 			var a1 := TAU * (k + 1) / sides
 			var b0 := Vector3(cos(a0) * rad, y0, sin(a0) * rad)
 			var b1 := Vector3(cos(a1) * rad, y0, sin(a1) * rad)
+			var m0 := b0.lerp(apex, 0.6)
+			var m1 := b1.lerp(apex, 0.6)
 			var col := green if k % 2 == 0 else green_b
-			col = col.lerp(snow, 0.35 + 0.1 * tier)
-			_tri(st, b0, b1, apex, col)
+			_tri(st, b0, b1, m0, col)
+			_tri(st, b1, m1, m0, col)
+			_tri(st, m0, m1, apex, snow)
 	return st.commit()
 
 static func _add_trees(root: Node3D, mesh: Mesh, mat: Material, buckets: Dictionary, range_end: float) -> void:
@@ -201,12 +205,90 @@ static func _slope_forest(y0: float, mat: Material, rng: RandomNumberGenerator, 
 # ---- everything ---------------------------------------------------------------------------------------------------------------
 
 ## Builds the whole range; `g` is the game (it needs ground_at). Returns a Node3D holding the sector meshes, the valley floor and the two decorative forests.
+const MESHY := DIR + "MTN_meshy_range.glb"
+
+## The mountains as Meshy modelled them: a cluster of four snowy peaks, copied round the valley in three rings (and one big signature cluster to the north), each copy turned and
+## stretched differently, so near foothills grade into a high far skyline. They stand on a wide pale floor that runs out to the horizon, and take the same soft haze as before.
+static func _meshy_ring(root: Node3D, y0: float, tex_mat: ShaderMaterial, floor_mat: Material) -> int:
+	var mesh: Mesh = Kit.merged_mesh(MESHY)
+	if mesh == null:
+		return 0
+	var sm := mesh.surface_get_material(0)
+	if sm is StandardMaterial3D and (sm as StandardMaterial3D).albedo_texture != null:
+		var pm := Kit.pixelate(sm, 256) as StandardMaterial3D                  ## crisp 256-pixel texture, sampled without smoothing in the shader
+		tex_mat.set_shader_parameter("albedo_tex", pm.albedo_texture)
+	var bb := mesh.get_aabb()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	var placed := 0
+	# [count, radius from, radius to, width from, width to, height from, height to] (metres; the cluster is 0.93 wide and 0.23 high before scaling)
+	var rings := [
+		[16, 1500.0, 2300.0, 800.0, 1300.0, 230.0, 360.0],
+		[14, 2400.0, 3100.0, 1500.0, 2200.0, 420.0, 640.0],
+		[10, 3200.0, 3650.0, 2400.0, 3200.0, 800.0, 1100.0],
+	]
+	for ring: Array in rings:
+		for i in int(ring[0]):
+			var a := (float(i) + rng.randf_range(-0.3, 0.3)) / float(ring[0]) * TAU
+			var r := rng.randf_range(float(ring[1]), float(ring[2]))
+			var w := rng.randf_range(float(ring[3]), float(ring[4]))
+			var h := rng.randf_range(float(ring[5]), float(ring[6]))
+			_meshy_instance(root, mesh, bb, y0, Vector2(sin(a) * r, -cos(a) * r), w, h, rng.randf() * TAU, tex_mat)
+			placed += 1
+	# the signature: one huge cluster to the north, behind the rest
+	_meshy_instance(root, mesh, bb, y0, Vector2(150.0, -3450.0), 4200.0, 1500.0, 0.4, tex_mat)
+	placed += 1
+	# a pale floor out to the horizon for the bases to stand on
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 48
+	var col := Color(0.84, 0.9, 0.98)
+	for k in segs:
+		var a0 := TAU * float(k) / float(segs)
+		var a1 := TAU * float(k + 1) / float(segs)
+		var i0 := Vector3(sin(a0) * 700.0, y0 - 6.0, -cos(a0) * 700.0)
+		var i1 := Vector3(sin(a1) * 700.0, y0 - 6.0, -cos(a1) * 700.0)
+		var o0 := Vector3(sin(a0) * 4700.0, y0 - 6.0, -cos(a0) * 4700.0)
+		var o1 := Vector3(sin(a1) * 4700.0, y0 - 6.0, -cos(a1) * 4700.0)
+		for tri: Array in [[i0, o0, i1], [i1, o0, o1]]:
+			for v: Vector3 in tri:
+				st.set_normal(Vector3.UP)
+				st.set_color(col)
+				st.add_vertex(v)
+	var fl := MeshInstance3D.new()
+	fl.name = "FarFloor"
+	fl.mesh = st.commit()
+	fl.material_override = floor_mat
+	fl.layers = 2
+	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(fl)
+	return placed
+
+static func _meshy_instance(root: Node3D, mesh: Mesh, bb: AABB, y0: float, at: Vector2, width: float, height: float, yaw: float, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.set_meta("range", true)
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.layers = 2
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sx := width / maxf(bb.size.x, 0.01)
+	var sy := height / maxf(bb.size.y, 0.01)
+	mi.scale = Vector3(sx, sy, sx)
+	mi.rotation.y = yaw
+	# the lowest point of the model sits a little below the floor, so its ragged base is buried
+	mi.position = Vector3(at.x, y0 - 6.0 - bb.position.y * sy - height * 0.06, at.y)
+	root.add_child(mi)
+
 static func build(g) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Mountains"
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/mountain.gdshader")
 	root.set_meta("material", mat)
+	var tex_mat := ShaderMaterial.new()
+	tex_mat.shader = load("res://shaders/mountain_tex.gdshader")
+	root.set_meta("materials", [mat, tex_mat])
+	var use_meshy := ResourceLoader.exists(MESHY)
 	# the valley floor and its pines stand within a kilometre or two of the playable ground, in the world's own fog; only the sector meshes, far beyond the fog's reach, use the haze shader
 	var near_mat := StandardMaterial3D.new()
 	near_mat.vertex_color_use_as_albedo = true
@@ -225,7 +307,9 @@ static func build(g) -> Node3D:
 	var y0 := avg - 20.0                                     ## the sector meshes are modelled from this level
 	root.set_meta("base_y", y0)
 	var placed := 0
-	for key in SECTORS:
+	if use_meshy:
+		placed = _meshy_ring(root, y0, tex_mat, mat)
+	for key in (SECTORS if not use_meshy else []):
 		var mesh: Mesh = Kit.merged_mesh(DIR + "MTN_sector_%s.glb" % key)
 		if mesh == null:
 			continue
@@ -242,7 +326,9 @@ static func build(g) -> Node3D:
 	var pine := _pine_mesh()
 	root.add_child(_build_floor(g, avg, noise, near_mat, rng))
 	root.add_child(_floor_forest(g, avg, noise, near_mat, rng, pine))
-	root.add_child(_slope_forest(y0, near_mat, rng, pine))
+	if not use_meshy:
+		root.add_child(_slope_forest(y0, near_mat, rng, pine))
+	root.set_meta("meshy", use_meshy)
 	return root
 
 ## Steers the haze from the sky: its colour is the horizon (so it follows sunrise, noon, sunset and night), cooler and softer with distance; a storm pulls the haze in.
@@ -250,10 +336,11 @@ static func apply_light(root: Node3D, horizon: Color, top: Color, storm: float) 
 	if root == null or not root.has_meta("material"):
 		return
 	storm = smoothstep(0.1, 0.65, storm)                       ## a real storm hides the range quickly
-	var mat: ShaderMaterial = root.get_meta("material")
-	var hz := horizon.lerp(Color(0.6, 0.72, 0.95) * horizon.get_luminance() * 1.4, 0.35 * (1.0 - storm))
+	var mats: Array = root.get_meta("materials") if root.has_meta("materials") else [root.get_meta("material")]
+	var hz := horizon.lerp(Color(0.6, 0.72, 0.95) * horizon.get_luminance() * 1.4, 0.15 * (1.0 - storm))
 	hz = hz.lerp(top.lerp(horizon, 0.5), storm * 0.9)           ## in a storm the far peaks take the colour of the sky behind them and vanish
-	mat.set_shader_parameter("haze_color", hz)
-	mat.set_shader_parameter("haze_near", lerpf(1100.0, 80.0, storm))
-	mat.set_shader_parameter("haze_far", lerpf(5200.0, 700.0, storm))
-	mat.set_shader_parameter("haze_max", lerpf(0.58, 1.0, storm))
+	for m: ShaderMaterial in mats:
+		m.set_shader_parameter("haze_color", hz)
+		m.set_shader_parameter("haze_near", lerpf(1100.0, 80.0, storm))
+		m.set_shader_parameter("haze_far", lerpf(5200.0, 700.0, storm))
+		m.set_shader_parameter("haze_max", lerpf(0.5, 1.0, storm))

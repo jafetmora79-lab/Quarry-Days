@@ -715,13 +715,15 @@ func run() -> void:
 	ok(g.econ.flares == fl0 + 1 and g.econ.money == 100 - Economy.FLARE_PRICE - Economy.SPRAY_PRICE, "the tool shop sells flares and bear spray")
 	# --- the mountain country: four composed sectors, decorative only, outside the playable ground, hazed by distance
 	var mt: Node3D = g.mountains
-	ok(mt != null and int(mt.get_meta("placed", 0)) == 4, "the four mountain sectors are built (%d)" % int(mt.get_meta("placed", 0)))
+	var mt_meshy: bool = bool(mt.get_meta("meshy", false))
+	ok(mt != null and (int(mt.get_meta("placed", 0)) == 4 or (mt_meshy and int(mt.get_meta("placed", 0)) >= 30)), "the mountains are built (%d pieces, %s)" % [int(mt.get_meta("placed", 0)), "Meshy range" if mt_meshy else "Blender sectors"])
 	var mt_closest := 1e9
 	var mt_top := -1e9
 	var mt_tris := 0
 	var mt_hidden := true
+	var mt_base: float = float(mt.get_meta("base_y", 0.0))
 	for mt_ch in mt.get_children():
-		if mt_ch is MeshInstance3D and String(mt_ch.name).begins_with("Sector_"):
+		if mt_ch is MeshInstance3D and (String(mt_ch.name).begins_with("Sector_") or mt_ch.has_meta("range")):
 			var mt_mi := mt_ch as MeshInstance3D
 			if mt_mi.layers != 2:
 				mt_hidden = false
@@ -729,11 +731,12 @@ func run() -> void:
 			var mt_v: PackedVector3Array = mt_arr[Mesh.ARRAY_VERTEX]
 			mt_tris += mt_v.size() / 3
 			for mt_p in mt_v:
-				mt_closest = minf(mt_closest, maxf(absf(mt_p.x), absf(mt_p.z)))
-				mt_top = maxf(mt_top, mt_p.y)
+				var wp := mt_mi.global_transform * mt_p
+				mt_closest = minf(mt_closest, maxf(absf(wp.x), absf(wp.z)))
+				mt_top = maxf(mt_top, wp.y - mt_base)
 	ok(mt_closest >= 598.0, "no mountain mesh reaches into the playable ground (closest vertex %.0f m from the centre)" % mt_closest)
-	ok(mt_top > 1100.0 and mt_top < 2200.0, "the signature summit stands %.0f m above its base, modelled at full size (nothing is scaled)" % mt_top)
-	ok(mt_tris < 40000, "the sectors stay low-poly (%d triangles)" % mt_tris)
+	ok(mt_top > 1100.0 and mt_top < 2200.0, "the signature summit stands %.0f m above its base" % mt_top)
+	ok(mt_tris < 40000 or (mt_meshy and mt_tris < 260000), "the mountains stay low-poly (%d triangles)" % mt_tris)
 	var mt_nocol := true
 	for mt_c in mt.find_children("*", "CollisionObject3D", true, false):
 		mt_nocol = false
@@ -1166,6 +1169,37 @@ func run() -> void:
 	ok(bk.inside and g.s.warmth > 10.0, "a collapse near the shelter wakes you on the bunk")
 	bk.leave()
 	g.player.global_position = Vector3(0.6, g.cabin_y + 0.3, 0.0)
+	# --- the look: calibrated daylight, matte pixel snow, untinted pines, one forest at every distance
+	g.s.minutes = 3.0 * 1440.0 + 13.0 * 60.0
+	g.storm = 0.0
+	g._update_weather(0.0)
+	g._update_sky()
+	ok(g.env.ambient_light_energy >= 0.4 and g.env.ambient_light_energy <= 0.55, "daylight ambient energy is in range (%.2f)" % g.env.ambient_light_energy)
+	ok(g.sun.light_energy >= 0.85 and g.sun.light_energy <= 1.05, "the midday sun is in range (%.2f)" % g.sun.light_energy)
+	ok(g.env.fog_density < 0.002 and not g.env.glow_enabled and g.env.adjustment_saturation < 1.0, "clear weather has almost no haze nearby, no glow, and no oversaturation (fog %.4f)" % g.env.fog_density)
+	g.storm = 1.0
+	g._update_weather(0.0)
+	ok(g.env.fog_density > 0.05, "a blizzard still closes the view in (fog %.3f)" % g.env.fog_density)
+	g.storm = 0.0
+	g._update_weather(0.0)
+	var terrain_mat: StandardMaterial3D = null
+	for ch in g.get_children():
+		if ch is MeshInstance3D and (ch as MeshInstance3D).mesh != null and (ch as MeshInstance3D).get_aabb().size.x > 900.0:
+			terrain_mat = (ch as MeshInstance3D).material_override as StandardMaterial3D
+	ok(terrain_mat != null and terrain_mat.roughness >= 0.93 and terrain_mat.metallic == 0.0 and terrain_mat.albedo_texture != null and terrain_mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the snow is matte with a pixel texture")
+	ok(terrain_mat.albedo_texture.get_width() == 128 and not terrain_mat.normal_enabled, "the snow texture is 128 x 128 with no glossy normal map")
+	var pine_m := g.tree_mats[0] as StandardMaterial3D
+	ok(pine_m.albedo_color.b <= pine_m.albedo_color.g + 0.02 and not pine_m.disable_receive_shadows and pine_m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the pines carry no blue tint, receive shadows and use a pixel texture")
+	ok(pine_m.albedo_texture != null and pine_m.albedo_texture.get_width() <= 128 and pine_m.metallic_specular == 0.0, "the pine texture is 128 pixels and matte")
+	var far_m := g.tree_far_mats[0] as StandardMaterial3D
+	ok(far_m.vertex_color_is_srgb and far_m.albedo_color.get_luminance() > 0.8, "far pines use the same dark greens as the near ones (not pale)")
+	var axe_mi: MeshInstance3D = null
+	for mi_ in g.player.axe.find_children("*", "MeshInstance3D", true, false):
+		axe_mi = mi_
+		break
+	var axe_m := axe_mi.get_surface_override_material(0) as StandardMaterial3D if axe_mi != null else null
+	ok(axe_m != null and not axe_m.emission_enabled and axe_m.metallic == 0.0 and axe_m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the axe is matte, unlit and pixel-textured")
+	ok(Mountains.apply_light != null, "the mountains' haze is steered from the sky")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

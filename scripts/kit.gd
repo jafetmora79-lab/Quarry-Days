@@ -113,6 +113,74 @@ static func model(parent: Node, path: String, pos: Vector3, yaw: float = 0.0, sc
 	n.rotation.y = yaw
 	n.scale = Vector3(scale, scale, scale)
 	parent.add_child(n)
+	if path.contains("/furniture/") or path.contains("/tools/"):
+		pixelate_node(n, 256)                         ## the same crisp low-resolution look as everything else
+	return n
+
+## The game's texture standard: crisp, low-resolution pixels. Returns a matte copy of `mat` whose albedo texture is reduced to `size` x `size` (Lanczos, so the colours are right)
+## and sampled without smoothing (nearest, with mipmaps so distant surfaces do not shimmer). No gloss, no metal, no specular: everything is matte.
+static var _pix_cache := {}
+
+static func pixelate(mat: Material, size: int = 128) -> Material:
+	if not (mat is StandardMaterial3D):
+		return mat
+	var key := "%d_%d" % [mat.get_instance_id(), size]
+	if _pix_cache.has(key):
+		return _pix_cache[key]
+	var m := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+	var tex := m.albedo_texture
+	if tex != null:
+		var img := tex.get_image()
+		if img != null:
+			if img.is_compressed():
+				img.decompress()
+			if img.get_width() > size:
+				img.resize(size, size, Image.INTERPOLATE_LANCZOS)
+			img.generate_mipmaps()
+			m.albedo_texture = ImageTexture.create_from_image(img)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	m.roughness = 1.0
+	m.metallic = 0.0
+	m.metallic_specular = 0.0
+	m.emission_enabled = false
+	m.normal_enabled = false
+	m.rim_enabled = false
+	_pix_cache[key] = m
+	return m
+
+## `pixelate` for every surface of every mesh under `node`.
+static func pixelate_node(node: Node, size: int = 128) -> void:
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for si in m.mesh.get_surface_count():
+			var sm := m.mesh.surface_get_material(si)
+			if sm != null:
+				m.set_surface_override_material(si, pixelate(sm, size))
+		if m.material_override != null:
+			m.material_override = pixelate(m.material_override, size)
+
+## Like `model`, but the model is lifted or sunk so that its lowest point is exactly at `ground_y` (Meshy models have their origin in the middle, so placing them at a height
+## buries half of them). `pos` is x and z in the parent's space.
+static func model_on(parent: Node3D, path: String, pos: Vector2, ground_y: float, yaw: float = 0.0, scale: float = 1.0) -> Node3D:
+	var n := model(parent, path, Vector3(pos.x, 0.0, pos.y), yaw, scale)
+	if n == null:
+		return null
+	var low := 1e9
+	var inv := n.transform.affine_inverse() if false else Transform3D.IDENTITY
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var t := Transform3D.IDENTITY
+		var up: Node = m
+		while up != null and up != n:
+			if up is Node3D:
+				t = (up as Node3D).transform * t
+			up = up.get_parent()
+		var bb: AABB = t * m.get_aabb()
+		low = minf(low, bb.position.y)
+	if low < 1e8:
+		n.position.y = ground_y - low * scale
 	return n
 
 ## Every part of a model file merged into one mesh, each part where it sits in the model, with its own materials. (Scatter MultiMeshes need one mesh; taking
