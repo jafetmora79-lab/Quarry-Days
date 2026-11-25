@@ -2136,6 +2136,8 @@ func shop_action(shop: String, action: String) -> String:
 ## What you own changes how you play: the coat slows the cold, the carrier raises the log limit.
 func _apply_gear() -> void:
 	s.cold_mult = econ.cold_mult()
+	if truck != null:
+		truck.apply_upgrades(econ)
 	s.fuel_rate = econ.fuel_rate()
 	s.fuel_max = econ.fuel_max()
 	s.warm_mult = econ.warm_mult()
@@ -2559,7 +2561,7 @@ func _update_weather(delta: float) -> void:
 	storm_snow.direction = Vector3(lerpf(0.08, 1.0, blizz), lerpf(-1.0, -0.25, blizz), 0.2)
 	storm_snow.initial_velocity_min = lerpf(4.0, 10.0, blizz)
 	storm_snow.initial_velocity_max = lerpf(6.0, 15.0, blizz)
-	truck.speed_mult = 1.0 - 0.4 * clampf((storm - 0.3) / 0.7, 0.0, 1.0)
+	truck.speed_mult = 1.0 - (0.2 if truck.has_chains else 0.4) * clampf((storm - 0.3) / 0.7, 0.0, 1.0)
 	if Weather.is_warning(weather_kind, minute, day) and warned_day != day:
 		warned_day = day
 		hud.say("The wind is rising and the sky is darkening. A blizzard is coming. Get to shelter: the cabin or the truck.")

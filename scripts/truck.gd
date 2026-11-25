@@ -30,6 +30,12 @@ var speed_mult: float = 1.0                ## storms slow it
 var bed_logs: int = 0
 var bed_vis: Node3D
 var sprays: Array[CPUParticles3D] = []
+var engine_tier := 0                       ## 0 stock, 1 tuned (+15% top speed), 2 big engine (+30%)
+var has_plough := false                    ## a blade on the front: drive through snow drifts
+var has_chains := false                    ## chains: storms slow the truck half as much
+var plough_vis: Node3D
+var chain_vis: Array[Node3D] = []
+var ploughed := 0                          ## drifts the blade has thrown aside (read by the tests)
 
 func _ready() -> void:
 	add_to_group("truck")
@@ -259,6 +265,44 @@ func _build_model_boxes() -> void:
 	model.add_child(wheel)
 
 ## The logs in the bed: the pile in the back grows with them.
+## Fits what the player has bought: engine tier, chains, plough blade (with their looks).
+func apply_upgrades(econ) -> void:
+	engine_tier = 2 if econ.has("engine2") else (1 if econ.has("engine1") else 0)
+	has_chains = econ.has("chains")
+	has_plough = econ.has("plough")
+	if has_plough and plough_vis == null and model != null:
+		plough_vis = Node3D.new()
+		plough_vis.position = Vector3(0, 0.52, -2.55)
+		model.add_child(plough_vis)
+		_pm(plough_vis, Vector3(0, 0.0, 0.0), Vector3(2.4, 0.62, 0.1), Color(0.9, 0.62, 0.1), 0.6)
+		_pm(plough_vis, Vector3(0, -0.05, 0.22), Vector3(2.2, 0.1, 0.5), Color(0.25, 0.25, 0.28))
+		for sx in [-1.0, 1.0]:
+			_pm(plough_vis, Vector3(sx * 0.9, 0.0, 0.32), Vector3(0.1, 0.1, 0.7), Color(0.25, 0.25, 0.28))
+		plough_vis.rotation.x = -0.18
+	if plough_vis != null:
+		plough_vis.visible = has_plough
+	if has_chains and chain_vis.is_empty():
+		for w in wheels:
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.37
+			tm.outer_radius = 0.46
+			tm.rings = 12
+			tm.ring_segments = 6
+			ring.mesh = tm
+			ring.rotation_degrees.z = 90.0
+			ring.scale = Vector3(1.0, 1.7, 1.0)
+			ring.material_override = _chain_mat()
+			w.add_child(ring)
+			chain_vis.append(ring)
+
+func _chain_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.5, 0.5, 0.54)
+	m.metallic = 0.6
+	m.roughness = 0.5
+	return m
+
 func set_bed(n: int) -> void:
 	bed_logs = clampi(n, 0, BED_CAP)
 	bed_vis.visible = bed_logs > 0
@@ -292,14 +336,15 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 		out_of_fuel = true                   ## the engine coughs and dies
 	elif fuel > 0.0:
 		out_of_fuel = false
-	var cap := MAX_SPEED * speed_mult
+	var cap := MAX_SPEED * (1.0 + 0.15 * float(engine_tier)) * speed_mult
+	var accel := ACCEL * (1.0 + 0.25 * float(engine_tier))
 	if v > cap:
 		v = move_toward(v, cap, 3.0 * dt)
 	if th > 0.05:
 		if v < -0.2:
 			v = move_toward(v, 0.0, BRAKE * dt)
 		else:
-			v = minf(v + ACCEL * th * dt, cap)
+			v = minf(v + accel * th * dt, cap)
 	elif th < -0.05:
 		if v > 0.2:
 			v = move_toward(v, 0.0, BRAKE * dt)
@@ -319,6 +364,15 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 	else:
 		velocity.y -= GRAVITY * dt
 	move_and_slide()
+	if has_plough and absf(v) > 2.5:
+		for i in get_slide_collision_count():
+			var hit_b := get_slide_collision(i).get_collider()
+			if hit_b is RoadBlock and (hit_b as RoadBlock).kind == "drift":
+				(hit_b as RoadBlock).hit(1000.0)               ## the blade throws the drift aside
+				v *= 0.6
+				ploughed += 1
+				if game != null:
+					game.hud.say("The plough blade throws the drift aside.")
 	var real := get_real_velocity()
 	if absf(v) > 1.0 and Vector2(real.x, real.z).length() < absf(v) * 0.45:
 		v = move_toward(v, 0.0, 30.0 * dt)      ## ran into something

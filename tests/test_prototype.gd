@@ -954,6 +954,87 @@ func run() -> void:
 	bk.parts_fitted = false
 	bk.from_dict(saved)
 	ok(bk.stage == bk_stage and bk.parts_fitted and bk._hatch.visible and bk.story_done, "the shelter's state survives saving")
+	# --- truck upgrades: engine tiers, chains, plough blade
+	g.truck.use_ext = true
+	var rp_t: Dictionary = g.road_point(60.0)
+	var rpos: Vector2 = rp_t["pos"]
+	var rdir: Vector2 = rp_t["tan"]
+	var top_speed := func(tier_owned: Array) -> float:
+		g.econ.owned.erase("engine1")
+		g.econ.owned.erase("engine2")
+		for id in tier_owned:
+			g.econ.owned[id] = true
+		g._apply_gear()
+		g.truck.global_position = Vector3(rpos.x, g.height_at(rpos.x, rpos.y) + 0.3, rpos.y)
+		g.truck.rotation.y = atan2(-rdir.x, -rdir.y)
+		g.truck.v = 0.0
+		g.truck.fuel = 30.0
+		g.truck.speed_mult = 1.0
+		var best := 0.0
+		for i in 40:
+			g.truck.drive(0.1, 1.0, 0.0, false)
+			best = maxf(best, g.truck.v)
+		return best
+	var v0: float = top_speed.call([])
+	var v2: float = top_speed.call(["engine1", "engine2"])
+	ok(g.truck.engine_tier == 2 and v2 > v0 * 1.2, "a bigger engine pulls harder and goes faster (%.1f vs %.1f m/s)" % [v2, v0])
+	g.econ.owned.erase("engine1")
+	g.econ.owned.erase("engine2")
+	g.econ.owned.erase("chains")
+	g._apply_gear()
+	g.storm = 1.0
+	g._update_weather(0.0)
+	var sm0: float = g.truck.speed_mult
+	g.econ.owned["chains"] = true
+	g._apply_gear()
+	g._update_weather(0.0)
+	ok(g.truck.has_chains and g.truck.speed_mult > sm0 + 0.15 and g.truck.chain_vis.size() == g.truck.wheels.size(), "chains keep the truck moving in a storm (%.2f vs %.2f)" % [g.truck.speed_mult, sm0])
+	g.storm = 0.0
+	g._update_weather(0.0)
+	var d1: RoadBlock = null
+	var d1_id := ""
+	for bid in g.blocks.keys():
+		var cand: RoadBlock = g.blocks[bid]
+		if is_instance_valid(cand) and not cand.is_queued_for_deletion() and cand.kind == "drift":
+			d1 = cand
+			d1_id = String(bid)
+			break
+	if d1 == null:
+		d1_id = "d4"
+		d1 = RoadBlock.new()
+		d1.setup("test_drift", "drift", g.tree_meshes[0], g.tree_mats[0])
+		g.add_child(d1)
+		var tp0: Dictionary = g.road_point(g.block_s("d4"))
+		var tpp: Vector2 = tp0["pos"]
+		var ttg: Vector2 = tp0["tan"]
+		d1.position = Vector3(tpp.x, g.ground_at(tpp.x, tpp.y), tpp.y)
+		d1.rotation.y = atan2(-ttg.x, -ttg.y)
+		g.blocks["test_drift"] = d1
+	var dr: Dictionary = g.road_point(g.block_s(d1_id) - 14.0)
+	var dp: Vector2 = dr["pos"]
+	var dt_: Vector2 = dr["tan"]
+	g.truck.global_position = Vector3(dp.x, g.height_at(dp.x, dp.y) + 0.3, dp.y)
+	g.truck.rotation.y = atan2(-dt_.x, -dt_.y)
+	g.truck.v = 7.0
+	g.truck.fuel = 30.0
+	g.truck.speed_mult = 1.0
+	for i in 150:
+		g.truck.drive(0.05, 1.0, 0.0, false)
+	ok(is_instance_valid(d1) and not d1.is_queued_for_deletion() and g.truck.ploughed == 0, "without a blade a drift stops the truck")
+	g.econ.owned["plough"] = true
+	g._apply_gear()
+	g.truck.global_position = Vector3(dp.x, g.height_at(dp.x, dp.y) + 0.3, dp.y)
+	g.truck.rotation.y = atan2(-dt_.x, -dt_.y)
+	g.truck.v = 7.0
+	for i in 150:
+		g.truck.drive(0.05, 1.0, 0.0, false)
+		if g.truck.ploughed > 0:
+			break
+	ok(g.truck.has_plough and g.truck.plough_vis != null and g.truck.ploughed >= 1, "with a plough blade the truck drives through the drift")
+	g.truck.use_ext = false
+	g.econ.owned.erase("plough")
+	g.econ.owned.erase("chains")
+	g._apply_gear()
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

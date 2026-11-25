@@ -31,6 +31,10 @@ const HOURS := {"diner": [360, 720], "sawmill": [480, 1020], "tools": [480, 1020
 const CATALOG := {
 	"tools": [
 		{"id": "shovel", "name": "Snow shovel", "price": 30, "desc": "For digging out the road. The storm buried it overnight."},
+		{"id": "chains", "name": "Snow chains", "price": 260, "desc": "For the truck: a storm slows it half as much."},
+		{"id": "plough", "name": "Plough blade", "price": 540, "desc": "For the truck: drive straight through snow drifts. Fallen trees still need the axe."},
+		{"id": "engine1", "name": "Tuned engine", "price": 380, "desc": "For the truck: pulls harder and tops out 15% faster."},
+		{"id": "engine2", "name": "Big engine", "price": 1100, "desc": "For the truck: a proper work engine, 30% faster than stock.", "requires": "engine1"},
 		{"id": "carrier", "name": "Log carrier", "price": 180, "desc": "Straps for hauling: carry six logs instead of three."},
 		{"id": "felling_axe", "name": "Felling axe", "price": 320, "desc": "Bites deeper: trees fall in fewer swings and each swing tires you less."},
 		{"id": "maul", "name": "Splitting maul", "price": 260, "desc": "Splits firewood with half the effort.", "requires": "workshop"},
