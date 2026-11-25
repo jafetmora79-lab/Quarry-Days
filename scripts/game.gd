@@ -31,6 +31,7 @@ var s: Survival = Survival.new()
 var player: FirstPerson
 var hud: Hud
 var sun: DirectionalLight3D
+var mountains: MeshInstance3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var cabin_y: float = 0.0
@@ -116,6 +117,8 @@ func _ready() -> void:
 	for p in TownBuilder.loop_points():
 		loop_world.append(Vector2(TOWN.x + p.x, TOWN.y + p.y))
 	_build_environment()
+	mountains = Mountains.build()
+	add_child(mountains)
 	_build_terrain()
 	_build_roads()
 	cabin_y = height_at(0.0, 0.0)
@@ -418,6 +421,8 @@ func _update_sky() -> void:
 	amb = amb.lerp(Color(0.62, 0.64, 0.7), storm * 0.7)
 	env.ambient_light_color = amb
 	env.ambient_light_energy = lerpf(0.4, 0.82, k)
+	if mountains != null:
+		Mountains.apply_light(mountains, d, storm)
 	sun.light_energy = lerpf(0.05, 1.4, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0

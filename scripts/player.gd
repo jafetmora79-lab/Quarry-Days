@@ -33,7 +33,7 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.position.y = 1.62
 	cam.fov = 75.0
-	cam.far = 450.0
+	cam.far = 4000.0
 	cam.current = true
 	add_child(cam)
 	axe = _build_axe()
