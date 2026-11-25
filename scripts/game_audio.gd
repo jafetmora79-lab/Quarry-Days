@@ -257,7 +257,7 @@ func update(delta: float) -> void:
 	# music: calm by day, quieter at night, gone in storms and when something dangerous is about
 	if music != null:
 		var d: float = g.s.daylight()
-		var target := lerpf(-27.0, -19.0, d) - 30.0 * mix
+		var target := lerpf(-21.0, -13.0, d) - 30.0 * mix
 		if g.predators != null and g.predators.active():
 			target = -60.0
 		music_db = lerpf(music_db if music_db > -79.0 else -60.0, target, clampf(delta * 0.6, 0.0, 1.0))

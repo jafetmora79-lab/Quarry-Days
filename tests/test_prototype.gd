@@ -891,6 +891,25 @@ func run() -> void:
 	ok(banks != null and banks.mesh != null and banks.mesh.get_surface_count() > 0, "the cabin road has snow banks along its edges")
 	var tbanks := g.get_node_or_null("TownBanks") as MeshInstance3D
 	ok(tbanks != null and tbanks.mesh != null and tbanks.mesh.get_surface_count() > 0 and int(tbanks.get_meta("lamps", 0)) >= 2, "the town streets have snow banks and lamp posts (%d lamps)" % int(tbanks.get_meta("lamps", 0)) if tbanks != null else "the town streets have snow banks")
+	var rsn := 0
+	for ch in g.get_children():
+		if ch.has_meta("road_snow"):
+			rsn += 1
+	ok(rsn == 3, "a thin layer of snow lies on the cabin road, the town loop and the south road (%d)" % rsn)
+	var ec := Economy.new()
+	var dmg0 := ec.axe_damage()
+	for i in 200:
+		ec.note_chop()
+	ok(ec.dullness() == 1.0 and absf(ec.axe_damage() - dmg0 * 0.7) < 0.01, "a dull axe cuts 30% weaker")
+	ok(not ec.sharpen(), "sharpening needs a whetstone")
+	ec.stones = 1
+	ok(ec.sharpen() and ec.axe_swings == 0 and absf(ec.axe_damage() - dmg0) < 0.01 and ec.stones == 0, "a whetstone restores the edge")
+	g.econ.axe_swings = 90
+	g.econ.stones = 0
+	ok(g.sharpen_axe() == "none", "no whetstone, still dull")
+	g.econ.stones = 1
+	ok(g.sharpen_axe() == "sharpened" and g.econ.axe_swings == 0, "X sharpens the axe")
+	ok(g.sharpen_axe() == "sharp", "a sharp axe needs nothing")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

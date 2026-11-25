@@ -161,6 +161,7 @@ func _refresh() -> void:
 			_header("SAFETY")
 			_row("Signal flare   $%d" % Economy.FLARE_PRICE, "Press F to light one. It burns about 50 seconds and wolves and bears will not come near it.   You have %d." % econ.flares, econ.money >= Economy.FLARE_PRICE, "flare")
 			_row("Bear spray   $%d" % Economy.SPRAY_PRICE, "Press G to spray whatever is straight ahead, within 9 metres. One blast.   You have %d." % econ.sprays, econ.money >= Economy.SPRAY_PRICE, "spray")
+			_row("Whetstone   $%d" % Economy.STONE_PRICE, "Press X to sharpen the axe. A dull axe cuts up to 30%% weaker, after about 40 swings.   You have %d." % econ.stones, econ.money >= Economy.STONE_PRICE, "stone")
 			_header("TOOLS")
 		var items := econ.listing(shop)
 		if items.is_empty():

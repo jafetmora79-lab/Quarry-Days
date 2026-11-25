@@ -378,6 +378,59 @@ func _build_roads() -> void:
 	_road_strip(ROAD, 3.4, mat)
 	_road_strip(loop_world, 4.2, mat)
 	_road_strip(SOUTH, 3.4, mat)
+	for spec: Array in [[ROAD, 3.4], [loop_world, 4.2], [SOUTH, 3.4]]:
+		_road_snow(spec[0], float(spec[1]))
+
+## A thin skin of snow on the tarmac: heavy at the edges and the crown, patchy between, and two worn bands where wheels have run. Transparent, a hair above the road.
+func _road_snow(pts: Array[Vector2], w: float) -> void:
+	var gn := FastNoiseLite.new()
+	gn.seed = 33
+	gn.frequency = 0.11
+	var samples: Array[Vector2] = []
+	for i in pts.size() - 1:
+		var seg := pts[i + 1] - pts[i]
+		var cnt := maxi(1, int(seg.length() / 3.0))
+		for k in cnt:
+			samples.append(pts[i] + seg * (float(k) / float(cnt)))
+	samples.append(pts[pts.size() - 1])
+	var offs := [-1.0, -0.62, 0.0, 0.62, 1.0]               ## across the road, as a fraction of its half width
+	var base := [0.92, 0.12, 0.62, 0.12, 0.92]              ## how much snow each line carries
+	var rows: Array = []
+	for i in samples.size():
+		var prev := samples[maxi(i - 1, 0)]
+		var next := samples[mini(i + 1, samples.size() - 1)]
+		var dir := (next - prev).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var row: Array = []
+		for j in offs.size():
+			var q := samples[i] + perp * (w * float(offs[j]))
+			var patch := 0.55 + 0.45 * gn.get_noise_2d(q.x, q.y) * 2.0
+			var a_ := clampf(float(base[j]) * clampf(patch, 0.25, 1.0), 0.0, 0.95)
+			row.append([Vector3(q.x, ground_at(q.x, q.y) + 0.145, q.y), a_])
+		rows.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for i in rows.size() - 1:
+		for j in offs.size() - 1:
+			var p00: Array = rows[i][j]
+			var p01: Array = rows[i][j + 1]
+			var p10: Array = rows[i + 1][j]
+			var p11: Array = rows[i + 1][j + 1]
+			for v: Array in [p00, p01, p10, p01, p11, p10]:
+				st.set_color(Color(0.95, 0.97, 1.0, float(v[1])))
+				st.add_vertex(v[0])
+	var mi := MeshInstance3D.new()
+	mi.set_meta("road_snow", true)
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 1.0
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 # ---- sky and light -----------------------------------------------------------------------------------------------
 
@@ -1820,6 +1873,8 @@ func apply_swing(o: Object) -> String:
 		hud.say("Too tired to swing. Catch your breath.")
 		return "tired"
 	var tr := o as ChoppableTree
+	if econ.note_chop():
+		hud.say("The axe is getting dull. A whetstone (X) would bring the edge back.")
 	return "felled" if tr.chop(econ.axe_damage(), player.global_position) else "hit"
 
 func apply_interact(o: Object) -> String:
@@ -1959,6 +2014,12 @@ func shop_action(shop: String, action: String) -> String:
 		econ.money -= liters * Economy.FUEL_PRICE
 		truck.fuel += liters
 		return "Filled %d litres for $%d. The tank has %d L." % [liters, liters * Economy.FUEL_PRICE, int(truck.fuel)]
+	if shop == "tools" and action == "stone":
+		if econ.money < Economy.STONE_PRICE:
+			return "You can't afford that yet."
+		econ.money -= Economy.STONE_PRICE
+		econ.stones += 1
+		return "A whetstone. Press X to sharpen the axe. You have %d." % econ.stones
 	if shop == "tools" and action == "flare":
 		if econ.money < Economy.FLARE_PRICE:
 			return "You can't afford that yet."
@@ -2253,6 +2314,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_G:
 			use_spray()
 			return
+		if event.physical_keycode == KEY_X:
+			sharpen_axe()
+			return
 	if driving and not menu_open:
 		if event.is_action_pressed("interact"):
 			exit_truck()
@@ -2536,6 +2600,17 @@ func pour_jerry() -> String:
 	return "poured"
 
 # ---- loop ---------------------------------------------------------------------------------------------------------------
+
+## X: sharpen the axe with a whetstone.
+func sharpen_axe() -> String:
+	if econ.axe_swings < Economy.DULL_AFTER:
+		hud.say("The axe is still sharp.")
+		return "sharp"
+	if not econ.sharpen():
+		hud.say("You need a whetstone. The tool shop sells them.")
+		return "none"
+	hud.say("A few strokes on the stone and the edge bites again. %d whetstones left." % econ.stones)
+	return "sharpened"
 
 ## F: light a signal flare a few metres ahead. Wolves and bears stay clear of it while it burns.
 func light_flare() -> String:
