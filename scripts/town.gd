@@ -101,6 +101,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.car(root, "wagon", _at(t, 22, 26, h), -PI * 0.5, Color(0.3, 0.4, 0.5))
 	Kit.barrel(root, _at(t, -93, 7, h), Color(0.2, 0.2, 0.24))
 	Kit.barrel(root, _at(t, -93, -7, h), Color(0.5, 0.15, 0.12))
+	_scatter_houses(root, parent, t, h, fps)
 	# --- street trash and old things
 	Kit.trash_bag(root, _at(t, -54, 44, h))
 	Kit.trash_bag(root, _at(t, -53, 44.8, h))
@@ -149,3 +150,42 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	# --- piles of snow against walls and street corners
 	for p in [Vector2(-30, -45), Vector2(-44, 44), Vector2(8, 44), Vector2(46, 45), Vector2(-52, 4), Vector2(52, -4), Vector2(26, -45), Vector2(60, -45)]:
 		Kit.snow_pile(root, _at(t, p.x, p.y, h), 1.4, 0.7)
+
+## Homes round the town, made in Blender: the farmhouse, the cottage and the A-frame in turn, each turned to face the nearest road, on open ground clear of the shops, the plaza
+## and the roads (found by looking over a grid of spots).
+static func _scatter_houses(root: Node3D, game: Node3D, t: Vector2, h: Callable, fps: Array) -> void:
+	var kinds := ["farmhouse", "cottage", "aframe", "cottage", "farmhouse", "aframe", "cottage", "farmhouse"]
+	var sidings := [Color(0.82, 0.74, 0.58), Color(0.62, 0.28, 0.24), Color(0.5, 0.58, 0.66), Color(0.58, 0.66, 0.52), Color(0.8, 0.64, 0.3), Color(0.86, 0.84, 0.8), Color(0.45, 0.5, 0.58), Color(0.7, 0.45, 0.3)]
+	var placed: Array[Vector2] = []
+	var half: Vector2 = game.TOWN_HALF
+	for v in range(-int(half.y) + 12, int(half.y) - 11, 20):
+		for u in range(-int(half.x) + 12, int(half.x) - 11, 24):
+			if placed.size() >= kinds.size():
+				return
+			var p: Vector3 = _at(t, float(u), float(v), h)
+			var p2 := Vector2(p.x, p.z)
+			var ok := true
+			for fp: Rect2 in fps:
+				if fp.grow(9.0).has_point(p2):
+					ok = false
+					break
+			if not ok or Rect2(t.x - 20.0, t.y - 13.0, 40.0, 26.0).grow(10.0).has_point(p2):
+				continue
+			var rd: float = game.road_distance(p2)
+			if rd < 11.0 or rd > 45.0:
+				continue
+			var near := false
+			for q in placed:
+				if q.distance_to(p2) < 28.0:
+					near = true
+					break
+			if near:
+				continue
+			var nearest: Vector2 = game.road_nearest(p2)
+			var dir := nearest - p2
+			var yaw := atan2(-dir.x, -dir.y)
+			var i := placed.size()
+			if Kit.house(root, String(kinds[i]), p, yaw, sidings[i]) != null:
+				placed.append(p2)
+				root.set_meta("houses", placed.duplicate())
+				fps.append(Rect2(p.x - 7.0, p.z - 7.0, 14.0, 14.0))

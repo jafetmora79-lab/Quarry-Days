@@ -577,6 +577,32 @@ static func car_node(kind: String, paint: Color, front_plus_z: bool) -> Node3D:
 				m.set_surface_override_material(si, pm)
 	return n
 
+## Houses made in Blender ("farmhouse", "cottage", "aframe"): the siding recoloured, a solid box around them. Facing -Z at yaw 0 (the front door side).
+const HOUSE_BOX := {"farmhouse": [Vector3(8.8, 7.0, 9.8), Vector3(0, 3.5, -1.25)], "cottage": [Vector3(6.6, 5.0, 6.6), Vector3(0, 2.5, -0.45)], "aframe": [Vector3(7.0, 7.0, 10.2), Vector3(0, 3.5, -1.5)]}
+
+static func house(parent: Node, kind: String, pos: Vector3, yaw: float, siding: Color) -> Node3D:
+	var path := "res://assets/houses/HOUSE_%s.glb" % kind
+	if not ResourceLoader.exists(path):
+		return null
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var mdl := (load(path) as PackedScene).instantiate() as Node3D
+	root.add_child(mdl)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = siding
+	sm.roughness = 0.85
+	for mi in mdl.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		for si in m.mesh.get_surface_count():
+			var mm := m.get_active_material(si)
+			if mm != null and mm.resource_name == "Siding":
+				m.set_surface_override_material(si, sm)
+	var spec: Array = HOUSE_BOX[kind]
+	box(root, spec[1], spec[0], Color.WHITE, true, false)
+	return root
+
 ## A parked car in the town: the model, a solid box so you cannot walk through it, and the "pickup" group the truck tests use.
 static func car(parent: Node, kind: String, pos: Vector3, yaw: float, paint: Color) -> Node3D:
 	var root := Node3D.new()

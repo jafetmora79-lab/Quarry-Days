@@ -829,6 +829,16 @@ func run() -> void:
 	ok(sk.stars.visible and sk.moon.visible and g.sun.light_energy > 0.2, "at night the stars and the moon are out, and the moon gives light")
 	g.s.minutes = 12.0 * 60.0
 	g._update_sky()
+	# --- Blender vehicles and houses
+	ok(ResourceLoader.exists("res://assets/vehicles/VEH_pickup.glb") and g.truck.wheels.size() == 4, "the truck is the Blender pickup with four spinning wheels")
+	var town_node: Node = g.get_node("Town")
+	var town_houses: Array = town_node.get_meta("houses", [])
+	ok(town_houses.size() >= 6, "the town has its homes (%d)" % town_houses.size())
+	var clear_homes := true
+	for hp in town_houses:
+		if g.road_distance(hp) < 10.0 or g.in_yard(hp):
+			clear_homes = false
+	ok(clear_homes, "no home stands on a road or in the cabin yard")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")
