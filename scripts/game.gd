@@ -122,6 +122,7 @@ func _ready() -> void:
 	cabin_y = height_at(0.0, 0.0)
 	_build_cabin()
 	_build_cabin_yard()
+	_build_cabin_details()
 	_build_property_sign()
 	_build_truck()
 	TownBuilder.build(self, TOWN, Callable(self, "ground_at"), shops, footprints)
@@ -449,7 +450,7 @@ func _build_cabin() -> void:
 	Kit.log_wall(r, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H)
 	Kit.log_wall(r, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false)
 	Kit.roof(r, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.4, 0.27, 0.16))
-	Kit.box(r, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.35, 0.32, 0.3), false)
+	Kit.box(r, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.5, 0.24, 0.19), false)      ## brick; mortar bands and a snowy cap are added in _build_cabin_details
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
 	smoke.amount = 40
@@ -529,6 +530,69 @@ func _build_cabin() -> void:
 	food.add_to_group("food")
 	Kit.box(r, Vector3(-1.9, 0.45, 1.3), Vector3(1.0, 0.07, 0.7), Color(0.3, 0.2, 0.12))
 	Kit.box(r, Vector3(-1.9, 0.22, 1.3), Vector3(0.9, 0.4, 0.6), Color(0.3, 0.2, 0.12), false)
+
+## What makes the starting cabin look lived in (after the reference picture): a brick chimney with a snowy cap, icicles hanging from the front eave, framed windows with sills
+## and a warm glow that spills onto the snow, a lantern by the door, door trim, two steps up to it and firewood stacked against the wall. Purely visual (no collision).
+func _build_cabin_details() -> void:
+	var r := cabin_root
+	var cz := CABIN_HALF.y
+	# the chimney: brick with pale mortar courses, a stone cap, a cap of snow
+	for k in 6:
+		Kit.box(r, Vector3(-2.2, CABIN_H + 0.3 + k * 0.36, -1.7), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
+	Kit.box(r, Vector3(-2.2, CABIN_H + 2.24, -1.7), Vector3(0.78, 0.1, 0.78), Color(0.36, 0.33, 0.32), false)
+	Kit.box(r, Vector3(-2.2, CABIN_H + 2.34, -1.7), Vector3(0.72, 0.1, 0.72), Color(0.95, 0.97, 1.0), false)
+	# icicles along the front and the back eaves, uneven
+	var rng2 := RandomNumberGenerator.new()
+	rng2.seed = 11
+	for ez in [CABIN_HALF.y + 0.5, -CABIN_HALF.y - 0.5]:
+		var x := -3.35
+		while x < 3.4:
+			var ln := rng2.randf_range(0.16, 0.62)
+			var ic := Kit.cyl(r, Vector3(x, 2.54 - ln * 0.5, ez - 0.01 * signf(ez)), 0.012, ln, Color(0.78, 0.88, 1.0), Vector3.ZERO, 0.05, 5)
+			(ic.material_override as StandardMaterial3D).roughness = 0.25
+			x += rng2.randf_range(0.13, 0.27)
+	# the two front windows: dark frames, mullions, a snowy sill, and warm light falling out onto the snow
+	var frame := Color(0.2, 0.13, 0.09)
+	for wx in [-2.0, 2.0]:
+		var fz := cz + 0.15
+		Kit.box(r, Vector3(wx, 1.5 + 0.39, fz), Vector3(1.06, 0.07, 0.08), frame, false)
+		Kit.box(r, Vector3(wx, 1.5 - 0.39, fz), Vector3(1.06, 0.07, 0.08), frame, false)
+		for sx in [-0.49, 0.49]:
+			Kit.box(r, Vector3(wx + sx, 1.5, fz), Vector3(0.07, 0.78, 0.08), frame, false)
+		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.035, 0.72, 0.06), frame, false)
+		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.92, 0.035, 0.06), frame, false)
+		Kit.box(r, Vector3(wx, 1.5 - 0.45, fz + 0.04), Vector3(1.24, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
+		Kit.box(r, Vector3(wx, 1.5 - 0.41, fz + 0.04), Vector3(1.2, 0.05, 0.18), Color(0.95, 0.97, 1.0), false)
+		var spill := OmniLight3D.new()
+		spill.position = Vector3(wx, 1.3, cz + 1.4)
+		spill.light_color = Color(1.0, 0.68, 0.38)
+		spill.light_energy = 0.75
+		spill.omni_range = 5.5
+		spill.shadow_enabled = false
+		r.add_child(spill)
+	# the door: trim round the opening, two snowy steps up to it
+	Kit.box(r, Vector3(-0.72, 1.05, cz + 0.07), Vector3(0.1, 2.15, 0.1), frame, false)
+	Kit.box(r, Vector3(0.72, 1.05, cz + 0.07), Vector3(0.1, 2.15, 0.1), frame, false)
+	Kit.box(r, Vector3(0, 2.15, cz + 0.07), Vector3(1.54, 0.1, 0.1), frame, false)
+	Kit.box(r, Vector3(0, 0.09, cz + 0.62), Vector3(1.8, 0.18, 0.8), Color(0.4, 0.27, 0.17), false)
+	Kit.box(r, Vector3(0, 0.2, cz + 0.62), Vector3(1.72, 0.05, 0.72), Color(0.95, 0.97, 1.0), false)
+	Kit.box(r, Vector3(0, 0.045, cz + 1.25), Vector3(2.0, 0.09, 0.7), Color(0.36, 0.24, 0.15), false)
+	Kit.box(r, Vector3(0, 0.1, cz + 1.25), Vector3(1.92, 0.04, 0.62), Color(0.95, 0.97, 1.0), false)
+	# the lantern on a bracket beside the door
+	var lx := 1.15
+	Kit.box(r, Vector3(lx, 2.2, cz + 0.2), Vector3(0.05, 0.05, 0.4), Color(0.14, 0.12, 0.1), false)
+	Kit.cyl(r, Vector3(lx, 2.11, cz + 0.38), 0.11, 0.05, Color(0.14, 0.12, 0.1), Vector3.ZERO, 0.02, 6)
+	Kit.box(r, Vector3(lx, 1.94, cz + 0.38), Vector3(0.2, 0.3, 0.2), Color(0.14, 0.12, 0.1), false)
+	Kit.glow(r, Vector3(lx, 1.94, cz + 0.38), Vector2(0.15, 0.25))
+	var lan := OmniLight3D.new()
+	lan.position = Vector3(lx, 1.9, cz + 0.7)
+	lan.light_color = Color(1.0, 0.72, 0.4)
+	lan.light_energy = 1.0
+	lan.omni_range = 6.5
+	lan.shadow_enabled = false
+	r.add_child(lan)
+	# firewood stacked against the west wall by the door
+	Kit.log_stack(r, Vector3(-3.75, 0, 1.15), 0.0, 2.3, 3, 4)
 
 ## The fenced yard around the cabin: a driveway, a woodpile, stumps and logs from the chopped trees, trash, an old bicycle under the snow.
 func _build_cabin_yard() -> void:
