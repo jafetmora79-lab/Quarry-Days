@@ -2167,7 +2167,7 @@ func _log_mesh() -> ArrayMesh:
 		var u0 := 2.0 * float(k) / float(sides)                 ## the bark texture wraps twice round the log and 1.5 times along it
 		var u1 := 2.0 * float(k + 1) / float(sides)
 		var vmax_ := 1.5
-		for e: Array in [[p00, n0, Vector2(u0, vmax_)], [p01, n0, Vector2(u0, 0.0)], [p10, n1, Vector2(u1, vmax_)], [p10, n1, Vector2(u1, vmax_)], [p01, n0, Vector2(u0, 0.0)], [p11, n1, Vector2(u1, 0.0)]]:
+		for e: Array in [[p00, n0, Vector2(u0, vmax_)], [p10, n1, Vector2(u1, vmax_)], [p01, n0, Vector2(u0, 0.0)], [p10, n1, Vector2(u1, vmax_)], [p11, n1, Vector2(u1, 0.0)], [p01, n0, Vector2(u0, 0.0)]]:      ## clockwise seen from outside (Godot's front face): the sides were wound the other way, so only their insides showed
 			side_v.append(e[0])
 			side_n.append(e[1])
 			side_uv.append(e[2])
