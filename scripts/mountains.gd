@@ -73,9 +73,9 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 				hs[j * n + i] = floor_height(g, x, z, avg, noise)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var forest := _lin(Color(0.42, 0.55, 0.52))
-	var forest_b := _lin(Color(0.48, 0.62, 0.58))
-	var snow := _lin(Color(0.84, 0.88, 0.96))
+	var forest := _lin(Color(0.7, 0.75, 0.76))          ## snowy ground between the far pines: pale and cool (the old teal-green read as a dark lake once the light was calmer)
+	var forest_b := _lin(Color(0.76, 0.8, 0.82))
+	var snow := _lin(Color(0.86, 0.89, 0.94))
 	for j in n - 1:
 		for i in n - 1:
 			var x0 := axis[i]
