@@ -685,7 +685,7 @@ func run() -> void:
 				mt_closest = minf(mt_closest, maxf(absf(mt_p.x), absf(mt_p.z)))
 				mt_top = maxf(mt_top, mt_p.y)
 	ok(mt_closest >= 598.0, "no mountain mesh reaches into the playable ground (closest vertex %.0f m from the centre)" % mt_closest)
-	ok(mt_top > 1300.0 and mt_top < 2200.0, "the signature summit stands %.0f m above its base, modelled at full size (nothing is scaled)" % mt_top)
+	ok(mt_top > 1100.0 and mt_top < 2200.0, "the signature summit stands %.0f m above its base, modelled at full size (nothing is scaled)" % mt_top)
 	ok(mt_tris < 40000, "the sectors stay low-poly (%d triangles)" % mt_tris)
 	var mt_nocol := true
 	for mt_c in mt.find_children("*", "CollisionObject3D", true, false):

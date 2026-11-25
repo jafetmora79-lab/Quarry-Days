@@ -99,20 +99,18 @@ def _spurs():
     return out
 
 def _compose(r, north):
-    """composition: each sector is pulled in (or pushed back) and scaled so its peaks clear the tree line seen from the cabin and from Pinecrest"""
+    """composition: the north (signature) ridges are pushed back, lowered and widened a little; the other ranges are lowered"""
     pts = []
     for (x, z, h, w) in r["pts"]:
-        if abs(z) >= abs(x) and z < 0:          # north: the signature mountain, ~34 degrees over the cabin
-            pts.append((x, z * 0.93, h * 1.04, w * 1.1))
-        elif abs(z) >= abs(x):                  # south: lower, but it must still tower over Pinecrest
-            pts.append((x, z * 0.85, h * 1.2, w))
-        else:                                   # east and west ranges
-            pts.append((x * 0.87, z, h * 1.0, w))
+        if north:
+            pts.append((x, z * 1.13, h * 0.76, w * 1.1))
+        else:
+            pts.append((x, z, h * 0.8, w))
     return dict(sharp=r["sharp"], pts=pts)
 
 SEGS = []
 for k, r in enumerate(RIDGES + _spurs()):
-    rr = _compose(r, False)
+    rr = _compose(r, k < 6)
     for i in range(len(rr["pts"]) - 1):
         SEGS.append((rr["pts"][i], rr["pts"][i + 1], rr["sharp"]))
 
@@ -162,9 +160,9 @@ def axis():
             step *= 1.08
     return [-p for p in reversed(pos[1:])] + pos
 
-ROCK_A = lin((106, 112, 128))
-ROCK_B = lin((136, 140, 154))
-ROCK_C = lin((120, 116, 122))
+ROCK_A = lin((90, 96, 112))
+ROCK_B = lin((118, 122, 136))
+ROCK_C = lin((106, 102, 108))
 FOREST = lin((70, 108, 100))
 FOREST_B = lin((88, 124, 110))
 SNOW = lin((238, 242, 250))
