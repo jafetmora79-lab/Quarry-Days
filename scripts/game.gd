@@ -698,10 +698,26 @@ func _make_snag() -> ArrayMesh:
 		_tri(st, base + Vector3(0, 0.1, 0), base - Vector3(0, 0.1, 0), tip, bark_b, bark_b, bark_a)
 	return st.commit()
 
+## The forest's trees are the Blender-made, painted-snow models when their files are there (slots: 0 pine, 1 tall pine, 2 dead tree, 3 young pine, 4 autumn birch,
+## 5 bare snowy tree); otherwise the old generated ones.
+const TREE_FILES := ["TREE_pine_medium", "TREE_pine_large", "TREE_dead", "TREE_pine_small", "TREE_autumn", "TREE_bare_snowy"]
+
 func _make_tree_meshes() -> void:
-	tree_meshes.append(_make_pine(8, 3.0, 0.7, 3.2, 12.5, 13.6, 5))
-	tree_meshes.append(_make_pine(10, 1.9, 0.5, 4.0, 15.5, 16.5, 9))
-	tree_meshes.append(_make_snag())
+	var loaded := true
+	for f in TREE_FILES:
+		var m := Kit.merged_mesh("res://assets/world/%s.glb" % f)
+		if m == null:
+			loaded = false
+			break
+		tree_meshes.append(m as ArrayMesh)
+	if not loaded:
+		tree_meshes.clear()
+		tree_meshes.append(_make_pine(8, 3.0, 0.7, 3.2, 12.5, 13.6, 5))
+		tree_meshes.append(_make_pine(10, 1.9, 0.5, 4.0, 15.5, 16.5, 9))
+		tree_meshes.append(_make_snag())
+		tree_meshes.append(tree_meshes[0])
+		tree_meshes.append(tree_meshes[0])
+		tree_meshes.append(tree_meshes[2])
 	tree_mat = StandardMaterial3D.new()
 	tree_mat.vertex_color_use_as_albedo = true
 	tree_mat.roughness = 0.95
@@ -753,12 +769,18 @@ func _build_forest() -> void:
 		var roll := rng.randf()
 		var kind := 0
 		var sc := rng.randf_range(0.85, 1.35)
-		if roll > 0.92:
+		if roll > 0.965:
+			kind = 4
+			sc = rng.randf_range(0.9, 1.2)
+		elif roll > 0.935:
+			kind = 5
+			sc = rng.randf_range(0.9, 1.2)
+		elif roll > 0.90:
 			kind = 3
 			sc = rng.randf_range(0.9, 1.3)
 		elif roll > 0.8:
 			kind = 2
-			sc = rng.randf_range(0.35, 0.6)
+			sc = rng.randf_range(0.5, 0.8)
 		elif roll > 0.55:
 			kind = 1
 			sc = rng.randf_range(0.85, 1.3)
@@ -767,6 +789,12 @@ func _build_forest() -> void:
 			slot = 1
 		elif kind == 3:
 			slot = 2
+		elif kind == 2:
+			slot = 3
+		elif kind == 4:
+			slot = 4
+		elif kind == 5:
+			slot = 5
 		var ti := tree_pos.size()
 		tree_pos.append(Vector3(x, h, z))
 		tree_scale.append(sc)
