@@ -7,6 +7,8 @@ const LOG_PRICE := 8
 const PIECE_PRICE := 5                   ## a split piece sells for a bit more than half a log: splitting pays
 const BREAKFAST_PRICE := 12
 const FUEL_PRICE := 2                   ## per litre at the pumps
+const FLARE_PRICE := 14                 ## a signal flare: burns about 50 s and keeps wolves and bears away
+const SPRAY_PRICE := 40                 ## bear spray: one can, one blast
 const JERRY_PRICE := 18                  ## a can that holds 8 litres
 const OVER_QUOTA := 0.3                  ## what the mill pays past its daily limit
 
@@ -17,6 +19,8 @@ var last_visit_day: int = -1
 var sold_today: int = 0
 var sold_day: int = -1
 var jerry: int = 0                       ## full jerry cans you carry (R next to the truck pours one in)
+var flares: int = 0                      ## signal flares you carry (F lights one)
+var sprays: int = 0                      ## cans of bear spray you carry (G sprays)
 var planks: int = 0                      ## planks sawn from your logs, kept at the sawmill; projects use them up
 
 ## When each shop is open, in minutes from midnight: [from, until).
@@ -196,7 +200,7 @@ func buy(id: String) -> String:
 	return "ok"
 
 func to_dict() -> Dictionary:
-	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day, "planks": planks, "jerry": jerry}
+	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day, "planks": planks, "jerry": jerry, "flares": flares, "sprays": sprays}
 
 func from_dict(d: Dictionary) -> void:
 	money = int(d.get("money", 25))
@@ -209,6 +213,8 @@ func from_dict(d: Dictionary) -> void:
 	sold_day = int(d.get("sold_day", -1))
 	planks = int(d.get("planks", 0))
 	jerry = int(d.get("jerry", 0))
+	flares = int(d.get("flares", 0))
+	sprays = int(d.get("sprays", 0))
 
 ## What the diner owner says as you become a regular. He knew the land's first owner as a boy.
 const OWNER_LINES: Array[String] = [

@@ -18,6 +18,9 @@ const WARN_TIME := 18.0
 const WOLF_RING := 26.0
 const SPAWN_DIST := 75.0
 const GONE_DIST := 130.0
+const FLARE_TIME := 50.0                     ## seconds a flare burns
+const FLARE_SCARE := 32.0                    ## an animal this close to a burning flare turns tail
+const SPRAY_RANGE := 9.0
 
 class Critter:
 	var root: Node3D
@@ -44,6 +47,9 @@ var bear_state := ""
 var call_t := 0.0                            ## seconds to the next howl (wolves) or heavy breath (bear) from out of sight
 var rng := RandomNumberGenerator.new()
 var _scenes := {}
+var flares: Array = []                       ## {"node": Node3D, "light": OmniLight3D, "pos": Vector3, "t": float}
+var tracks: Node3D = null
+var scared_count := 0                        ## how many times flares or spray have driven something off (read by the tests)
 var bear_template: Node3D = null
 
 func setup(g) -> void:
@@ -122,6 +128,9 @@ func _make_bear() -> Critter:
 	return c
 
 func _remove_all() -> void:
+	if tracks != null:
+		tracks.queue_free()
+		tracks = null
 	for w in wolves:
 		(w as Critter).root.queue_free()
 	wolves.clear()
@@ -139,6 +148,7 @@ func start_event(kind: String, from_dir: Vector3 = Vector3.ZERO) -> void:
 	dir = Vector3(dir.x, 0.0, dir.z).normalized()
 	var compass := _compass(dir)
 	call_t = 2.0
+	_make_tracks(kind == "bear")
 	if kind == "wolves":
 		game.hud.say("Wolves are howling somewhere to the %s. Stay close to the cabin or the truck, they keep their distance." % compass)
 	else:
@@ -223,6 +233,204 @@ func _step_to(c: Critter, h: Vector3, dist: float) -> void:
 	if game.in_town(Vector2(q.x, q.z), 8.0) or game.in_yard(Vector2(q.x, q.z)):
 		return
 	_place(c, q, h)
+
+# ---- flares, spray, tracks -------------------------------------------------------------------------------------------------
+
+func flare_count() -> int:
+	return flares.size()
+
+## Lights a flare at `at`: a red stick with a hot orange light, sparks and smoke. It burns for FLARE_TIME seconds.
+func add_flare(at: Vector3) -> void:
+	var n := Node3D.new()
+	n.position = at
+	add_child(n)
+	var stick := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.025
+	cm.bottom_radius = 0.025
+	cm.height = 0.3
+	stick.mesh = cm
+	stick.position.y = 0.12
+	stick.rotation_degrees.z = 70.0
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(0.75, 0.1, 0.08)
+	stick.material_override = sm
+	n.add_child(stick)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.45, 0.25)
+	light.light_energy = 3.0
+	light.omni_range = 16.0
+	light.position.y = 0.5
+	n.add_child(light)
+	var sp := CPUParticles3D.new()
+	sp.position.y = 0.3
+	sp.amount = 28
+	sp.lifetime = 0.9
+	sp.direction = Vector3.UP
+	sp.spread = 35.0
+	sp.initial_velocity_min = 1.0
+	sp.initial_velocity_max = 2.4
+	sp.gravity = Vector3(0, 0.6, 0)
+	var qm := SphereMesh.new()
+	qm.radius = 0.035
+	qm.height = 0.07
+	qm.radial_segments = 4
+	qm.rings = 2
+	sp.mesh = qm
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(1.0, 0.6, 0.25)
+	pm.emission_enabled = true
+	pm.emission = Color(1.0, 0.5, 0.2)
+	pm.emission_energy_multiplier = 3.0
+	pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sp.material_override = pm
+	sp.emitting = true
+	n.add_child(sp)
+	flares.append({"node": n, "light": light, "pos": at, "t": 0.0})
+
+func _tick_flares(delta: float) -> void:
+	for i in range(flares.size() - 1, -1, -1):
+		var f: Dictionary = flares[i]
+		f["t"] = float(f["t"]) + delta
+		var lt: float = f["t"]
+		var light: OmniLight3D = f["light"]
+		if lt > FLARE_TIME:
+			(f["node"] as Node).queue_free()
+			flares.remove_at(i)
+			continue
+		var fade := clampf((FLARE_TIME - lt) / 6.0, 0.0, 1.0)
+		light.light_energy = (2.6 + 0.8 * sin(lt * 23.0) * sin(lt * 7.0)) * fade
+
+func _near_flare(p: Vector3) -> bool:
+	for f: Dictionary in flares:
+		var fp: Vector3 = f["pos"]
+		if Vector2(fp.x - p.x, fp.z - p.z).length() < FLARE_SCARE:
+			return true
+	return false
+
+## Anything a flare reaches turns away and leaves; returns how many animals it drove off.
+func _flare_scare() -> void:
+	if flares.is_empty():
+		return
+	if event == "wolves" and phase == "active":
+		for w: Critter in wolves:
+			if _near_flare(w.root.global_position):
+				phase = "leave"
+				phase_t = 0.0
+				scared_count += 1
+				game.hud.say("The wolves shy away from the flare and melt into the trees.")
+				return
+	elif event == "bear" and bear != null and bear_state != "leave" and _near_flare(bear.root.global_position):
+		bear_state = "leave"
+		bear_t = 0.0
+		scared_count += 1
+		game.hud.say("The bear squints at the flare, huffs and lumbers off.")
+
+## Bear spray: a cloud straight ahead. Whatever is within SPRAY_RANGE and roughly in front of you bolts. Returns true when something was hit.
+func spray(from: Vector3, fwd: Vector3) -> bool:
+	var f := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	_spray_puff(from + f * 2.0 + Vector3(0, 1.3, 0), f)
+	if game.audio != null:
+		game.audio.dig()                          ## a hiss: the scrape sound pitched low
+	var hit := false
+	var targets: Array = []
+	if event == "wolves":
+		targets = wolves
+	elif bear != null:
+		targets = [bear]
+	for c: Critter in targets:
+		var to := c.root.global_position - from
+		to.y = 0.0
+		if to.length() < SPRAY_RANGE and to.length() > 0.1 and to.normalized().dot(f) > 0.8:
+			hit = true
+	if hit:
+		scared_count += 1
+		if event == "wolves":
+			phase = "leave"
+			phase_t = 0.0
+		elif bear != null:
+			bear_state = "leave"
+			bear_t = 0.0
+	return hit
+
+func _spray_puff(at: Vector3, f: Vector3) -> void:
+	var sp := CPUParticles3D.new()
+	sp.position = at
+	sp.one_shot = true
+	sp.amount = 40
+	sp.lifetime = 1.2
+	sp.explosiveness = 0.9
+	sp.direction = f
+	sp.spread = 14.0
+	sp.initial_velocity_min = 5.0
+	sp.initial_velocity_max = 8.0
+	sp.damping_min = 4.0
+	sp.damping_max = 6.0
+	sp.gravity = Vector3.ZERO
+	var m := SphereMesh.new()
+	m.radius = 0.18
+	m.height = 0.36
+	m.radial_segments = 6
+	m.rings = 3
+	sp.mesh = m
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = Color(1.0, 0.55, 0.3, 0.45)
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sp.material_override = mt
+	add_child(sp)
+	sp.emitting = true
+	get_tree().create_timer(2.5).timeout.connect(func() -> void:
+		if is_instance_valid(sp):
+			sp.queue_free())
+
+## Prints in the snow that lead in from the direction the animal is coming from (wolf: small, four toes; bear: big, five toes).
+func _make_tracks(big: bool) -> void:
+	var pp: Vector3 = game.player.global_position
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 1.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	var xs: Array[Transform3D] = []
+	var heading := -dir
+	var side := Vector3(-heading.z, 0.0, heading.x)
+	var step_len := 1.5 if big else 0.95
+	var k := 0
+	var d := 70.0
+	while d > 12.0:
+		var base := pp + dir * d + side * (0.25 if k % 2 == 0 else -0.25) * (2.0 if big else 1.0)
+		var q2 := Vector2(base.x, base.z)
+		if not game.in_town(q2, 6.0) and not game.in_yard(q2) and not game.tree_near(q2, 0.8):
+			var gy: float = game.ground_at(base.x, base.z)
+			var yaw := atan2(heading.x, heading.z)
+			var b := Basis(Vector3.UP, yaw)
+			var pad := (Vector3(0.34, 0.07, 0.42) if big else Vector3(0.17, 0.05, 0.2))
+			xs.append(Transform3D(b * Basis.from_scale(pad), Vector3(base.x, gy + 0.005, base.z)))
+			var toes := 5 if big else 4
+			for t in toes:
+				var a := (float(t) / float(toes - 1) - 0.5) * 1.5
+				var off := b * Vector3(sin(a) * (0.3 if big else 0.15), 0.0, 0.2 * cos(a) + (0.3 if big else 0.15))
+				var ts := (Vector3(0.12, 0.06, 0.15) if big else Vector3(0.06, 0.04, 0.08))
+				xs.append(Transform3D(b * Basis.from_scale(ts), Vector3(base.x + off.x, game.ground_at(base.x + off.x, base.z + off.z) + 0.005, base.z + off.z)))
+		d -= step_len
+		k += 1
+	mm.instance_count = xs.size()
+	for i in xs.size():
+		mm.set_instance_transform(i, xs[i])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = Color(0.52, 0.58, 0.7)
+	mt.roughness = 1.0
+	mi.material_override = mt
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tracks = Node3D.new()
+	tracks.add_child(mi)
+	add_child(tracks)
 
 # ---- wolves -----------------------------------------------------------------------------------------------------------------
 
@@ -340,6 +548,9 @@ func _tick_bear(delta: float) -> void:
 func step(delta: float) -> void:
 	if game == null or game.player == null:
 		return
+	_tick_flares(delta)
+	if event != "" and phase == "active":
+		_flare_scare()
 	if event == "":
 		if day() < FIRST_DAY or game.driving:
 			return

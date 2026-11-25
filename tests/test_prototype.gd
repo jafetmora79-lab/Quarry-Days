@@ -673,6 +673,46 @@ func run() -> void:
 	for i in 600:
 		g.predators.step(0.25)
 	ok(not g.predators.active() and g.s.warmth >= hp0 - 0.01, "the bear leaves and nothing was hurt")
+	# --- tracks, flares and bear spray
+	g.predators.start_event("wolves", Vector3(1, 0, 0))
+	ok(g.predators.tracks != null and g.predators.tracks.get_child_count() == 1 and (g.predators.tracks.get_child(0) as MultiMeshInstance3D).multimesh.instance_count > 20, "prints in the snow lead in from where the wolves come")
+	for i in 40:
+		g.predators.step(0.5)
+	g.econ.flares = 0
+	ok(g.light_flare() == "none", "no flare, nothing lit")
+	g.econ.flares = 2
+	ok(g.light_flare() == "lit" and g.econ.flares == 1 and g.predators.flare_count() == 1, "F lights a flare and uses one up")
+	g.predators.add_flare(g.predators.wolves[0].root.global_position)
+	g.predators.step(0.25)
+	ok(g.predators.phase == "leave" and g.predators.scared_count >= 1, "wolves near a burning flare turn tail")
+	for i in 400:
+		g.predators.step(0.25)
+	ok(g.predators.flare_count() == 0 and not g.predators.active(), "the flares burn out and the wolves are gone")
+	g.predators.start_event("bear", Vector3(0, 0, -1))
+	for i in 40:
+		g.predators.step(0.5)
+	var bp: Vector3 = g.predators.bear.root.global_position
+	g.player.global_position = Vector3(bp.x, g.ground_at(bp.x, bp.z + 7.0), bp.z + 7.0)
+	g.player.cam.global_rotation = Vector3(0.0, 0.0, 0.0)             ## faces -Z, toward the bear
+	g.econ.sprays = 0
+	ok(g.use_spray() == "none", "no spray, no blast")
+	g.econ.sprays = 2
+	var sprayed: String = g.use_spray()
+	ok(sprayed == "hit" and g.predators.bear_state == "leave" and g.econ.sprays == 1, "bear spray in the face makes the bear bolt")
+	for i in 600:
+		g.predators.step(0.25)
+	ok(not g.predators.active(), "the sprayed bear is gone")
+	g.predators.start_event("bear", Vector3(0, 0, -1))
+	for i in 40:
+		g.predators.step(0.5)
+	g.player.cam.global_rotation = Vector3(0.0, PI, 0.0)                  ## looking the wrong way
+	ok(g.use_spray() == "miss" and g.predators.bear_state != "leave", "spraying the wrong way hits nothing")
+	g.predators._end()
+	g.econ.money = 100
+	var fl0: int = g.econ.flares
+	g.shop_action("tools", "flare")
+	g.shop_action("tools", "spray")
+	ok(g.econ.flares == fl0 + 1 and g.econ.money == 100 - Economy.FLARE_PRICE - Economy.SPRAY_PRICE, "the tool shop sells flares and bear spray")
 	# --- the mountain country: four composed sectors, decorative only, outside the playable ground, hazed by distance
 	var mt: Node3D = g.mountains
 	ok(mt != null and int(mt.get_meta("placed", 0)) == 4, "the four mountain sectors are built (%d)" % int(mt.get_meta("placed", 0)))

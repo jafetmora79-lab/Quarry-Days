@@ -158,6 +158,9 @@ func _refresh() -> void:
 			var liters: int = int(Truck.TANK - game.truck.fuel)
 			_row("Fill the truck's tank   (%d L, $%d)" % [liters, liters * Economy.FUEL_PRICE], "Park the truck by the pumps outside first." if not near else "The tank holds %d L; it has %d L." % [int(Truck.TANK), int(game.truck.fuel)], near and liters > 0 and econ.money >= Economy.FUEL_PRICE, "fuel_fill")
 			_row("Jerry can   (8 L)   $%d" % Economy.JERRY_PRICE, "Carry it and press R next to the truck to pour it in.   You have %d." % econ.jerry, econ.money >= Economy.JERRY_PRICE, "jerry")
+			_header("SAFETY")
+			_row("Signal flare   $%d" % Economy.FLARE_PRICE, "Press F to light one. It burns about 50 seconds and wolves and bears will not come near it.   You have %d." % econ.flares, econ.money >= Economy.FLARE_PRICE, "flare")
+			_row("Bear spray   $%d" % Economy.SPRAY_PRICE, "Press G to spray whatever is straight ahead, within 9 metres. One blast.   You have %d." % econ.sprays, econ.money >= Economy.SPRAY_PRICE, "spray")
 			_header("TOOLS")
 		var items := econ.listing(shop)
 		if items.is_empty():

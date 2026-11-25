@@ -1870,6 +1870,18 @@ func shop_action(shop: String, action: String) -> String:
 		econ.money -= liters * Economy.FUEL_PRICE
 		truck.fuel += liters
 		return "Filled %d litres for $%d. The tank has %d L." % [liters, liters * Economy.FUEL_PRICE, int(truck.fuel)]
+	if shop == "tools" and action == "flare":
+		if econ.money < Economy.FLARE_PRICE:
+			return "You can't afford that yet."
+		econ.money -= Economy.FLARE_PRICE
+		econ.flares += 1
+		return "A signal flare. Press F to light it. You have %d." % econ.flares
+	if shop == "tools" and action == "spray":
+		if econ.money < Economy.SPRAY_PRICE:
+			return "You can't afford that yet."
+		econ.money -= Economy.SPRAY_PRICE
+		econ.sprays += 1
+		return "Bear spray. Press G to use it on something ahead. You have %d." % econ.sprays
 	if shop == "tools" and action == "jerry":
 		if econ.money < Economy.JERRY_PRICE:
 			return "You can't afford that yet."
@@ -2145,6 +2157,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("refuel") and not driving and not menu_open:
 		pour_jerry()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and not driving and not menu_open:
+		if event.physical_keycode == KEY_F:
+			light_flare()
+			return
+		if event.physical_keycode == KEY_G:
+			use_spray()
+			return
 	if driving and not menu_open:
 		if event.is_action_pressed("interact"):
 			exit_truck()
@@ -2428,6 +2447,37 @@ func pour_jerry() -> String:
 	return "poured"
 
 # ---- loop ---------------------------------------------------------------------------------------------------------------
+
+## F: light a signal flare a few metres ahead. Wolves and bears stay clear of it while it burns.
+func light_flare() -> String:
+	if econ.flares <= 0:
+		hud.say("You have no flares. The tool shop sells them.")
+		return "none"
+	if predators.flare_count() >= 3:
+		return "enough"
+	econ.flares -= 1
+	var fwd := -player.cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var at: Vector3 = player.global_position + fwd * 2.5
+	at.y = ground_at(at.x, at.z)
+	predators.add_flare(at)
+	hud.say("Flare lit. Hold your ground, the animals will not come near it. %d left." % econ.flares)
+	return "lit"
+
+## G: bear spray at whatever is straight ahead within 9 metres.
+func use_spray() -> String:
+	if econ.sprays <= 0:
+		hud.say("You have no bear spray. The tool shop sells it.")
+		return "none"
+	econ.sprays -= 1
+	var fwd := -player.cam.global_transform.basis.z
+	var hit: bool = predators.spray(player.global_position, fwd)
+	if hit:
+		hud.say("A cloud of spray. It bolts. %d cans left." % econ.sprays)
+	else:
+		hud.say("Nothing in range. The can hisses and empties. %d left." % econ.sprays)
+	return "hit" if hit else "miss"
 
 func _physics_process(delta: float) -> void:
 	s.indoors = player_indoors()
