@@ -42,3 +42,26 @@ Reviewed against DESIGN.md and GAME_LOGIC.md after phases 1-3 (survival loop, to
 4. Wildlife.
 5. Bunker, generator and story.
 6. Polish: models, sound, NPCs.
+
+---
+
+## Review on 2026-11-25 (after phase 4 and the visual passes)
+
+**Fixed since the first review:** sleep rules, planks from your own logs, hungry mornings, shop hours, collapse penalty, seasons and weather with blizzards and the radio forecast, a 1500 m road, truck fuel and log bed, wolves and the bear (with flares, bear spray and tracks), cold rules (wetness, shivering, cabin cooling), sound, sky, mountains, houses, vehicles, shovelling with physics, town streets and townsfolk.
+
+**Incoherences found**
+1. GAME_LOGIC.md says "Tools never wear out", and a whetstone / dulling axe was briefly added. It was removed again. (GAME_LOGIC section 10 still says collapse wears gear; that line should go, as the code does not do it.)
+2. The diner owner's story talks about a hatch in the forest, and townsfolk now hint at the shelter, but there is no bunker in the game: the promise is not kept yet.
+3. Predator events are "never hurt you", while GAME_LOGIC section 9 says they cost health and warmth. This is deliberate (forgiving) and should be written into the doc.
+4. Names: the game is Timberline, the repo Timberlane, the player has no name, and "Harlan" is the old owner. Still to decide.
+5. Wolves keep their distance and leave, where the doc says they close in if you keep chopping. Fine, but the doc should say so.
+
+**Not built, in order of what the plan needs most**
+1. Bunker: the metal-sound patch, the hatch, restoration stages, the generator, story milestones, the sandbox ending. This is the spine of the story.
+2. Truck depth: chains, plough blade, engine upgrades. Hauling: log carrier exists; sled and weight do not.
+3. Cold gear beyond the coat tiers (boots, gloves, hats); chainsaw; hunting rifle (later).
+4. Cabin: bedroom as a real room, stove cooking, placing furniture yourself.
+5. Town trust beyond the mill quota (shop stock), furnished interiors.
+6. Difficulty options.
+
+**On track?** The survival and economy loops and the world are well ahead of the plan; the story (bunker, generator, ending) is the part that has not started, and a lot of recent work went into visuals. Next should be the bunker.

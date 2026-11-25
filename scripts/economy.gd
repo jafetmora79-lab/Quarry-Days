@@ -8,9 +8,6 @@ const PIECE_PRICE := 5                   ## a split piece sells for a bit more t
 const BREAKFAST_PRICE := 12
 const FUEL_PRICE := 2                   ## per litre at the pumps
 const FLARE_PRICE := 14                 ## a signal flare: burns about 50 s and keeps wolves and bears away
-const STONE_PRICE := 12                 ## a whetstone: sharpens a dull axe
-const DULL_AFTER := 40                   ## swings at trees before the edge starts to go
-const DULL_FULL := 120                   ## swings at which the axe is as dull as it gets (30% weaker)
 const SPRAY_PRICE := 40                 ## bear spray: one can, one blast
 const JERRY_PRICE := 18                  ## a can that holds 8 litres
 const OVER_QUOTA := 0.3                  ## what the mill pays past its daily limit
@@ -24,8 +21,6 @@ var sold_day: int = -1
 var jerry: int = 0                       ## full jerry cans you carry (R next to the truck pours one in)
 var flares: int = 0                      ## signal flares you carry (F lights one)
 var sprays: int = 0                      ## cans of bear spray you carry (G sprays)
-var stones: int = 0                      ## whetstones you carry (X sharpens the axe)
-var axe_swings: int = 0                  ## swings at trees since the axe was last sharpened
 var planks: int = 0                      ## planks sawn from your logs, kept at the sawmill; projects use them up
 
 ## When each shop is open, in minutes from midnight: [from, until).
@@ -94,24 +89,8 @@ func mill_pay(units: int, price: int, day: int) -> int:
 	sold_today += units
 	return full * price + int(round(rest * price * OVER_QUOTA))
 
-## 0 = sharp, 1 = as dull as it gets.
-func dullness() -> float:
-	return clampf(float(axe_swings - DULL_AFTER) / float(DULL_FULL - DULL_AFTER), 0.0, 1.0)
-
 func axe_damage() -> float:
-	return (35.0 if has("felling_axe") else 25.0) * (1.0 - 0.3 * dullness())
-
-## Every swing at a tree wears the edge a little. Returns true on the swing where it first starts to dull.
-func note_chop() -> bool:
-	axe_swings += 1
-	return axe_swings == DULL_AFTER
-
-func sharpen() -> bool:
-	if stones <= 0:
-		return false
-	stones -= 1
-	axe_swings = 0
-	return true
+	return 35.0 if has("felling_axe") else 25.0
 
 func axe_cost() -> float:
 	return 6.0 if has("felling_axe") else 8.0
@@ -221,7 +200,7 @@ func buy(id: String) -> String:
 	return "ok"
 
 func to_dict() -> Dictionary:
-	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day, "planks": planks, "jerry": jerry, "flares": flares, "sprays": sprays, "stones": stones, "axe_swings": axe_swings}
+	return {"money": money, "owned": owned.keys(), "trust": trust, "last_visit_day": last_visit_day, "sold_today": sold_today, "sold_day": sold_day, "planks": planks, "jerry": jerry, "flares": flares, "sprays": sprays}
 
 func from_dict(d: Dictionary) -> void:
 	money = int(d.get("money", 25))
@@ -236,8 +215,6 @@ func from_dict(d: Dictionary) -> void:
 	jerry = int(d.get("jerry", 0))
 	flares = int(d.get("flares", 0))
 	sprays = int(d.get("sprays", 0))
-	stones = int(d.get("stones", 0))
-	axe_swings = int(d.get("axe_swings", 0))
 
 ## What the diner owner says as you become a regular. He knew the land's first owner as a boy.
 const OWNER_LINES: Array[String] = [

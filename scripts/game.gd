@@ -64,6 +64,7 @@ var sky_decor: SkyDecor
 var snow_thrower: SnowThrower
 var shovel_loaded: bool = false             ## snow on the shovel: the next swing throws it where you aim
 var predators: Predators
+var villagers: Villagers
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
 var terrain_n: int = 0
@@ -157,6 +158,8 @@ func _ready() -> void:
 	sky_decor.setup(self)
 	snow_thrower = SnowThrower.new()
 	snow_thrower.setup(self)
+	villagers = Villagers.new()
+	villagers.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -1873,8 +1876,6 @@ func apply_swing(o: Object) -> String:
 		hud.say("Too tired to swing. Catch your breath.")
 		return "tired"
 	var tr := o as ChoppableTree
-	if econ.note_chop():
-		hud.say("The axe is getting dull. A whetstone (X) would bring the edge back.")
 	return "felled" if tr.chop(econ.axe_damage(), player.global_position) else "hit"
 
 func apply_interact(o: Object) -> String:
@@ -2014,12 +2015,6 @@ func shop_action(shop: String, action: String) -> String:
 		econ.money -= liters * Economy.FUEL_PRICE
 		truck.fuel += liters
 		return "Filled %d litres for $%d. The tank has %d L." % [liters, liters * Economy.FUEL_PRICE, int(truck.fuel)]
-	if shop == "tools" and action == "stone":
-		if econ.money < Economy.STONE_PRICE:
-			return "You can't afford that yet."
-		econ.money -= Economy.STONE_PRICE
-		econ.stones += 1
-		return "A whetstone. Press X to sharpen the axe. You have %d." % econ.stones
 	if shop == "tools" and action == "flare":
 		if econ.money < Economy.FLARE_PRICE:
 			return "You can't afford that yet."
@@ -2314,9 +2309,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_G:
 			use_spray()
 			return
-		if event.physical_keycode == KEY_X:
-			sharpen_axe()
-			return
 	if driving and not menu_open:
 		if event.is_action_pressed("interact"):
 			exit_truck()
@@ -2600,17 +2592,6 @@ func pour_jerry() -> String:
 	return "poured"
 
 # ---- loop ---------------------------------------------------------------------------------------------------------------
-
-## X: sharpen the axe with a whetstone.
-func sharpen_axe() -> String:
-	if econ.axe_swings < Economy.DULL_AFTER:
-		hud.say("The axe is still sharp.")
-		return "sharp"
-	if not econ.sharpen():
-		hud.say("You need a whetstone. The tool shop sells them.")
-		return "none"
-	hud.say("A few strokes on the stone and the edge bites again. %d whetstones left." % econ.stones)
-	return "sharpened"
 
 ## F: light a signal flare a few metres ahead. Wolves and bears stay clear of it while it burns.
 func light_flare() -> String:

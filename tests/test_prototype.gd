@@ -896,20 +896,6 @@ func run() -> void:
 		if ch.has_meta("road_snow"):
 			rsn += 1
 	ok(rsn == 3, "a thin layer of snow lies on the cabin road, the town loop and the south road (%d)" % rsn)
-	var ec := Economy.new()
-	var dmg0 := ec.axe_damage()
-	for i in 200:
-		ec.note_chop()
-	ok(ec.dullness() == 1.0 and absf(ec.axe_damage() - dmg0 * 0.7) < 0.01, "a dull axe cuts 30% weaker")
-	ok(not ec.sharpen(), "sharpening needs a whetstone")
-	ec.stones = 1
-	ok(ec.sharpen() and ec.axe_swings == 0 and absf(ec.axe_damage() - dmg0) < 0.01 and ec.stones == 0, "a whetstone restores the edge")
-	g.econ.axe_swings = 90
-	g.econ.stones = 0
-	ok(g.sharpen_axe() == "none", "no whetstone, still dull")
-	g.econ.stones = 1
-	ok(g.sharpen_axe() == "sharpened" and g.econ.axe_swings == 0, "X sharpens the axe")
-	ok(g.sharpen_axe() == "sharp", "a sharp axe needs nothing")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank
@@ -938,6 +924,43 @@ func run() -> void:
 	ok(fm2.explored_cells() == fm.explored_cells(), "the map survives being saved and loaded")
 	ok(g.fog.explored_at(0.0, 0.0), "the cabin's surroundings are known from the start")
 	ok(not g.fog.explored_at(g.TOWN.x, g.TOWN.y), "the town is not known until you get there")
+	# --- town life: villagers walk by day, go in at night and in storms, and greet you
+	var vl: Villagers = g.villagers
+	ok(vl != null and vl.folk.size() >= 5, "Pinecrest has townsfolk (%d)" % (vl.folk.size() if vl != null else 0))
+	g.s.minutes = 5.0 * 1440.0 + 12.0 * 60.0
+	g.storm = 0.0
+	g.player.global_position = Vector3(g.TOWN.x + 200.0, g.ground_at(g.TOWN.x + 200.0, g.TOWN.y + 200.0), g.TOWN.y + 200.0)
+	vl.step(0.1)
+	var f0: Villagers.Folk = vl.folk[0]
+	ok(vl.out and f0.root.visible, "the villagers are about at noon")
+	var f0p: Vector3 = f0.root.global_position
+	for i in 200:
+		vl.step(0.1)
+	ok(f0.root.global_position.distance_to(f0p) > 3.0 or f0.pause > 0.0, "a walker covers ground")
+	var all_on_ground := true
+	for f: Villagers.Folk in vl.folk:
+		var fp: Vector3 = f.root.global_position
+		if absf(fp.y - g.ground_at(fp.x, fp.z)) > 0.6:
+			all_on_ground = false
+	ok(all_on_ground, "they walk on the ground")
+	var f1: Villagers.Folk = vl.folk[1]
+	g.player.global_position = f1.root.global_position + Vector3(1.5, 0.0, 0.0)
+	f1.talk_cd = 0.0
+	f1.speaking = 0.0
+	f1.pause = 0.0
+	var t0 := f1.talked
+	vl.step(0.1)
+	ok(f1.talked == t0 + 1, "walk up to someone and they say something")
+	vl.step(0.1)
+	ok(f1.talked == t0 + 1, "they do not repeat themselves at once")
+	g.s.minutes = 5.0 * 1440.0 + 22.0 * 60.0
+	vl.step(0.1)
+	ok(not vl.out and not f0.root.visible, "at night everyone is indoors")
+	g.s.minutes = 5.0 * 1440.0 + 12.0 * 60.0
+	g.storm = 0.9
+	vl.step(0.1)
+	ok(not vl.out, "and so is everyone in a storm")
+	g.storm = 0.0
 	g.fog.reveal(g.TOWN.x, g.TOWN.y, 30.0)
 	ok(g.fog.explored_at(g.TOWN.x, g.TOWN.y), "reaching the town puts it on the map")
 	# --- saving and loading
