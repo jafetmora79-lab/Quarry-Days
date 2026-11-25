@@ -754,6 +754,10 @@ func _build_chopping_block(pos: Vector3) -> void:
 		var bm_ := Kit.model_on(block, "res://assets/furniture/FURN_chopping_block.glb", Vector2(0.0, 0.0), 0.0, 0.6, 2.7)
 		if bm_ != null:
 			bm_.set_meta("no_batch", true)
+			# the model is centred on all its parts (the split pieces too), not on the stump: shift it so the middle of the stump's top is exactly the block's centre
+			var off := Basis(Vector3.UP, 0.6) * Vector3(0.0009, 0.0, -0.0612) * 2.7
+			bm_.position.x = -off.x
+			bm_.position.z = -off.z
 	else:
 		Kit.cyl(block, Vector3(0, 0.3, 0), 0.5, 0.6, Color(0.36, 0.25, 0.16), Vector3.ZERO, 0.45, 12)
 		Kit.cyl(block, Vector3(0, 0.61, 0), 0.43, 0.03, Color(0.62, 0.48, 0.3), Vector3.ZERO, -1.0, 12)
