@@ -1191,8 +1191,8 @@ func run() -> void:
 	var pine_m := g.tree_mats[0] as StandardMaterial3D
 	ok(pine_m.albedo_color.b <= pine_m.albedo_color.g + 0.02 and not pine_m.disable_receive_shadows and pine_m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the pines carry no blue tint, receive shadows and use a pixel texture")
 	ok(pine_m.albedo_texture != null and pine_m.albedo_texture.get_width() <= 128 and pine_m.metallic_specular == 0.0, "the pine texture is 128 pixels and matte")
-	var far_m := g.tree_far_mats[0] as StandardMaterial3D
-	ok(far_m.vertex_color_is_srgb and far_m.albedo_color.get_luminance() > 0.8, "far pines use the same dark greens as the near ones (not pale)")
+	var far_m := g.tree_far_mats[0] as ShaderMaterial
+	ok(far_m != null and far_m.shader != null and far_m.shader.code.contains("srgb_to_linear") and far_m.shader.code.contains("haze_mix"), "far pines read the dark greens as sRGB and fade to blue-grey with distance")
 	var axe_mi: MeshInstance3D = null
 	for mi_ in g.player.axe.find_children("*", "MeshInstance3D", true, false):
 		axe_mi = mi_

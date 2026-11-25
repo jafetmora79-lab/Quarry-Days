@@ -412,7 +412,7 @@ static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wo
 		sm.size = Vector3(width_x + 0.8, 0.22, length - 0.1)
 		snow_mi.mesh = sm
 		snow_mi.position.y = 0.17
-		snow_mi.material_override = mat(Color(0.74, 0.76, 0.8), 0.8) if not textured else _tex_mat("res://assets/textures/T_snow_pixel.png", Color(0.7, 0.71, 0.74), 0.09)
+		snow_mi.material_override = mat(Color(0.6, 0.62, 0.66), 0.8) if not textured else _tex_mat("res://assets/textures/T_snow_pixel.png", Color(0.7, 0.71, 0.74), 0.09)
 		slab.add_child(snow_mi)
 	gable(parent, base_y - 0.02, depth_z * 0.5 - 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
 	gable(parent, base_y - 0.02, -depth_z * 0.5 + 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
@@ -486,13 +486,13 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		for k in 4:
 			box(root, Vector3(-hx * 0.6, h + 0.45 + k * 0.5, -hz * 0.3), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
 		box(root, Vector3(-hx * 0.6, h + 2.55, -hz * 0.3), Vector3(0.76, 0.1, 0.76), Color(0.36, 0.33, 0.32), false)
-		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.74, 0.76, 0.8), false)
+		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.6, 0.62, 0.66), false)
 	if opts.get("porch", false):
 		box(root, Vector3(0, 0.18, hz + 1.3), Vector3(size.x * 0.8, 0.12, 2.4), Color(0.4, 0.28, 0.18))
 		box(root, Vector3(-size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(0, 2.75, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.15, 2.8), Color(0.3, 0.2, 0.12), false)
-		box(root, Vector3(0, 2.92, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.18, 2.8), Color(0.74, 0.76, 0.8), false)
+		box(root, Vector3(0, 2.92, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.18, 2.8), Color(0.6, 0.62, 0.66), false)
 	if opts.has("awning"):
 		var ac: Color = opts["awning"]
 		for i in 8:
@@ -561,7 +561,7 @@ static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: C
 			box(root, Vector3(wx + sx, 1.6, fz), Vector3(0.07, 0.86, 0.08), frame, false)
 		box(root, Vector3(wx, 1.6, fz + 0.01), Vector3(0.035, 0.8, 0.06), frame, false)
 		box(root, Vector3(wx, 1.6 - 0.49, fz + 0.04), Vector3(1.34, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
-		box(root, Vector3(wx, 1.6 - 0.45, fz + 0.04), Vector3(1.3, 0.05, 0.18), Color(0.74, 0.76, 0.8), false)
+		box(root, Vector3(wx, 1.6 - 0.45, fz + 0.04), Vector3(1.3, 0.05, 0.18), Color(0.6, 0.62, 0.66), false)
 		if not opts.has("awning"):
 			for sx in [-0.78, 0.78]:
 				box(root, Vector3(wx + sx, 1.6, fz + 0.01), Vector3(0.3, 0.9, 0.05), shutter, false)
@@ -571,7 +571,7 @@ static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: C
 	box(root, Vector3(0.88, 1.1, hz + 0.07), Vector3(0.1, 2.25, 0.1), frame_door, false)
 	box(root, Vector3(0, 2.25, hz + 0.07), Vector3(1.86, 0.1, 0.1), frame_door, false)
 	box(root, Vector3(0, 0.07, hz + 0.6), Vector3(2.0, 0.14, 0.7), Color(0.38, 0.26, 0.16), false)
-	box(root, Vector3(0, 0.16, hz + 0.6), Vector3(1.9, 0.04, 0.6), Color(0.74, 0.76, 0.8), false)
+	box(root, Vector3(0, 0.16, hz + 0.6), Vector3(1.9, 0.04, 0.6), Color(0.6, 0.62, 0.66), false)
 	# a lantern beside the door
 	var lx := 1.35
 	box(root, Vector3(lx, 2.15, hz + 0.18), Vector3(0.05, 0.05, 0.36), Color(0.14, 0.12, 0.1), false)
@@ -620,17 +620,73 @@ static func counter(parent: Node, size: Vector2, shop_id: String) -> void:
 
 # ---- fences and small props -------------------------------------------------------------------------------------
 
-static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(0.4, 0.28, 0.17)) -> void:
+## One box (posts, rails) added to a textured wood mesh: the grain (the texture's y axis) always runs along the box's longest side, each box starts at its own place in the texture.
+static func _wood_box(st: SurfaceTool, xf: Transform3D, size: Vector3, tone: Color, rr: RandomNumberGenerator) -> void:
+	var h := size * 0.5
+	var long_ax := 0
+	if size.y >= size.x and size.y >= size.z:
+		long_ax = 1
+	elif size.z >= size.x:
+		long_ax = 2
+	var off := Vector2(rr.randf(), rr.randf())
+	for ax in 3:
+		for sgn: float in [-1.0, 1.0]:
+			var nrm := Vector3.ZERO
+			nrm[ax] = sgn
+			var a1 := (ax + 1) % 3
+			var a2 := (ax + 2) % 3
+			var vax := long_ax if long_ax != ax else a2
+			var uax := a1 if a1 != vax else a2
+			var eu := Vector3.ZERO
+			eu[uax] = 1.0
+			var ev := Vector3.ZERO
+			ev[vax] = 1.0
+			var centre := nrm * h[ax]
+			var pts: Array[Vector3] = []
+			var uvs: Array[Vector2] = []
+			for q: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				pts.append(centre + eu * q.x * h[uax] + ev * q.y * h[vax])
+				uvs.append(Vector2((q.x * h[uax] + h[uax]) * 1.6, (q.y * h[vax] + h[vax]) * 1.0) + off)
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				st.set_color(tone)
+				st.set_normal(xf.basis * nrm)
+				st.set_uv(uvs[k])
+				st.add_vertex(xf * pts[k])
+
+static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(0.4, 0.28, 0.17), textured: bool = false) -> void:
 	var d := b - a
 	var len := d.length()
 	if len < 0.5:
 		return
 	var yaw := atan2(d.x, d.z)
 	var n := maxi(1, int(round(len / 2.4)))
+	if textured:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var rr := RandomNumberGenerator.new()
+		rr.seed = int(absf(a.x * 31.0 + a.z * 57.0)) + n
+		for i in n + 1:
+			var p := a + d * (float(i) / float(n))
+			var sh := rr.randf_range(0.86, 1.0)
+			_wood_box(st, Transform3D(Basis.IDENTITY, p + Vector3(0, 0.55, 0)), Vector3(0.14, 1.1, 0.14), Color(sh, sh, sh), rr)
+		for hgt in [0.45, 0.85]:
+			var sh2 := rr.randf_range(0.88, 1.0)
+			_wood_box(st, Transform3D(Basis(Vector3.UP, yaw), (a + b) * 0.5 + Vector3(0, hgt, 0)), Vector3(0.07, 0.09, len), Color(sh2, sh2, sh2), rr)
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = st.commit()
+		wmi.material_override = weathered_log_mat()
+		parent.add_child(wmi)
+		for i in n + 1:
+			var p2 := a + d * (float(i) / float(n))
+			var cap := box(parent, p2 + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.6, 0.62, 0.66), false)
+			cap.rotation.y = yaw
+		var wall2 := box(parent, (a + b) * 0.5 + Vector3(0, 0.55, 0), Vector3(0.12, 1.1, len), Color.WHITE, true, false)
+		wall2.rotation.y = yaw
+		return
 	for i in n + 1:
 		var p := a + d * (float(i) / float(n))
 		box(parent, p + Vector3(0, 0.55, 0), Vector3(0.14, 1.1, 0.14), col, false)
-		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.74, 0.76, 0.8), false)
+		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.6, 0.62, 0.66), false)
 		snow.rotation.y = yaw
 	for hgt in [0.45, 0.85]:
 		var r := box(parent, (a + b) * 0.5 + Vector3(0, hgt, 0), Vector3(0.07, 0.09, len), col, false)
@@ -639,7 +695,7 @@ static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(
 	wall.rotation.y = yaw
 
 ## A fence around a rectangle on flat ground, with a gate gap on one side (0 none, 1 +z, 2 -z, 3 +x, 4 -x), `gate` metres wide.
-static func fence_rect(parent: Node, centre: Vector3, size: Vector2, gate_side: int = 0, gate: float = 3.0, col: Color = Color(0.4, 0.28, 0.17)) -> void:
+static func fence_rect(parent: Node, centre: Vector3, size: Vector2, gate_side: int = 0, gate: float = 3.0, col: Color = Color(0.4, 0.28, 0.17), textured: bool = false) -> void:
 	var hx := size.x * 0.5
 	var hz := size.y * 0.5
 	var c := centre
@@ -651,10 +707,10 @@ static func fence_rect(parent: Node, centre: Vector3, size: Vector2, gate_side: 
 		if sides[i] == gate_side:
 			var mid := (a + b) * 0.5
 			var dir := (b - a).normalized()
-			fence_line(parent, c + a, c + mid - dir * gate * 0.5, col)
-			fence_line(parent, c + mid + dir * gate * 0.5, c + b, col)
+			fence_line(parent, c + a, c + mid - dir * gate * 0.5, col, textured)
+			fence_line(parent, c + mid + dir * gate * 0.5, c + b, col, textured)
 		else:
-			fence_line(parent, c + a, c + b, col)
+			fence_line(parent, c + a, c + b, col, textured)
 
 static func snow_pile(parent: Node, pos: Vector3, radius: float, height: float) -> void:
 	var mi := MeshInstance3D.new()
@@ -664,7 +720,7 @@ static func snow_pile(parent: Node, pos: Vector3, radius: float, height: float) 
 	sm.radial_segments = 10
 	sm.rings = 5
 	mi.mesh = sm
-	mi.material_override = mat(Color(0.74, 0.76, 0.8), 0.85)
+	mi.material_override = mat(Color(0.6, 0.62, 0.66), 0.85)
 	mi.position = pos + Vector3(0, height * 0.25, 0)
 	mi.scale = Vector3(1.0, height / (radius * 2.0) * 1.6, 1.0)
 	parent.add_child(mi)
@@ -688,7 +744,7 @@ static func barrel(parent: Node, pos: Vector3, col: Color = Color(0.42, 0.3, 0.2
 static func crate(parent: Node, pos: Vector3, size: float = 0.7, yaw: float = 0.0) -> void:
 	var b := box(parent, pos + Vector3(0, size * 0.5, 0), Vector3(size, size, size), Color(0.52, 0.4, 0.24))
 	b.rotation.y = yaw
-	var top := box(parent, pos + Vector3(0, size + 0.03, 0), Vector3(size * 0.95, 0.06, size * 0.95), Color(0.74, 0.76, 0.8), false)
+	var top := box(parent, pos + Vector3(0, size + 0.03, 0), Vector3(size * 0.95, 0.06, size * 0.95), Color(0.6, 0.62, 0.66), false)
 	top.rotation.y = yaw
 
 ## A stack of cut logs lying side by side in rows (a woodpile). Axis runs along `yaw`.
@@ -702,7 +758,7 @@ static func log_stack(parent: Node, pos: Vector3, yaw: float, length: float, row
 		for k in n:
 			var x := (k - (n - 1) * 0.5) * 0.36
 			cyl(root, Vector3(x, 0.17 + r * 0.31, 0), 0.17, length, Color(0.42, 0.28, 0.16) * (0.9 + 0.1 * float((k + r) % 3)), Vector3(90, 0, 0), -1.0, 7)
-	box(root, Vector3(0, rows * 0.31 + 0.13, 0), Vector3(width * 0.36, 0.1, length), Color(0.74, 0.76, 0.8), false)
+	box(root, Vector3(0, rows * 0.31 + 0.13, 0), Vector3(width * 0.36, 0.1, length), Color(0.6, 0.62, 0.66), false)
 	box(root, Vector3(0, rows * 0.15, 0), Vector3(width * 0.36, rows * 0.31, length), Color.WHITE, true, false)
 
 static func trash_bag(parent: Node, pos: Vector3) -> void:
@@ -822,8 +878,8 @@ static func pickup(parent: Node, pos: Vector3, yaw: float, col: Color) -> Node3D
 	var body := box(root, Vector3(0, 0.85, 0), Vector3(1.9, 0.8, 4.6), col)
 	box(root, Vector3(0, 1.55, 0.7), Vector3(1.8, 0.85, 1.7), col.lightened(0.05))
 	box(root, Vector3(0, 1.57, 1.57), Vector3(1.6, 0.55, 0.05), Color(0.35, 0.45, 0.55), false)
-	box(root, Vector3(0, 1.96, 0.7), Vector3(1.85, 0.1, 1.75), Color(0.74, 0.76, 0.8), false)
-	box(root, Vector3(0, 1.3, -1.5), Vector3(1.7, 0.1, 1.9), Color(0.74, 0.76, 0.8), false)
+	box(root, Vector3(0, 1.96, 0.7), Vector3(1.85, 0.1, 1.75), Color(0.6, 0.62, 0.66), false)
+	box(root, Vector3(0, 1.3, -1.5), Vector3(1.7, 0.1, 1.9), Color(0.6, 0.62, 0.66), false)
 	for sx in [-0.95, 0.95]:
 		for sz in [-1.4, 1.5]:
 			cyl(root, Vector3(sx, 0.4, sz), 0.4, 0.28, Color(0.08, 0.08, 0.09), Vector3(0, 0, 90))

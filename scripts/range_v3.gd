@@ -275,7 +275,7 @@ func _terrain_colour(h: float, slope: float, mid: Vector3) -> Color:
 	var col := forest.lerp(forest_b, n)
 	var line := 210.0 + 60.0 * (noise.get_noise_2d(mid.x * 0.7, mid.z * 0.7))
 	col = col.lerp(snow, smoothstep(line - 40.0, line + 120.0, rel))
-	var rocky := smoothstep(0.42, 0.85, slope)
+	var rocky := smoothstep(0.3, 0.7, slope)
 	col = col.lerp(rock.lerp(rock_b, n), rocky * (0.35 + 0.65 * smoothstep(60.0, 220.0, rel)))
 	col = col.lerp(snow, smoothstep(0.55, 0.25, slope) * smoothstep(180.0, 320.0, rel) * 0.6)         ## snow collects on the gentle high ground
 	return col * rng.randf_range(0.95, 1.05)

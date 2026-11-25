@@ -80,3 +80,13 @@ Goal: cozy, semi-realistic low-poly with pixel textures and natural colours; mat
 - Dry grass: shorter, duller straw, 7 blades per tuft, noise-driven clumping (fewer tufts, varied height).
 - Axe and arms: `Kit.grade_node(model, 0.78, 0.9)`.
 
+
+## Final Environmental Art Polish V4.1
+
+- Distant forests: `shaders/far_tree.gdshader` (vertex-coloured far pines read as sRGB) fades saturation, contrast and value toward a blue-grey with distance (exponential, strongest in the first few hundred metres); `_update_sky` feeds it the haze colour. No new fog.
+- Mountains: `mountain_tex.gdshader` also treats steep faces as bare slate (`wup`), with a stronger rock mix and a darker slate; foothill rock starts at lower slopes.
+- Cabin wood: `T_log_weathered_pixel.png` is now a 32 px warm-brown texture with long grain bands (clean, chunky); the cabin yard fence uses it (one merged mesh per fence run, grain along each board).
+- Snow banks: road and street banks are subdivided finer with sideways and height wander (irregular faceted heaps); painted-in snow on batched imported models gets blocky tone patches and is brought to the ground-snow level; plain snow boxes sit at 0.6 so they no longer clip.
+- Lighting: shadow opacity 0.62, ambient 0.6 to 0.54, sun 0.9 at noon.
+- HUD notification wraps (`draw_multiline_string`) in a column of at most 58% of the screen width, with font size scaled to the window height.
+- The cabin's yard lamp moved from (3.2, 11.3) to (-6.4, 8.6) so it no longer stands in front of the truck; it is only a visual prop.

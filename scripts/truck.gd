@@ -165,7 +165,7 @@ func _build_model_boxes() -> void:
 	model.name = "Model"
 	add_child(model)
 	var paint := Color(0.24, 0.4, 0.3)
-	var snow := Color(0.74, 0.76, 0.8)
+	var snow := Color(0.6, 0.62, 0.66)
 	var dark := Color(0.1, 0.1, 0.11)
 	_pm(model, Vector3(0, 0.82, 0.2), Vector3(1.9, 0.7, 4.6), paint)
 	_pm(model, Vector3(0, 1.12, -1.7), Vector3(1.84, 0.3, 1.4), paint)

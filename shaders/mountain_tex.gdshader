@@ -13,14 +13,16 @@ uniform float fog_cap = 0.42;               // but never more than this in clear
 uniform float haze_max = 0.5;
 uniform float tint_strength = 0.0;
 uniform vec3 tint : source_color = vec3(0.86, 0.93, 1.1);
-uniform float rock_contrast = 0.6;         // exposed rock is pushed to a slate grey so it stays readable against the snow
-uniform vec3 slate : source_color = vec3(0.30, 0.32, 0.36);
+uniform float rock_contrast = 0.9;         // exposed rock is pushed to a slate grey so it stays readable against the snow
+uniform vec3 slate : source_color = vec3(0.27, 0.29, 0.33);
 uniform float saturation = 0.72;            // the painted texture is much bluer than natural rock and snow: pull it back toward grey
 
 varying float vdist;
+varying float wup;                          // how much a face points up: steep faces are bare rock, snow holds only on gentler ground
 
 void vertex() {
 	vdist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	wup = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 }
 
 void fragment() {
@@ -29,9 +31,9 @@ void fragment() {
 	c = mix(c, c * tint, tint_strength);
 	float lum = dot(c, vec3(0.299, 0.587, 0.114));
 	c = mix(vec3(lum), c, saturation);
-	float rk = 1.0 - smoothstep(0.36, 0.72, lum);
+	float rk = max(1.0 - smoothstep(0.45, 0.84, lum), 0.85 * (1.0 - smoothstep(0.25, 0.7, abs(wup))));
 	c = mix(c, slate * (0.7 + 0.7 * lum), rk * rock_contrast);
-	c *= mix(1.0, 0.93, smoothstep(0.6, 0.9, lum));         // and the snow is not allowed to glare
+	c *= mix(1.0, 0.88, smoothstep(0.6, 0.9, lum));         // and the snow is not allowed to glare
 	c = mix(c, mix(vec3(lum), c * vec3(0.92, 0.98, 1.06), 0.6), t * 0.7);
 	float f = min(1.0 - exp(-fog_density * vdist), fog_cap);
 	c = mix(c, fog_color, f);

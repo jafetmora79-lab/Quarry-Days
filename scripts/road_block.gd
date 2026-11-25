@@ -27,7 +27,7 @@ func setup(block_id: String, k: String, tree_mesh: Mesh, tree_mat: Material) -> 
 		sh.size = Vector3(9.0, 1.8, 3.4)
 		cs.position = Vector3(0, 0.9, 0)
 		var white := StandardMaterial3D.new()
-		white.albedo_color = Color(0.74, 0.76, 0.8)
+		white.albedo_color = Color(0.6, 0.62, 0.66)
 		white.roughness = 0.85
 		for spec in [[Vector3(0, 0.1, 0), Vector3(4.6, 1.6, 2.0)], [Vector3(-2.7, 0.0, 0.4), Vector3(2.0, 1.0, 1.5)], [Vector3(2.9, 0.0, -0.3), Vector3(1.8, 1.1, 1.4)], [Vector3(0.8, 0.0, 0.9), Vector3(2.2, 0.9, 1.2)]]:
 			var mi := MeshInstance3D.new()

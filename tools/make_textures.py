@@ -70,6 +70,32 @@ def road(n=128):
         img[y, x] *= 0.8
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
+def log_wood(n=32):
+    """Clean, chunky log wood: warm brown, long grain bands running down the image (along the log), slightly wobbling, a pair of small knots, a faint silvering. Restrained: not rotten."""
+    base = np.array([0.62, 0.43, 0.27])
+    img = np.ones((n, n, 3)) * base
+    x = 0
+    while x < n:
+        w = int(rng.integers(2, 5))
+        tone = rng.uniform(0.9, 1.08)
+        for xx in range(x, min(x + w, n)):
+            for yy in range(n):
+                sh = int(round(1.4 * np.sin(yy / 6.0 + x)))
+                img[yy, (xx + sh) % n] = base * tone
+        for yy in range(n):
+            sh = int(round(1.4 * np.sin(yy / 6.0 + x)))
+            img[yy, (x + sh) % n] = base * tone * 0.8
+        x += w
+    low = np.kron(tiled_noise(8, 4, rng), np.ones((n // 8, n // 8)))
+    img *= (0.96 + 0.08 * low)[:, :, None]
+    img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.05)
+    for _ in range(2):
+        kx, ky = rng.integers(2, n - 3, 2)
+        img[ky:ky + 3, kx:kx + 3] *= 0.7
+        img[ky + 1, kx + 1] *= 0.8
+    img *= np.array([0.99, 1.0, 1.01])
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
 def bark(n=64, base=(0.50, 0.35, 0.22), dark=(0.30, 0.20, 0.13), light=(0.66, 0.50, 0.34)):
     """Pixel-art pine bark: long vertical furrows (dark), flat plates between them (mid brown) and a few lighter ridges, wrapping seamlessly."""
     cols = n // 4
@@ -126,6 +152,6 @@ def shingles(n=64):
 Image.fromarray(bark(64), "RGB").save(os.path.join(OUT, "T_bark_pixel.png"))
 Image.fromarray(snow(128), "RGB").save(os.path.join(OUT, "T_snow_pixel.png"))
 Image.fromarray(road(128), "RGB").save(os.path.join(OUT, "T_road_pixel.png"))
-Image.fromarray(bark(64, base=(0.72, 0.6, 0.47), dark=(0.45, 0.37, 0.29), light=(0.86, 0.75, 0.6)), "RGB").save(os.path.join(OUT, "T_log_weathered_pixel.png"))
+Image.fromarray(log_wood(32), "RGB").save(os.path.join(OUT, "T_log_weathered_pixel.png"))
 Image.fromarray(shingles(64), "RGB").save(os.path.join(OUT, "T_shingle_pixel.png"))
 print("ok")

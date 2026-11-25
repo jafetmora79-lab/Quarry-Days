@@ -127,9 +127,13 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2(c.x - 170, c.y + 28), Vector2(340, 28)), Color(0.05, 0.05, 0.07, 0.55))
 		draw_string(font, Vector2(c.x - 170, c.y + 48), prompt, HORIZONTAL_ALIGNMENT_CENTER, 340, 18, Color(1, 1, 1))
 	if toast_t > 0.0:
-		var tw := minf(size.x - 40.0, 1000.0)
-		draw_rect(Rect2(Vector2(c.x - tw * 0.5, 56), Vector2(tw, 36)), Color(0.05, 0.05, 0.07, 0.55 * minf(1.0, toast_t)))
-		draw_string(font, Vector2(c.x - tw * 0.5, 80), toast, HORIZONTAL_ALIGNMENT_CENTER, tw, 20, Color(1.0, 0.95, 0.7, minf(1.0, toast_t)))
+		# the notification wraps onto as many lines as it needs, within a column that keeps clear of the corner readouts, and scales with the window
+		var fs := clampi(int(round(size.y / 900.0 * 20.0)), 15, 26)
+		var tw := minf(size.x * 0.58, 860.0)
+		var ts := font.get_multiline_string_size(toast, HORIZONTAL_ALIGNMENT_CENTER, tw, fs)
+		var fade := minf(1.0, toast_t)
+		draw_rect(Rect2(Vector2(c.x - tw * 0.5 - 12.0, 50), Vector2(tw + 24.0, ts.y + 18.0)), Color(0.05, 0.05, 0.07, 0.55 * fade))
+		draw_multiline_string(font, Vector2(c.x - tw * 0.5, 58.0 + font.get_ascent(fs)), toast, HORIZONTAL_ALIGNMENT_CENTER, tw, fs, -1, Color(1.0, 0.95, 0.7, fade))
 
 func _bar(pos: Vector2, label: String, value: float, col: Color, font: Font) -> void:
 	draw_rect(Rect2(pos, Vector2(180, 14)), Color(0, 0, 0, 0.55))

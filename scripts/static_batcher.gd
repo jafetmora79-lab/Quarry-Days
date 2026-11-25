@@ -106,7 +106,11 @@ static func _try_add(mi: MeshInstance3D, inv: Transform3D, cell: float, groups: 
 			col = Color(cols[i].r * sm.albedo_color.r, cols[i].g * sm.albedo_color.g, cols[i].b * sm.albedo_color.b, 1.0)
 			var hi := maxf(col.r, maxf(col.g, col.b))
 			if hi > 0.8 and hi - minf(col.r, minf(col.g, col.b)) < 0.14:
-				col = Color(col.r * 0.74, col.g * 0.74, col.b * 0.74, 1.0)      ## painted-in snow on imported models (logs, props) is paper white: bring it down to the ground snow's level
+				var wp := xf * verts[i]
+				var qcell := (wp * 1.6).floor()
+				var hsh := fposmod(sin(qcell.dot(Vector3(12.9898, 78.233, 37.719))) * 43758.5453, 1.0)         ## blocky patches of slightly different tone: pixel-like facets, not one flat white
+				var k := 0.6 * (0.86 + 0.24 * hsh)
+				col = Color(col.r * k, col.g * k * 1.01, col.b * k * 1.04, 1.0)      ## painted-in snow on imported models (logs, props) is paper white: bring it down to the ground snow's level
 		else:
 			col.a = 1.0
 		gc.append(col)
