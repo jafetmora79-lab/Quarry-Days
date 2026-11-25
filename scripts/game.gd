@@ -697,8 +697,8 @@ func _build_cabin_details() -> void:
 	lan.shadow_enabled = false
 	r.add_child(lan)
 	# firewood stacked against the west wall by the door: the Meshy woodshed with its snowy roof and chopping block
-	if ResourceLoader.exists("res://assets/furniture/FURN_firewood_shelter.glb"):
-		var shed := Kit.model_on(r, "res://assets/furniture/FURN_firewood_shelter.glb", Vector2(-4.0, 0.8), ground_at(-4.0, 0.8) - cabin_y - 0.03, -PI * 0.5, 2.0)
+	if ResourceLoader.exists("res://assets/furniture/FURN_woodshed.glb"):
+		var shed := Kit.model_on(r, "res://assets/furniture/FURN_woodshed.glb", Vector2(-4.0, 0.8), ground_at(-4.0, 0.8) - cabin_y - 0.03, -PI * 0.5, 2.0)
 		Kit.box(r, Vector3(-4.0, 0.6, 0.8), Vector3(1.0, 1.2, 1.9), Color(0.4, 0.3, 0.2), true, false)
 	else:
 		Kit.log_stack(r, Vector3(-3.75, 0, 1.15), 0.0, 2.3, 3, 4)
@@ -748,8 +748,15 @@ func _build_chopping_block(pos: Vector3) -> void:
 	block.position = pos
 	block.add_to_group("block")
 	cabin_root.add_child(block)
-	Kit.cyl(block, Vector3(0, 0.3, 0), 0.5, 0.6, Color(0.36, 0.25, 0.16), Vector3.ZERO, 0.45, 12)
-	Kit.cyl(block, Vector3(0, 0.61, 0), 0.43, 0.03, Color(0.62, 0.48, 0.3), Vector3.ZERO, -1.0, 12)
+	var block_model := ResourceLoader.exists("res://assets/furniture/FURN_chopping_block.glb")
+	if block_model:
+		# the Meshy chopping block with its split pieces lying around it (about 0.55 m high), standing on the ground
+		var bm_ := Kit.model_on(block, "res://assets/furniture/FURN_chopping_block.glb", Vector2(0.0, 0.0), 0.0, 0.6, 2.7)
+		if bm_ != null:
+			bm_.set_meta("no_batch", true)
+	else:
+		Kit.cyl(block, Vector3(0, 0.3, 0), 0.5, 0.6, Color(0.36, 0.25, 0.16), Vector3.ZERO, 0.45, 12)
+		Kit.cyl(block, Vector3(0, 0.61, 0), 0.43, 0.03, Color(0.62, 0.48, 0.3), Vector3.ZERO, -1.0, 12)
 	var cs := CollisionShape3D.new()
 	var sh := CylinderShape3D.new()
 	sh.radius = 0.5
@@ -758,13 +765,16 @@ func _build_chopping_block(pos: Vector3) -> void:
 	cs.position.y = 0.3
 	block.add_child(cs)
 	block_log = Node3D.new()
-	block_log.position = Vector3(0, 0.62, 0)
+	block_log.position = Vector3(0, 0.56 if block_model else 0.62, 0)
 	block_log.visible = false
 	block.add_child(block_log)
-	Kit.cyl(block_log, Vector3(0, 0.3, 0), 0.19, 0.6, Color(0.45, 0.3, 0.17), Vector3.ZERO, -1.0, 10)
-	Kit.cyl(block_log, Vector3(0, 0.605, 0), 0.17, 0.02, Color(0.68, 0.53, 0.34), Vector3.ZERO, -1.0, 10)
-	# a few chips of wood already scattered around it
-	for i in 6:
+	var upright := MeshInstance3D.new()                  ## the log standing on the block is the same bark log you carry, half length
+	upright.mesh = _log_mesh()
+	upright.scale = Vector3(1.0, 0.5, 1.0)
+	upright.position = Vector3(0, 0.3, 0)
+	block_log.add_child(upright)
+	# a few chips of wood already scattered around it (the Meshy block has its own)
+	for i in (0 if block_model else 6):
 		var a := i * 1.05
 		Kit.box(cabin_root, pos + Vector3(cos(a) * 0.8, 0.04, sin(a) * 0.8), Vector3(0.18, 0.06, 0.07), Color(0.6, 0.45, 0.28), false).rotation.y = a * 2.0
 
