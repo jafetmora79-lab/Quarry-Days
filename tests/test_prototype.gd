@@ -666,6 +666,39 @@ func run() -> void:
 	for i in 600:
 		g.predators.step(0.25)
 	ok(not g.predators.active() and g.s.warmth >= hp0 - 0.01, "the bear leaves and nothing was hurt")
+	# --- the mountain country: decorative only, outside the playable ground, in three layers, hazed by distance
+	var mt: Node3D = g.mountains
+	ok(mt != null and int(mt.get_meta("placed", 0)) >= 24, "the mountain range is built (%d meshes placed)" % int(mt.get_meta("placed", 0)))
+	var mt_kinds := {}
+	var mt_closest := 1e9
+	var mt_nocol := true
+	var mt_hidden := true
+	for ch in mt.get_children():
+		if ch is MeshInstance3D and (ch as MeshInstance3D).mesh != null and ch.name != "ValleyFloor":
+			var mi := ch as MeshInstance3D
+			mt_kinds[mi.mesh.get_rid().get_id()] = true
+			var mt_cheb := maxf(absf(mi.position.x), absf(mi.position.z))
+			mt_closest = minf(mt_closest, mt_cheb)
+			if mi.layers != 2:
+				mt_hidden = false
+	for mt_c in mt.find_children("*", "CollisionObject3D", true, false):
+		mt_nocol = false
+	ok(mt_kinds.size() >= 5, "at least five different mountain meshes are in use (%d)" % mt_kinds.size())
+	ok(mt_closest > 900.0, "no mountain stands near the playable ground (closest centre %.0f m)" % mt_closest)
+	ok(mt_nocol, "the mountains have no collision")
+	ok(mt_hidden, "the mountains are kept off the minimap's layer")
+	var mt_mat: ShaderMaterial = mt.get_meta("material")
+	ok(mt_mat != null and mt_mat.shader != null, "the mountains use the haze shader")
+	g.storm = 0.0
+	g._update_sky()
+	var mt_far_clear: float = mt_mat.get_shader_parameter("haze_far")
+	g.storm = 1.0
+	g._update_sky()
+	var mt_far_storm: float = mt_mat.get_shader_parameter("haze_far")
+	g.storm = 0.0
+	g._update_sky()
+	ok(mt_far_storm < mt_far_clear * 0.4, "a blizzard pulls the haze in (%.0f m against %.0f m)" % [mt_far_storm, mt_far_clear])
+	ok(g.player.cam.far >= 3500.0, "the camera sees the skyline")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")
