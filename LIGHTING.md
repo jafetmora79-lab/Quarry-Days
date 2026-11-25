@@ -13,7 +13,7 @@ Godot 4.3, GL Compatibility. Everything here works in that renderer (no SSAO, SD
 | Midday sun | energy 1.3, colour (1.0, 0.9, 0.76) | energy 0.98, colour (1.0, 0.95, 0.87); sunrise and sunset stay warm |
 | Fog density, clear | 0.0075 (set every frame by the weather) | 0.0010 + 0.058 x storm^2, so a blizzard still closes the view in |
 | Fog colour | the sky horizon | the horizon pulled toward a muted blue-grey (0.50, 0.58, 0.68) by day; at night and in storms it follows the sky |
-| Shadows | 70 m, bias 0.12, normal bias 2.5, blur 1.5 | 110 m, bias 0.08, normal bias 1.6, blur 1.2 |
+| Shadows | 70 m, bias 0.12, normal bias 2.5, blur 1.5 | 75 m, bias 0.08, normal bias 1.6, blur 1.2 (110 m was tried: it cost 8 fps with the longer tree range) |
 
 Nearby trees keep their colours, the middle distance softens, and the far forest turns blue-grey. The interior warmth is untouched: the furnace, lanterns, window glow and
 lamps are as before, and the bunker is still lit only by your lantern until the generator runs (ambient 0.1 inside).
@@ -36,7 +36,7 @@ The HUD is not pixelated.
 - Near pines: the Meshy texture, 128 px, no blue tint (the old (0.58, 0.70, 0.80) multiplier is gone; a mild (0.82, 0.86, 0.82) gives deep green), shadows are received.
 - Far pines (`_make_far_trees`): the same dark greens, written as sRGB so they are no longer pale mint, much less white mixed in; autumn uses a gentle tint, not (2.0, 1.2, 0.7).
 - Valley and slope pines (`mountains.gd`): dark green boughs with a separate snow cap per tier instead of snow mixed through the green.
-- Trees still swap model per tree at 60 m; MultiMeshes, collisions, chopping, stumps and regrowth are unchanged.
+- Far pines are painted from the near pine's own texture (its average dark green, light green and snow colours, read at start-up) and have more tiers and more snow, so the swap at 78 m (it was 60 m) is hard to see. Trees still swap model per tree; MultiMeshes, collisions, chopping, stumps and regrowth are unchanged.
 
 ## Mountains
 
@@ -50,8 +50,8 @@ The axe: pixel texture 256, matte steel and wood, no glow (the extra glow I had 
 
 ## Performance (RX 550 at 1080p, same probe as before)
 
-41 to 60 fps in every place measured (cabin yard 41, forest 47 to 48, town 56 to 60, truck 41), against 41 to 59 before this change: no measurable cost. The pixel textures are
-smaller than the originals.
+35 to 60 fps in every place measured (cabin yard 35, forest 39, town 56 to 60, truck 36), after extending the real-model range from 60 m to 78 m (this cost about 6 to 8 fps in the
+forest; the pixel textures themselves cost nothing).
 
 ## Known limits
 

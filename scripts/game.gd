@@ -472,7 +472,7 @@ func _build_environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-30, 35, 0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_max_distance = 75.0
 	sun.shadow_blur = 1.2
 	sun.shadow_bias = 0.08
 	sun.shadow_normal_bias = 1.6
@@ -822,7 +822,7 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Co
 	st.add_vertex(c)
 
 ## A conifer: a tapering trunk and tiers of drooping branches, each closed underneath so the crown is never hollow from below.
-func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trunk_h: float, seed_v: int, snow_k: float = 1.0) -> ArrayMesh:
+func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trunk_h: float, seed_v: int, snow_k: float = 1.0, pal: Array = []) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r := RandomNumberGenerator.new()
@@ -847,8 +847,11 @@ func _make_pine(tiers: int, rad0: float, rad1: float, y0: float, y1: float, trun
 		var rad := lerpf(rad0, rad1, pow(f, 0.85))
 		var apex_y := y + lerpf(3.2, 1.8, f)
 		var green := Color(0.05, 0.3, 0.08).lerp(Color(0.1, 0.42, 0.12), r.randf())
+		if not pal.is_empty():
+			green = (pal[0] as Color).lerp(pal[1] as Color, r.randf())
 		var tip := green.darkened(0.12)                       ## inner part, near the trunk: the darkest, like it is shaded by the branches above
-		var ring := green.lerp(Color(0.9, 0.93, 0.94), lerpf(0.22, 0.5, f) * snow_k)   ## outer edge: where the snow lies on the branches (less of it on the far copies)
+		var snow_c := (pal[2] as Color) if not pal.is_empty() else Color(0.9, 0.93, 0.94)
+		var ring := green.lerp(snow_c, lerpf(0.22, 0.5, f) * snow_k)   ## outer edge: where the snow lies on the branches (less of it on the far copies)
 		var under := green.darkened(0.2)
 		var pts: Array[Vector3] = []
 		for i in 9:
@@ -967,7 +970,7 @@ const NEAR_SECTORS := 16
 const ROOT_CUT := 0.5                        ## the Meshy pine's root flare lies below this height (metres above its lowest point, before sinking)
 const ROOT_SINK := 1.05                      ## what is cut off and sunk: the trunk then starts 0.55 m underground
 const STUMP_H := 0.55                        ## a felled tree leaves a stump this high
-const TREE_NEAR := 60.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
+const TREE_NEAR := 78.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
 
 ## The model with its triangles cut down (mesh simplification; the pines are about half as many, the autumn tree a fraction). Falls back to the model itself.
 func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
@@ -990,8 +993,44 @@ func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
 	out.surface_set_material(0, src.surface_get_material(0))
 	return out
 
+## The average dark green, light green and snow colours of the near pine's own texture, so the far copies are painted from the same palette (sRGB, to be used as vertex colours).
+func _pine_palette() -> Array:
+	var m := tree_mats[0] as StandardMaterial3D
+	var img: Image = null
+	if m != null and m.albedo_texture != null:
+		img = m.albedo_texture.get_image()
+		if img != null and img.is_compressed():
+			img.decompress()
+	if img == null:
+		return []
+	var dark := Color(0, 0, 0)
+	var light := Color(0, 0, 0)
+	var snow := Color(0, 0, 0)
+	var nd := 0
+	var nl_ := 0
+	var ns := 0
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			var lum := c.get_luminance()
+			if c.g > c.r * 1.1 and c.g > c.b * 1.1:
+				if lum < 0.3:
+					dark += c
+					nd += 1
+				else:
+					light += c
+					nl_ += 1
+			elif lum > 0.62 and c.b >= c.r * 0.95:
+				snow += c
+				ns += 1
+	if nd < 4 or nl_ < 4 or ns < 4:
+		return []
+	var tint := m.albedo_color
+	return [Color(dark.r / nd * tint.r, dark.g / nd * tint.g, dark.b / nd * tint.b), Color(light.r / nl_ * tint.r, light.g / nl_ * tint.g, light.b / nl_ * tint.b), Color(snow.r / ns * tint.r, snow.g / ns * tint.g, snow.b / ns * tint.b)]
+
 func _make_far_trees() -> void:
 	tree_far_meshes.clear()
+	var pal := _pine_palette()
 	# the leafy autumn tree is 32,000 triangles: thin it everywhere (there are few of them, and the rest is untouched)
 	var slim := _simplified(tree_meshes[4], 0.1)
 	tree_meshes[4] = slim
@@ -999,15 +1038,16 @@ func _make_far_trees() -> void:
 	var far_green := StandardMaterial3D.new()
 	far_green.vertex_color_use_as_albedo = true
 	far_green.vertex_color_is_srgb = true                 ## the greens are written as sRGB colours: without this they came out as pale mint
-	far_green.albedo_color = Color(0.9, 0.94, 0.9)
+	far_green.albedo_color = Color(1, 1, 1)                ## the palette already carries the near pine's tint
 	far_green.roughness = 1.0
 	far_green.cull_mode = BaseMaterial3D.CULL_DISABLED
 	far_green.metallic_specular = 0.0
 	var far_autumn: StandardMaterial3D = far_green.duplicate() as StandardMaterial3D
 	far_autumn.albedo_color = Color(1.0, 0.78, 0.55)               ## a gentle autumn tint on the dark vertex greens
-	var pine_a := _make_pine(5, 3.0, 0.5, 3.2, 12.5, 13.0, 5, 0.45)
-	var pine_b := _make_pine(6, 1.9, 0.4, 4.0, 16.5, 17.0, 9, 0.45)
-	var pine_c := _make_pine(4, 2.0, 0.4, 2.0, 7.5, 7.9, 3, 0.45)
+	var snow_far := 0.45 if pal.is_empty() else 1.1
+	var pine_a := _make_pine(6, 3.0, 0.5, 3.2, 12.5, 13.0, 5, snow_far, pal)
+	var pine_b := _make_pine(7, 1.9, 0.4, 4.0, 16.5, 17.0, 9, snow_far, pal)
+	var pine_c := _make_pine(5, 2.0, 0.4, 2.0, 7.5, 7.9, 3, snow_far, pal)
 	var snag := _make_snag()
 	tree_far_meshes.append_array([pine_a, pine_b, snag, pine_c, pine_a, snag])
 	for i in 6:
