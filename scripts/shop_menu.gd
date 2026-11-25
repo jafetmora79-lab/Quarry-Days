@@ -161,6 +161,8 @@ func _refresh() -> void:
 			_header("SAFETY")
 			_row("Signal flare   $%d" % Economy.FLARE_PRICE, "Press F to light one. It burns about 50 seconds and wolves and bears will not come near it.   You have %d." % econ.flares, econ.money >= Economy.FLARE_PRICE, "flare")
 			_row("Bear spray   $%d" % Economy.SPRAY_PRICE, "Press G to spray whatever is straight ahead, within 9 metres. One blast.   You have %d." % econ.sprays, econ.money >= Economy.SPRAY_PRICE, "spray")
+			if econ.has("found_shelter") and not econ.has("genparts"):
+				_row("Generator parts   $%d" % Economy.GENPARTS_PRICE, "A belt, plugs, a carburettor and gaskets: enough to get an old generator turning.", econ.money >= Economy.GENPARTS_PRICE, "genparts")
 			_header("TOOLS")
 		var items := econ.listing(shop)
 		if items.is_empty():

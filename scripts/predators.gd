@@ -77,7 +77,7 @@ func active() -> bool:
 func _player_safe() -> bool:
 	var pp: Vector3 = game.player.global_position
 	var p2 := Vector2(pp.x, pp.z)
-	return game.driving or game.in_town(p2, 25.0) or game.in_yard(p2)
+	return game.driving or game.in_town(p2, 25.0) or game.in_yard(p2) or (game.bunker != null and game.bunker.inside)
 
 func _play(c: Critter, name_: String, loop: bool = true, speed: float = 1.0) -> void:
 	if c.ap == null or c.anim == name_:

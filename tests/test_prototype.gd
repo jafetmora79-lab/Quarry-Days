@@ -896,6 +896,64 @@ func run() -> void:
 		if ch.has_meta("road_snow"):
 			rsn += 1
 	ok(rsn == 3, "a thin layer of snow lies on the cabin road, the town loop and the south road (%d)" % rsn)
+	# --- the buried shelter
+	var bk: Bunker = g.bunker
+	var bsite := bk.site
+	ok(bk != null and bsite.z < g.PROPERTY_Z and g.road_distance(Vector2(bsite.x, bsite.z)) > 30.0 and not g.in_yard(Vector2(bsite.x, bsite.z)), "the shelter lies on your own land, off the road (%.0f, %.0f)" % [bsite.x, bsite.z])
+	ok(bk.stage == 0 and bk._mound.visible and not bk._hatch.visible, "at first the hatch is buried under a mound")
+	ok(bk.on_patch(bsite + Vector3(1.0, 0.0, 0.0)) and not bk.on_patch(bsite + Vector3(8.0, 0.0, 0.0)), "the ground rings hollow only over the hatch")
+	ok(not au.steps_metal.is_empty() and au.hatch_stream != null and au.gen_start_stream != null, "the metal steps, hatch and generator sounds exist")
+	g.econ.owned.erase("shovel")
+	ok(bk.dig() == "no_shovel", "the mound needs a shovel")
+	g.econ.owned["shovel"] = true
+	g.s.stamina = 100.0
+	var digs := 0
+	while bk.stage == 0 and digs < 20:
+		bk.dig()
+		digs += 1
+	ok(bk.stage == 1 and digs <= 6 and bk._hatch.visible and not bk._mound.visible, "a few strokes with the shovel clear the mound (%d)" % digs)
+	ok(g.econ.has("found_shelter"), "finding the hatch is remembered")
+	ok(bk.enter() == "in" and bk.inside and absf(g.player.global_position.y - (bsite.y - Bunker.DEPTH)) < 2.5, "the hatch leads down into the room")
+	ok(g.player_indoors() and not g.predators._player_safe() == false, "down there you are out of the weather and safe from the animals")
+	ok(g.env.ambient_light_energy < 0.2, "the room is dark apart from your lantern")
+	ok(not g.is_warm(), "and cold without the generator")
+	ok(bk.read_note(0) == "read" and bk.notes_read.has(0), "the notes can be read")
+	g.econ.trust = 0
+	ok(bk.read_note(2) == "faded", "the photograph is too faded until the diner owner trusts you")
+	g.econ.trust = 3
+	ok(bk.read_note(2) == "read", "and readable once he does")
+	ok(bk.read_note(3) == "dark", "the last page needs light")
+	g.player.global_position = Vector3(bsite.x, bsite.y - Bunker.DEPTH + 1.1, bsite.z + Bunker.ROOM.z * 0.5 - 2.0)
+	ok(bk.near_generator(), "the generator is at the far end")
+	g.econ.owned.erase("genparts")
+	ok(bk.use_generator() == "parts", "the generator is seized without parts")
+	g.econ.money = 1000
+	g.shop_action("tools", "genparts")
+	ok(g.econ.has("genparts") and g.econ.money == 1000 - Economy.GENPARTS_PRICE, "the tool shop sells the parts once you know about the hatch")
+	ok(bk.use_generator() == "fitted", "you fit the parts")
+	ok(bk.use_generator() == "dry", "it needs fuel")
+	g.econ.jerry = 2
+	ok(g.pour_jerry() == "poured" and bk.fuel == Bunker.CAN_LITRES and g.econ.jerry == 1, "R pours a jerry can into it")
+	ok(bk.use_generator() == "on" and bk.powered(), "it starts")
+	ok(bk._lamps[0].light_energy > 1.0 and g.is_warm(), "the lamps come on and the room is warm")
+	var bfuel0 := bk.fuel
+	g.s.minutes += 60.0
+	bk.step(0.1)
+	ok(absf((bfuel0 - bk.fuel) - Bunker.BURN_PER_HOUR) < 0.01, "it burns fuel with the game clock")
+	g.s.minutes += 60.0 * 10.0
+	bk.step(0.1)
+	ok(bk.fuel == 0.0 and not bk.powered() and bk._lamps[0].light_energy == 0.0, "out of fuel it dies and the lamps go out")
+	g.econ.jerry = 1
+	bk.pour()
+	bk.use_generator()
+	ok(bk.read_note(3) == "read" and bk.story_done and g.econ.has("shelter_story"), "with the lights on the last page is read and the story is told")
+	var saved := bk.to_dict()
+	var bk_stage := bk.stage
+	ok(bk.leave() == "out" and not bk.inside and g.player.global_position.y > bsite.y - 1.0, "the ladder leads back up")
+	bk.stage = 0
+	bk.parts_fitted = false
+	bk.from_dict(saved)
+	ok(bk.stage == bk_stage and bk.parts_fitted and bk._hatch.visible and bk.story_done, "the shelter's state survives saving")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

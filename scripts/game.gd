@@ -65,6 +65,7 @@ var snow_thrower: SnowThrower
 var shovel_loaded: bool = false             ## snow on the shovel: the next swing throws it where you aim
 var predators: Predators
 var villagers: Villagers
+var bunker: Bunker
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
 var terrain_n: int = 0
@@ -160,6 +161,8 @@ func _ready() -> void:
 	snow_thrower.setup(self)
 	villagers = Villagers.new()
 	villagers.setup(self)
+	bunker = Bunker.new()
+	bunker.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -495,6 +498,8 @@ func _update_sky() -> void:
 	env.ambient_light_energy = lerpf(0.58, 0.82, k)
 	if mountains != null:
 		Mountains.apply_light(mountains, hor, top, storm)
+	if bunker != null and bunker.inside:
+		env.ambient_light_energy = 0.1
 	sun.light_energy = lerpf(0.3, 1.3, clampf(d * 1.6, 0.0, 1.0))      ## the 0.3 at night is the moon * (1.0 - 0.65 * storm)
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0
@@ -1765,6 +1770,18 @@ func prompt_for(o: Object) -> String:
 		if bb.kind == "drift":
 			return "Left click: dig out the snow" if econ.has("shovel") else "Packed snow. You need a shovel."
 		return "Left click: chop up the fallen tree"
+	if o.is_in_group("mound"):
+		return "Left click: dig away the snow" if econ.has("shovel") else "A hump of snow and roots. You need a shovel."
+	if o.is_in_group("hatch"):
+		return "E: open the hatch and climb down"
+	if o.is_in_group("bunker_ladder"):
+		return "E: climb up to the surface"
+	if o.is_in_group("note"):
+		return "E: read"
+	if o.is_in_group("generator"):
+		if not bunker.parts_fitted:
+			return "E: look at the generator"
+		return "E: stop the generator" if bunker.gen_on else "E: start the generator (%d L)" % int(bunker.fuel)
 	if o.is_in_group("tree"):
 		return "Left click: chop" if on_own_land((o as Node3D).global_position) else "Not your land"
 	if o.is_in_group("counter"):
@@ -1867,6 +1884,8 @@ func apply_swing(o: Object) -> String:
 			return "tired"
 		_load_shovel()                       ## the shovel also scoops snow straight off the ground (or the road)
 		return "scooped"
+	if o != null and o.is_in_group("mound"):
+		return bunker.dig()
 	if o == null or not o.is_in_group("tree"):
 		return "air"
 	if not on_own_land((o as Node3D).global_position):
@@ -1886,6 +1905,14 @@ func apply_interact(o: Object) -> String:
 			return _bed_logs()
 		enter_truck()
 		return "truck"
+	if o.is_in_group("hatch"):
+		return bunker.enter()
+	if o.is_in_group("bunker_ladder"):
+		return bunker.leave()
+	if o.is_in_group("note"):
+		return bunker.read_note(int(o.get_meta("idx", 0)))
+	if o.is_in_group("generator"):
+		return bunker.use_generator()
 	if o.is_in_group("log"):
 		if logs_carried >= econ.log_cap():
 			hud.say("Your hands are full.")
@@ -1948,11 +1975,15 @@ func is_warm() -> bool:
 		return true                           ## the cab heater
 	if s.furnace_burning() and player.global_position.distance_to(furnace.global_position) < 3.5:
 		return true
+	if bunker != null and bunker.inside:
+		return bunker.powered()                  ## the generator heats the room; without it the shelter is only out of the wind
 	return player_indoors() and (s.furnace_burning() or s.heated())          ## a cabin the fire has warmed keeps you warm for a while after it dies
 
 ## In the cabin (out of the wind and the snow). The truck's cab counts too.
 func player_indoors() -> bool:
 	if driving:
+		return true
+	if bunker != null and bunker.inside:
 		return true
 	var p := player.global_position
 	return absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and absf(p.y - cabin_y) < 3.0
@@ -2015,6 +2046,14 @@ func shop_action(shop: String, action: String) -> String:
 		econ.money -= liters * Economy.FUEL_PRICE
 		truck.fuel += liters
 		return "Filled %d litres for $%d. The tank has %d L." % [liters, liters * Economy.FUEL_PRICE, int(truck.fuel)]
+	if shop == "tools" and action == "genparts":
+		if not econ.has("found_shelter"):
+			return "Nobody has asked for those."
+		if econ.money < Economy.GENPARTS_PRICE:
+			return "You can't afford that yet."
+		econ.money -= Economy.GENPARTS_PRICE
+		econ.owned["genparts"] = true
+		return "A belt, plugs, a carburettor and gaskets for an old generator. Take them down the hatch."
 	if shop == "tools" and action == "flare":
 		if econ.money < Economy.FLARE_PRICE:
 			return "You can't afford that yet."
@@ -2210,6 +2249,7 @@ func save_game() -> bool:
 		"felled": felled,
 		"fog": fog.to_base64(),
 		"cleared": cleared_ids,
+		"bunker": bunker.to_dict(),
 		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y, "fuel": truck.fuel, "bed": truck.bed_logs},
 	}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
@@ -2261,6 +2301,7 @@ func load_game() -> bool:
 		truck.v = 0.0
 		truck.fuel = float(tr.get("fuel", truck.fuel))
 		truck.set_bed(int(tr.get("bed", 0)))
+	bunker.from_dict(d.get("bunker", {}))
 	fog.from_base64(String(d.get("fog", "")))
 	var pl: Dictionary = d.get("player", {})
 	if pl.has("x"):
@@ -2528,7 +2569,7 @@ func _update_weather(delta: float) -> void:
 	elif Weather.is_warning(weather_kind, minute, day):
 		label = "Storm coming"
 	hud.weather_text = label
-	hud.forecast_text = ("Tomorrow: %s" % Weather.NAMES[Weather.forecast(day + 1)]) if econ.has("radio") else ""
+	hud.forecast_text = ("Tomorrow: %s" % Weather.NAMES[Weather.forecast(day + 1)]) if econ.has("radio") or (bunker != null and bunker.inside and bunker.powered()) else ""
 
 func mill_logs() -> int:
 	return logs_carried + (truck.bed_logs if _truck_near(25.0) else 0)
@@ -2578,6 +2619,8 @@ func truck_at_pumps() -> bool:
 
 ## R next to the truck: pour in a jerry can (8 litres).
 func pour_jerry() -> String:
+	if bunker != null and bunker.inside and bunker.near_generator():
+		return bunker.pour()
 	if econ.jerry <= 0:
 		hud.say("You have no jerry can. The pumps in Pinecrest sell them.")
 		return "none"

@@ -8,6 +8,7 @@ const PIECE_PRICE := 5                   ## a split piece sells for a bit more t
 const BREAKFAST_PRICE := 12
 const FUEL_PRICE := 2                   ## per litre at the pumps
 const FLARE_PRICE := 14                 ## a signal flare: burns about 50 s and keeps wolves and bears away
+const GENPARTS_PRICE := 600             ## parts for the old generator in the shelter (sold once you have found the hatch)
 const SPRAY_PRICE := 40                 ## bear spray: one can, one blast
 const JERRY_PRICE := 18                  ## a can that holds 8 litres
 const OVER_QUOTA := 0.3                  ## what the mill pays past its daily limit

@@ -20,6 +20,9 @@ var howl_player: AudioStreamPlayer3D
 var roar_player: AudioStreamPlayer3D
 var steps_snow: Array[AudioStream] = []
 var steps_wood: Array[AudioStream] = []
+var steps_metal: Array[AudioStream] = []
+var hatch_stream: AudioStream
+var gen_start_stream: AudioStream
 var chops: Array[AudioStream] = []
 var howls: Array[AudioStream] = []
 var fall_stream: AudioStream
@@ -87,6 +90,10 @@ func setup(g) -> void:
 		_push(steps_snow, "step_snow_%d" % i)
 	for i in 2:
 		_push(steps_wood, "step_wood_%d" % i)
+	for i in 2:
+		_push(steps_metal, "step_metal_%d" % i)
+	hatch_stream = _load("hatch_open")
+	gen_start_stream = _load("generator_start")
 	for i in 3:
 		_push(chops, "chop_%d" % i)
 	for i in 2:
@@ -148,6 +155,10 @@ func _play_one(p: AudioStreamPlayer, st: AudioStream, db: float = 0.0, pitch: fl
 ## Footsteps: snow outside, boards in the cabin; a longer stride when sprinting, softer when you are creeping along.
 func footstep(sprint: bool, indoors: bool) -> void:
 	var bank := steps_wood if indoors else steps_snow
+	var hollow: bool = game != null and game.bunker != null and game.bunker.on_patch(game.player.global_position)
+	if hollow and not steps_metal.is_empty():
+		_play_one(step_player, steps_metal[rng.randi() % steps_metal.size()], -11.0 if not sprint else -8.0, rng.randf_range(0.9, 1.1))      ## the buried hatch rings hollow underfoot
+		return
 	if bank.is_empty():
 		return
 	_play_one(step_player, bank[rng.randi() % bank.size()], -19.0 if not sprint else -14.0, rng.randf_range(0.9, 1.1))
@@ -173,6 +184,12 @@ func tree_fall() -> void:
 	add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()
+
+func hatch() -> void:
+	_play_one(sfx_player, hatch_stream, -4.0)
+
+func generator_start() -> void:
+	_play_one(sfx_player, gen_start_stream, -4.0)
 
 func click() -> void:
 	_play_one(sfx_player, click_stream, -8.0)

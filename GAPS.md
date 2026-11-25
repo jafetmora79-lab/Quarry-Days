@@ -65,3 +65,5 @@ Reviewed against DESIGN.md and GAME_LOGIC.md after phases 1-3 (survival loop, to
 6. Difficulty options.
 
 **On track?** The survival and economy loops and the world are well ahead of the plan; the story (bunker, generator, ending) is the part that has not started, and a lot of recent work went into visuals. Next should be the bunker.
+
+**Update (bunker, first pass):** the buried shelter is in. A hollow-sounding patch of ground marks it, a snow mound hides the hatch (shovel), a ladder leads to a dark concrete room (lantern only) with bunks, shelves, a radio table, four notes and a dead generator. The tool shop sells generator parts once the hatch is found; a jerry can fuels it; running it gives lights, heat, the forecast radio and a blizzard shelter. The last note (needs light) ends the story and the game carries on as a sandbox. Still open for the shelter: storage and workshop upgrades, restoration/decor stages, waking there after a collapse, and more story beats tied to town trust.
