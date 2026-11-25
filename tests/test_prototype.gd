@@ -1059,6 +1059,34 @@ func run() -> void:
 		far_tris += (g.tree_far_meshes[i] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
 	ok(far_tris * 4 < near_tris, "the far trees are a fraction of the cost of the near ones (%d vs %d vertices)" % [far_tris, near_tris])
 	ok(int(g.static_stats.get("merged", 0)) > 500 and int(g.static_stats.get("batches", 0)) < int(g.static_stats.get("merged", 0)) / 10, "the town's little meshes are merged into batches (%s)" % str(g.static_stats))
+	# --- stumps: a felled tree leaves a stump, the roots are never above the snow
+	var pine_v: PackedVector3Array = (g.tree_meshes[0] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var pine_lowest := 1e9
+	for v in pine_v:
+		pine_lowest = minf(pine_lowest, v.y)
+	ok(pine_lowest > -0.7 and pine_lowest < -0.4, "the Meshy pine has no root flare: its trunk starts about half a metre underground (%.2f)" % pine_lowest)
+	ok(g.tree_stump_meshes.size() == g.tree_meshes.size() and g.tree_fall_meshes.size() == g.tree_meshes.size(), "every kind of tree has a stump and a felled piece")
+	var stump_v: PackedVector3Array = (g.tree_stump_meshes[0] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var stump_top := -1e9
+	for v in stump_v:
+		stump_top = maxf(stump_top, v.y)
+	ok(absf(stump_top - g.STUMP_H) < 0.02 and (g.tree_stump_meshes[0] as ArrayMesh).get_surface_count() == 2, "the stump is the trunk cut flat with a wood-coloured top (%.2f m)" % stump_top)
+	var fall_v: PackedVector3Array = (g.tree_fall_meshes[0] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var fall_low := 1e9
+	for v in fall_v:
+		fall_low = minf(fall_low, v.y)
+	ok(absf(fall_low) < 0.02, "the felled tree is hinged at its cut end, without the stump or the roots")
+	var stumps0: int = g.stump_count
+	var living := -1
+	for i in g.tree_pos.size():
+		if g.tree_alive[i] == 1 and g.on_own_land(g.tree_pos[i]):
+			living = i
+			break
+	g.player.global_position = g.tree_pos[living] + Vector3(4.0, 1.0, 0.0)
+	g._refresh_trees()
+	var ct_s: ChoppableTree = g.active[living]
+	ct_s.chop(5000.0, g.player.global_position)
+	ok(g.stump_count == stumps0 + 1 and g.stumps_node != null and g.stumps_node.get_child_count() >= 1, "chopping a tree down leaves a stump")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

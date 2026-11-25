@@ -98,6 +98,10 @@ var near_mm: Array[MultiMesh] = []             ## the real models of the trees n
 var near_in: Dictionary = {}                   ## tree index -> its place in its kind's near MultiMesh
 var near_last := Vector2(1e9, 1e9)
 var tree_far_meshes: Array[ArrayMesh] = []
+var tree_stump_meshes: Array[ArrayMesh] = []
+var tree_fall_meshes: Array[ArrayMesh] = []
+var stumps_node: Node3D
+var stump_count := 0
 var tree_far_mats: Array[Material] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
 var tree_grid: Dictionary = {}                           ## 50 m cells -> the trees in them
@@ -909,7 +913,7 @@ func _meshy_pine(height: float, slim: float) -> ArrayMesh:
 	if src == null or src.get_surface_count() == 0:
 		return null
 	var bb := src.get_aabb()
-	var k := height / bb.size.y
+	var k := (height + ROOT_SINK) / bb.size.y
 	var xf := Transform3D(Basis.from_scale(Vector3(k * slim, k, k * slim)), Vector3(-(bb.position.x + bb.size.x * 0.5) * k * slim, -bb.position.y * k - 0.25, -(bb.position.z + bb.size.z * 0.5) * k * slim))
 	var out := ArrayMesh.new()
 	for si in src.get_surface_count():
@@ -927,11 +931,15 @@ func _meshy_pine(height: float, slim: float) -> ArrayMesh:
 		arr[Mesh.ARRAY_TANGENT] = null
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		out.surface_set_material(si, src.surface_get_material(si))
-	return out
+	# cut the root flare off (everything below ROOT_CUT) and sink the plain trunk below that: the roots are never seen, only a clean trunk leaving the snow
+	return _clip_mesh(out, ROOT_CUT, true, Color.WHITE, -ROOT_SINK, false)
 
 ## Cheap stand-ins for the trees beyond TREE_NEAR metres (the Meshy pines have over 5,000 triangles each and a dead tree 32,000; a few hundred will do at a distance).
 const NEAR_CAP := 160                        ## trees of one kind in one sector
 const NEAR_SECTORS := 16
+const ROOT_CUT := 0.5                        ## the Meshy pine's root flare lies below this height (metres above its lowest point, before sinking)
+const ROOT_SINK := 1.05                      ## what is cut off and sunk: the trunk then starts 0.55 m underground
+const STUMP_H := 0.55                        ## a felled tree leaves a stump this high
 const TREE_NEAR := 60.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
 
 ## The model with its triangles cut down (mesh simplification; the pines are about half as many, the autumn tree a fraction). Falls back to the model itself.
@@ -977,6 +985,124 @@ func _make_far_trees() -> void:
 	for i in 6:
 		tree_far_mats.append(far_autumn if i == 4 else far_green)
 
+## Cuts a one-surface mesh with the horizontal plane y = cut, keeping the part above (or below). Triangles crossing the plane are clipped (normals, uvs and colours interpolated) and,
+## if `cap` is set, the cut is closed with a flat disc of `cap_col`. The result is moved by `shift_y`. Used to cut the roots off, to make stumps and to make the felled tree.
+func _clip_mesh(src: ArrayMesh, cut: float, keep_above: bool, cap_col: Color, shift_y: float, cap: bool) -> ArrayMesh:
+	if src == null or src.get_surface_count() == 0:
+		return src
+	var arr := src.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+	var us: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var cs: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var idx := PackedInt32Array()
+	if arr[Mesh.ARRAY_INDEX] != null:
+		idx = arr[Mesh.ARRAY_INDEX]
+	else:
+		for i in vs.size():
+			idx.append(i)
+	var ov := PackedVector3Array()
+	var on := PackedVector3Array()
+	var ou := PackedVector2Array()
+	var oc := PackedColorArray()
+	var edge: Array[Vector3] = []
+	var sgn := 1.0 if keep_above else -1.0
+	for t in range(0, idx.size(), 3):
+		var poly: Array = []
+		for k in 3:
+			var i := idx[t + k]
+			poly.append([vs[i], ns[i] if i < ns.size() else Vector3.UP, us[i] if i < us.size() else Vector2.ZERO, cs[i] if i < cs.size() else Color.WHITE])
+		var res: Array = []
+		for k in 3:
+			var a: Array = poly[k]
+			var b: Array = poly[(k + 1) % 3]
+			var da: float = ((a[0] as Vector3).y - cut) * sgn
+			var db: float = ((b[0] as Vector3).y - cut) * sgn
+			if da >= 0.0:
+				res.append(a)
+			if (da >= 0.0) != (db >= 0.0):
+				var f: float = da / (da - db)
+				var pt: Vector3 = (a[0] as Vector3).lerp(b[0] as Vector3, f)
+				res.append([pt, ((a[1] as Vector3).lerp(b[1] as Vector3, f)).normalized(), (a[2] as Vector2).lerp(b[2] as Vector2, f), (a[3] as Color).lerp(b[3] as Color, f)])
+				edge.append(pt)
+		if res.size() < 3:
+			continue
+		for k in range(1, res.size() - 1):
+			for e: Array in [res[0], res[k], res[k + 1]]:
+				ov.append((e[0] as Vector3) + Vector3(0, shift_y, 0))
+				on.append(e[1])
+				ou.append(e[2])
+				oc.append(e[3])
+	var out := ArrayMesh.new()
+	var a0 := []
+	a0.resize(Mesh.ARRAY_MAX)
+	a0[Mesh.ARRAY_VERTEX] = ov
+	a0[Mesh.ARRAY_NORMAL] = on
+	if us.size() > 0:
+		a0[Mesh.ARRAY_TEX_UV] = ou
+	if cs.size() > 0:
+		a0[Mesh.ARRAY_COLOR] = oc
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a0)
+	out.surface_set_material(0, src.surface_get_material(0))
+	if cap and edge.size() >= 3:
+		var cen := Vector3.ZERO
+		for e in edge:
+			cen += e
+		cen /= float(edge.size())
+		edge.sort_custom(func(a: Vector3, b: Vector3) -> bool: return atan2(a.z - cen.z, a.x - cen.x) < atan2(b.z - cen.z, b.x - cen.x))
+		var cv := PackedVector3Array()
+		var cn := PackedVector3Array()
+		var up := Vector3.UP if not keep_above else Vector3.DOWN              ## stump top faces up; the felled piece's cut end faces down
+		var c0 := Vector3(cen.x, cut + shift_y, cen.z)
+		for i in edge.size():
+			var pa := edge[i]
+			var pb := edge[(i + 1) % edge.size()]
+			if pa.distance_to(pb) < 0.001:
+				continue
+			cv.append(c0)
+			cv.append(Vector3(pa.x, cut + shift_y, pa.z))
+			cv.append(Vector3(pb.x, cut + shift_y, pb.z))
+			for k in 3:
+				cn.append(up)
+		var a1 := []
+		a1.resize(Mesh.ARRAY_MAX)
+		a1[Mesh.ARRAY_VERTEX] = cv
+		a1[Mesh.ARRAY_NORMAL] = cn
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a1)
+		var wm := StandardMaterial3D.new()
+		wm.albedo_color = cap_col
+		wm.roughness = 0.95
+		wm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		out.surface_set_material(1, wm)
+	return out
+
+## What a felled tree leaves: a stump (the real trunk, cut flat, its top the colour of fresh wood) and the tree itself without the stump, hinged at the cut.
+func _make_felled_meshes() -> void:
+	tree_stump_meshes.clear()
+	tree_fall_meshes.clear()
+	var cache := {}
+	for slot in tree_meshes.size():
+		var m: ArrayMesh = tree_meshes[slot]
+		if not cache.has(m):
+			var wood := Color(0.82, 0.66, 0.44)
+			cache[m] = [_clip_mesh(m, STUMP_H, false, wood, 0.0, true), _clip_mesh(m, STUMP_H, true, wood, -STUMP_H, true)]
+		tree_stump_meshes.append(cache[m][0])
+		tree_fall_meshes.append(cache[m][1])
+
+func _spawn_stump(i: int) -> void:
+	if tree_stump_meshes.is_empty():
+		return
+	if stumps_node == null:
+		stumps_node = Node3D.new()
+		stumps_node.name = "Stumps"
+		add_child(stumps_node)
+	var mi := MeshInstance3D.new()
+	mi.mesh = tree_stump_meshes[tree_slot[i]]
+	mi.transform = _tree_xform(i)
+	mi.visibility_range_end = 160.0
+	stumps_node.add_child(mi)
+	stump_count += 1
+
 func _forest_ok(p: Vector2) -> bool:
 	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
 		return false
@@ -987,6 +1113,7 @@ func _forest_ok(p: Vector2) -> bool:
 func _build_forest() -> void:
 	_make_tree_meshes()
 	_make_far_trees()
+	_make_felled_meshes()
 	var grid := {}
 	var cell := TREE_SPACING
 	var limit := WORLD * 0.5 - 12.0
@@ -1689,17 +1816,19 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 	_set_tree(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), base.origin))
 	var count := tree.log_count
 	tree.queue_free()
+	_spawn_stump(i)
 	var fall := MeshInstance3D.new()
-	fall.mesh = tree_meshes[tree_slot[i]]
-	fall.material_override = tree_mats[tree_slot[i]]
-	fall.transform = base
+	fall.mesh = tree_fall_meshes[tree_slot[i]]
+	var hinge := Vector3(0, STUMP_H * tree_scale[i], 0)
+	var base_cut := Transform3D(base.basis, base.origin + hinge)
+	fall.transform = base_cut
 	add_child(fall)
 	var axis := Vector3.UP.cross(away).normalized()
 	var tw := create_tween()
 	## tips over from the base like a real tree: slow start, a thump at the end, a small bounce, then it lies there a moment
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base.origin), 0.0, PI * 0.5 - 0.06, 2.1).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base.origin), PI * 0.5 - 0.06, PI * 0.5 - 0.12, 0.12)
-	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base.origin), PI * 0.5 - 0.12, PI * 0.5 - 0.06, 0.12)
+	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), 0.0, PI * 0.5 - 0.06, 2.1).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), PI * 0.5 - 0.06, PI * 0.5 - 0.12, 0.12)
+	tw.tween_method(func(a: float) -> void: fall.transform = Transform3D(Basis(axis, a) * base.basis, base_cut.origin), PI * 0.5 - 0.12, PI * 0.5 - 0.06, 0.12)
 	tw.tween_interval(0.9)
 	tw.tween_callback(func() -> void:
 		fall.queue_free()
@@ -2424,6 +2553,7 @@ func load_game() -> bool:
 		if i >= 0 and i < tree_alive.size() and tree_alive[i] == 1:
 			tree_alive[i] = 0
 			_set_tree(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), tree_pos[i]))
+			_spawn_stump(i)
 			if active.has(i):
 				(active[i] as ChoppableTree).queue_free()
 				active.erase(i)
