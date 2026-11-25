@@ -85,7 +85,7 @@ def _spurs():
     """secondary spurs and cols: short side ridges off every long ridge, so the range is a network and not a row of separate peaks"""
     rng = random.Random(77)
     out = []
-    for r in RIDGES:
+    for ri, r in enumerate(RIDGES):
         pts = r["pts"]
         for i in range(len(pts) - 1):
             ax, az, ah, aw = pts[i]
@@ -95,7 +95,7 @@ def _spurs():
                 px, pz, ph = ax + (bx - ax) * t, az + (bz - az) * t, ah + (bh - ah) * t
                 ang = math.atan2(bz - az, bx - ax) + rng.choice((-1, 1)) * rng.uniform(0.7, 1.3)
                 ln = rng.uniform(350, 800)
-                out.append(dict(sharp=r["sharp"] + 0.1, pts=[(px, pz, ph * 0.92, 300), (px + math.cos(ang) * ln, pz + math.sin(ang) * ln, ph * rng.uniform(0.35, 0.6), 280)]))
+                out.append(dict(north=(ri < 6), sharp=r["sharp"] + 0.1, pts=[(px, pz, ph * 0.92, 300), (px + math.cos(ang) * ln, pz + math.sin(ang) * ln, ph * rng.uniform(0.35, 0.6), 280)]))
     return out
 
 def _compose(r, north):
@@ -103,14 +103,14 @@ def _compose(r, north):
     pts = []
     for (x, z, h, w) in r["pts"]:
         if north:
-            pts.append((x, z * 1.13, h * 0.76, w * 1.1))
+            pts.append((x, z, h * 1.0, w * 1.1))      # the signature mountain: raised and brought back in, so its summit clears the cabin's tree line
         else:
             pts.append((x, z, h * 0.8, w))
     return dict(sharp=r["sharp"], pts=pts)
 
 SEGS = []
 for k, r in enumerate(RIDGES + _spurs()):
-    rr = _compose(r, k < 6)
+    rr = _compose(r, k < 6 or r.get("north", False))
     for i in range(len(rr["pts"]) - 1):
         SEGS.append((rr["pts"][i], rr["pts"][i + 1], rr["sharp"]))
 
