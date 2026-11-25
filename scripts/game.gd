@@ -135,6 +135,7 @@ func _ready() -> void:
 	add_child(mountains)
 	_update_sky()
 	_build_scatter()
+	_build_dry_grass()
 	_build_town_vegetation()
 	_build_road_blocks()
 	_build_player()
@@ -258,7 +259,7 @@ func _build_terrain() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	terrain_h = hs
 	terrain_n = n
-	var snow := Color(0.94, 0.96, 1.0)
+	var snow := Color(0.92, 0.95, 1.0)
 	var rock := Color(0.36, 0.34, 0.33)
 	var nrm: Array[Vector3] = []
 	var col: Array[Color] = []
@@ -293,8 +294,8 @@ func _build_terrain() -> void:
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.92
 	var gr := Gradient.new()
-	gr.set_color(0, Color(0.86, 0.9, 0.97))
-	gr.set_color(1, Color(1.0, 1.0, 1.0))
+	gr.set_color(0, Color(0.74, 0.82, 0.97))
+	gr.set_color(1, Color(0.98, 0.99, 1.0))
 	var nt := NoiseTexture2D.new()
 	var fn := FastNoiseLite.new()
 	fn.frequency = 0.03
@@ -625,6 +626,7 @@ func _build_cabin_yard() -> void:
 	Kit.lamp_post(r, Vector3(3.2, 0, 11.3), false)
 	Kit.box(r, Vector3(-3.2, 0.6, 12.6), Vector3(0.12, 1.2, 0.12), Color(0.3, 0.2, 0.12), false)
 	Kit.box(r, Vector3(-3.2, 1.3, 12.6), Vector3(0.4, 0.3, 0.55), Color(0.2, 0.3, 0.45), false)
+	Kit.box(r, Vector3(-3.2, 1.48, 12.6), Vector3(0.44, 0.07, 0.6), Color(0.96, 0.98, 1.0), false)
 	_build_chopping_block(Vector3(-6.5, 0, 6.5))
 
 ## The old tree stump you split firewood on: set a log upright on it, then swing the axe.
@@ -1004,6 +1006,86 @@ func _build_scatter() -> void:
 		mmi.visibility_range_end = 130.0
 		mmi.visibility_range_end_margin = 20.0
 		add_child(mmi)
+
+## Tufts of dry golden grass standing up through the snow: round the cabin yard (thick along the fences and the driveway), and thinner across the open slopes nearby.
+func _dry_grass_mesh() -> ArrayMesh:
+	var r := RandomNumberGenerator.new()
+	r.seed = 3
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base_c := Color(0.42, 0.3, 0.16)
+	for i in 9:
+		var a := TAU * i / 9.0 + r.randf_range(-0.3, 0.3)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var side := Vector3(-out.z, 0.0, out.x)
+		var h := r.randf_range(0.35, 0.8)
+		var lean := r.randf_range(0.1, 0.38)
+		var b0 := out * r.randf_range(0.0, 0.07)
+		var tip := b0 + out * lean * h + Vector3(0, h, 0)
+		var w := r.randf_range(0.028, 0.05)
+		var top_c := Color(0.82, 0.66, 0.34).lerp(Color(0.7, 0.5, 0.25), r.randf())
+		var mid := b0 + out * lean * h * 0.4 + Vector3(0, h * 0.5, 0)
+		for tri: Array in [[b0 - side * w, b0 + side * w, mid - side * w * 0.6, base_c, base_c, base_c.lerp(top_c, 0.5)], [b0 + side * w, mid + side * w * 0.6, mid - side * w * 0.6, base_c, base_c.lerp(top_c, 0.5), base_c.lerp(top_c, 0.5)], [mid - side * w * 0.6, mid + side * w * 0.6, tip, base_c.lerp(top_c, 0.5), base_c.lerp(top_c, 0.5), top_c]]:
+			var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
+			for k in 3:
+				st.set_normal(Vector3.UP.lerp(n, 0.4).normalized())
+				st.set_color(tri[3 + k])
+				st.add_vertex(tri[k])
+	return st.commit()
+
+func _build_dry_grass() -> void:
+	var mesh := _dry_grass_mesh()
+	var xs: Array[Transform3D] = []
+	var gr := RandomNumberGenerator.new()
+	gr.seed = 909
+	# the yard: along the fences and the driveway edges, and scattered
+	for k in 260:
+		var x := gr.randf_range(-12.4, 12.4)
+		var z := gr.randf_range(-11.4, 11.4)
+		if absf(x) < 4.2 and z > -3.4 and z < 4.8:
+			continue                                          ## the cabin and its steps
+		if absf(x) < 2.6 and z > 2.0:
+			if gr.randf() < 0.85:
+				continue                                      ## the driveway stays mostly clear
+		var edge := minf(12.4 - absf(x), 11.4 - absf(z))
+		if edge > 3.0 and gr.randf() < 0.45:
+			continue                                          ## thicker along the fence
+		var sc := gr.randf_range(0.8, 1.5)
+		xs.append(Transform3D(Basis(Vector3.UP, gr.randf() * TAU).scaled(Vector3(sc, sc * gr.randf_range(0.85, 1.25), sc)), Vector3(x, ground_at(x, z) - 0.03, z)))
+	# the open slopes within a couple of hundred metres
+	var tries := 0
+	var added := 0
+	while added < 520 and tries < 6000:
+		tries += 1
+		var x2 := gr.randf_range(-200.0, 200.0)
+		var z2 := gr.randf_range(-170.0, 240.0)
+		var p2 := Vector2(x2, z2)
+		if not _forest_ok(p2) or in_yard(p2):
+			continue
+		if tree_near(p2, 2.0) and gr.randf() < 0.7:
+			continue
+		var sc2 := gr.randf_range(0.8, 1.6)
+		xs.append(Transform3D(Basis(Vector3.UP, gr.randf() * TAU).scaled(Vector3(sc2, sc2, sc2)), Vector3(x2, ground_at(x2, z2) - 0.03, z2)))
+		added += 1
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xs.size()
+	for i in xs.size():
+		mm.set_instance_transform(i, xs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "DryGrass"
+	mmi.multimesh = mm
+	var gm := StandardMaterial3D.new()
+	gm.vertex_color_use_as_albedo = true
+	gm.roughness = 1.0
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gm.disable_receive_shadows = true
+	mmi.material_override = gm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 110.0
+	mmi.visibility_range_end_margin = 20.0
+	add_child(mmi)
 
 ## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
 func _build_town_vegetation() -> void:
@@ -1909,7 +1991,7 @@ func _build_truck() -> void:
 	truck = Truck.new()
 	truck.game = self
 	add_child(truck)
-	truck.global_position = Vector3(2.5, cabin_y + 0.3, 6.5)
+	truck.global_position = Vector3(8.4, cabin_y + 0.3, 5.6)            ## parked beside the driveway, clear of the door
 	truck.rotation.y = 2.65
 
 func _build_road_blocks() -> void:
