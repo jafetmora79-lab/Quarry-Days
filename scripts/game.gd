@@ -1745,6 +1745,7 @@ func _nature_mat() -> StandardMaterial3D:
 		_nature.vertex_color_use_as_albedo = true
 		_nature.roughness = 0.95
 		_nature.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_nature.albedo_color = Color(1.7, 1.7, 1.75)            ## the painted rocks and shrubs were near-black in the shade of the trees under the calmer light: lifted to a readable grey
 	return _nature
 
 ## The town's own streets (the loop round the plaza and the south road): ploughed snow heaped along both kerbs with gaps at junctions, doors and yards, and a lamp post every
