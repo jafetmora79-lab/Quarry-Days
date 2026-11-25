@@ -423,7 +423,7 @@ func _update_sky() -> void:
 	env.ambient_light_color = amb
 	env.ambient_light_energy = lerpf(0.4, 0.82, k)
 	if mountains != null:
-		Mountains.apply_light(mountains, hor, storm)
+		Mountains.apply_light(mountains, hor, top, storm)
 	sun.light_energy = lerpf(0.05, 1.4, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0

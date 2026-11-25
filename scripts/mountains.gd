@@ -15,16 +15,16 @@ const RING_END := 4300.0
 
 ## [type, bearing in degrees (0 = north = -Z, 90 = east), horizontal scale, height scale, yaw, preferred distance, simplified mesh?]
 const LAYOUT := [
-	["foothill_a", 0.0, 1.0, 1.25, 10.0, 1000.0, false], ["foothill_b", 28.0, 1.1, 1.4, 80.0, 1000.0, false], ["foothill_a", 62.0, 0.95, 1.1, 200.0, 1000.0, false],
-	["foothill_b", 98.0, 1.0, 1.2, 140.0, 1000.0, false], ["foothill_a", 135.0, 1.1, 1.0, 20.0, 1000.0, false], ["foothill_b", 172.0, 1.15, 1.3, 260.0, 1000.0, false],
-	["foothill_a", 205.0, 1.0, 1.15, 100.0, 1000.0, false], ["foothill_b", 238.0, 0.95, 1.0, 300.0, 1000.0, false], ["foothill_a", 272.0, 1.1, 1.35, 40.0, 1000.0, false],
-	["foothill_b", 305.0, 1.05, 1.2, 160.0, 1000.0, false], ["foothill_a", 335.0, 1.0, 1.3, 230.0, 1000.0, false],
-	["massif_wide", 8.0, 1.1, 1.0, 200.0, 1500.0, false], ["ridge_long", 52.0, 1.1, 1.1, 20.0, 1700.0, false], ["massif_wide", 96.0, 1.0, 1.1, -30.0, 1600.0, false],
-	["ridge_long", 150.0, 1.2, 1.0, 70.0, 1800.0, false], ["massif_wide", 190.0, 1.15, 1.1, 110.0, 1700.0, false], ["ridge_long", 238.0, 1.1, 1.0, 140.0, 1700.0, false],
-	["massif_wide", 282.0, 1.05, 1.15, 30.0, 1650.0, false], ["ridge_long", 325.0, 1.15, 1.1, 250.0, 1700.0, false],
-	["peak_tall", 352.0, 1.35, 1.35, 0.0, 2300.0, true], ["spire", 22.0, 1.5, 1.5, 60.0, 2500.0, true], ["peak_twin", 66.0, 1.5, 1.3, 100.0, 2600.0, true],
-	["peak_tall", 112.0, 1.3, 1.3, 200.0, 2500.0, true], ["spire", 160.0, 1.5, 1.4, 30.0, 2600.0, true], ["peak_tall", 205.0, 1.4, 1.3, 150.0, 2700.0, true],
-	["peak_twin", 250.0, 1.5, 1.3, 40.0, 2600.0, true], ["spire", 292.0, 1.5, 1.5, 300.0, 2500.0, true], ["peak_twin", 330.0, 1.4, 1.4, 190.0, 2500.0, true],
+	["foothill_a", 0.0, 1.0, 1.7, 10.0, 1000.0, false], ["foothill_b", 28.0, 1.1, 1.9, 80.0, 1000.0, false], ["foothill_a", 62.0, 0.95, 1.6, 200.0, 1000.0, false],
+	["foothill_b", 98.0, 1.0, 1.7, 140.0, 1000.0, false], ["foothill_a", 135.0, 1.1, 1.5, 20.0, 1000.0, false], ["foothill_b", 172.0, 1.15, 1.8, 260.0, 1000.0, false],
+	["foothill_a", 205.0, 1.0, 1.6, 100.0, 1000.0, false], ["foothill_b", 238.0, 0.95, 1.5, 300.0, 1000.0, false], ["foothill_a", 272.0, 1.1, 1.8, 40.0, 1000.0, false],
+	["foothill_b", 305.0, 1.05, 1.7, 160.0, 1000.0, false], ["foothill_a", 335.0, 1.0, 1.8, 230.0, 1000.0, false],
+	["massif_wide", 8.0, 1.1, 1.5, 200.0, 1500.0, false], ["ridge_long", 52.0, 1.1, 1.5, 20.0, 1700.0, false], ["massif_wide", 96.0, 1.0, 1.55, -30.0, 1600.0, false],
+	["ridge_long", 150.0, 1.2, 1.4, 70.0, 1800.0, false], ["massif_wide", 190.0, 1.15, 1.5, 110.0, 1700.0, false], ["ridge_long", 238.0, 1.1, 1.4, 140.0, 1700.0, false],
+	["massif_wide", 282.0, 1.05, 1.6, 30.0, 1650.0, false], ["ridge_long", 325.0, 1.15, 1.5, 250.0, 1700.0, false],
+	["peak_tall", 352.0, 1.4, 2.0, 0.0, 2300.0, true], ["spire", 22.0, 1.6, 2.3, 60.0, 2500.0, true], ["peak_twin", 66.0, 1.6, 2.0, 100.0, 2600.0, true],
+	["peak_tall", 112.0, 1.4, 1.9, 200.0, 2500.0, true], ["spire", 160.0, 1.6, 2.1, 30.0, 2600.0, true], ["peak_tall", 205.0, 1.5, 1.9, 150.0, 2700.0, true],
+	["peak_twin", 250.0, 1.6, 2.0, 40.0, 2600.0, true], ["spire", 292.0, 1.6, 2.3, 300.0, 2500.0, true], ["peak_twin", 330.0, 1.5, 2.1, 190.0, 2500.0, true],
 ]
 
 # ---- the valley floor under the mountains -------------------------------------------------------------------------------------
@@ -85,8 +85,8 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 				hs[j * n + i] = floor_height(g, x, z, avg, noise)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var forest := _lin(Color(0.1, 0.2, 0.2))
-	var forest_b := _lin(Color(0.14, 0.26, 0.24))
+	var forest := _lin(Color(0.42, 0.55, 0.52))
+	var forest_b := _lin(Color(0.48, 0.62, 0.58))
 	var snow := _lin(Color(0.84, 0.88, 0.96))
 	for j in n - 1:
 		for i in n - 1:
@@ -122,8 +122,8 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 static func _pine_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var green := _lin(Color(0.08, 0.2, 0.2))
-	var green_b := _lin(Color(0.12, 0.27, 0.24))
+	var green := _lin(Color(0.26, 0.4, 0.38))
+	var green_b := _lin(Color(0.32, 0.47, 0.42))
 	var snow := _lin(Color(0.8, 0.86, 0.95))
 	var sides := 7
 	for tier in 3:
@@ -228,7 +228,7 @@ static func build(g) -> Node3D:
 		var a := deg_to_rad(float(spec[1]))
 		var dir := Vector2(sin(a), -cos(a))
 		var m := maxf(absf(dir.x), absf(dir.y))
-		var req := PLAY + 0.75 * float(HALF[kind]) * sxz          ## the footprint must lie outside the playable ground
+		var req := PLAY + 1.0 * float(HALF[kind]) * sxz          ## the footprint must lie outside the playable ground
 		var dist := maxf(float(spec[5]), req / m)
 		var pos := dir * dist
 		var base := floor_height(g, pos.x, pos.y, avg, noise) - 22.0
@@ -248,12 +248,15 @@ static func build(g) -> Node3D:
 	return root
 
 ## Steers the haze from the sky: its colour is the horizon (so it follows sunrise, noon, sunset and night), a little lighter and bluer; a storm pulls the haze in close.
-static func apply_light(root: Node3D, horizon: Color, storm: float) -> void:
+static func apply_light(root: Node3D, horizon: Color, top: Color, storm: float) -> void:
 	if root == null or not root.has_meta("material"):
 		return
+	storm = smoothstep(0.1, 0.65, storm)                       ## a real storm hides the range quickly
 	var mat: ShaderMaterial = root.get_meta("material")
-	var hz := horizon.lerp(Color(0.66, 0.76, 0.98) * horizon.get_luminance() * 1.6, 0.3)
+	var hz := horizon.lerp(Color(0.66, 0.76, 0.98) * horizon.get_luminance() * 1.6, 0.3 * (1.0 - storm))
+	hz = hz.lerp(top.lerp(horizon, 0.5), storm * 0.9)                  ## in a storm the far peaks take the colour of the sky behind them and vanish
 	mat.set_shader_parameter("haze_color", hz)
+	mat.set_shader_parameter("fill", clampf(horizon.get_luminance() * 0.5, 0.035, 0.3))
 	mat.set_shader_parameter("haze_near", lerpf(450.0, 80.0, storm))
 	mat.set_shader_parameter("haze_far", lerpf(3200.0, 700.0, storm))
 	mat.set_shader_parameter("haze_max", lerpf(0.82, 1.0, storm))
