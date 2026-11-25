@@ -60,6 +60,7 @@ var storm_snow: CPUParticles3D
 var aim_pos: Vector3 = Vector3.INF
 var wildlife: Wildlife
 var audio: GameAudio
+var sky_decor: SkyDecor
 var predators: Predators
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
@@ -148,6 +149,8 @@ func _ready() -> void:
 	predators.setup(self)
 	audio = GameAudio.new()
 	audio.setup(self)
+	sky_decor = SkyDecor.new()
+	sky_decor.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -295,10 +298,10 @@ func _build_terrain() -> void:
 	mi.mesh = mesh
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.92
+	m.roughness = 0.74                                       ## a little sheen, so the low sun glints off the snow
 	var gr := Gradient.new()
-	gr.set_color(0, Color(0.74, 0.82, 0.97))
-	gr.set_color(1, Color(0.98, 0.99, 1.0))
+	gr.set_color(0, Color(0.66, 0.75, 0.93))
+	gr.set_color(1, Color(0.95, 0.97, 1.0))
 	var nt := NoiseTexture2D.new()
 	var fn := FastNoiseLite.new()
 	fn.frequency = 0.03
@@ -321,7 +324,7 @@ func _build_terrain() -> void:
 	nn.width = 256
 	nn.height = 256
 	m.normal_texture = nn
-	m.normal_scale = 0.6
+	m.normal_scale = 1.0
 	mi.material_override = m
 	add_child(mi)
 	var body := StaticBody3D.new()
@@ -381,7 +384,7 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR      ## a violet-blue fill: shadows on the snow come out blue, the sun side stays warm
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.0
+	env.tonemap_exposure = 0.93
 	env.fog_enabled = true
 	env.fog_density = 0.0085
 	env.fog_sky_affect = 0.25
@@ -421,15 +424,16 @@ func _update_sky() -> void:
 	sky_mat.sky_horizon_color = hor
 	sky_mat.ground_horizon_color = hor
 	sky_mat.ground_bottom_color = top.darkened(0.4)
-	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_angle_max = 22.0
+	sky_mat.sun_curve = 0.08                                ## a wide, soft glow round the sun
 	env.fog_light_color = hor
-	var amb := Color(0.12, 0.16, 0.36).lerp(Color(0.56, 0.64, 0.98), k)
+	var amb := Color(0.21, 0.26, 0.4).lerp(Color(0.56, 0.64, 0.98), k)
 	amb = amb.lerp(Color(0.62, 0.64, 0.7), storm * 0.7)
 	env.ambient_light_color = amb
-	env.ambient_light_energy = lerpf(0.4, 0.82, k)
+	env.ambient_light_energy = lerpf(0.58, 0.82, k)
 	if mountains != null:
 		Mountains.apply_light(mountains, hor, top, storm)
-	sun.light_energy = lerpf(0.05, 1.4, clampf(d * 1.6, 0.0, 1.0)) * (1.0 - 0.65 * storm)
+	sun.light_energy = lerpf(0.3, 1.3, clampf(d * 1.6, 0.0, 1.0))      ## the 0.3 at night is the moon * (1.0 - 0.65 * storm)
 	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.9, 0.76), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
@@ -1307,13 +1311,17 @@ func _build_player() -> void:
 	snow.layers = 2
 	snow_node = snow
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.035, 0.035)
+	qm.size = Vector2(0.07, 0.07)
 	var sm := StandardMaterial3D.new()
 	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.albedo_color = Color(1, 1, 1, 0.9)
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_texture = Kit.new_soft_dot()                   ## round, soft flakes instead of hard squares
+	sm.albedo_color = Color(1, 1, 1, 0.95)
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	qm.material = sm
 	snow.mesh = qm
+	snow.scale_amount_min = 0.6
+	snow.scale_amount_max = 1.7
 	player.add_child(snow)
 	storm_snow = CPUParticles3D.new()
 	storm_snow.amount = 5000
@@ -1330,13 +1338,17 @@ func _build_player() -> void:
 	storm_snow.layers = 2
 	storm_snow.emitting = false
 	var sq := QuadMesh.new()
-	sq.size = Vector2(0.05, 0.05)
+	sq.size = Vector2(0.1, 0.1)
 	var sqm := StandardMaterial3D.new()
 	sqm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sqm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sqm.albedo_texture = Kit.new_soft_dot()
 	sqm.albedo_color = Color(1, 1, 1, 0.85)
 	sqm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	sq.material = sqm
 	storm_snow.mesh = sq
+	storm_snow.scale_amount_min = 0.6
+	storm_snow.scale_amount_max = 1.5
 	player.add_child(storm_snow)
 	breath = CPUParticles3D.new()
 	breath.one_shot = true
@@ -1354,12 +1366,12 @@ func _build_player() -> void:
 	breath.scale_amount_min = 0.7
 	breath.scale_amount_max = 1.5
 	var bq := QuadMesh.new()
-	bq.size = Vector2(0.18, 0.18)
+	bq.size = Vector2(0.09, 0.09)
 	var bm := StandardMaterial3D.new()
 	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	bm.albedo_texture = Kit.new_soft_dot()
-	bm.albedo_color = Color(1, 1, 1, 0.3)
+	bm.albedo_color = Color(1, 1, 1, 0.16)
 	bm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	bq.material = bm
 	breath.mesh = bq

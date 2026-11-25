@@ -35,7 +35,7 @@ static func _halo_mat() -> StandardMaterial3D:
 ## 0 in daylight, up to 1 in the dark: how strongly lit windows and lamps glow.
 static func set_halo(strength: float) -> void:
 	var m := _halo_mat()
-	m.albedo_color = Color(1.0, 0.72, 0.4, clampf(strength, 0.0, 1.0) * 0.6)
+	m.albedo_color = Color(1.0, 0.72, 0.4, clampf(strength, 0.0, 1.0) * 0.38)
 
 ## A soft round dot (white fading to clear), for puffs of breath.
 static func new_soft_dot() -> GradientTexture2D:
@@ -248,7 +248,7 @@ static func glow(parent: Node, pos: Vector3, size: Vector2) -> void:
 	mi.material_override = m
 	mi.position = pos
 	parent.add_child(mi)
-	halo(parent, pos + Vector3(0, 0, 0.14), maxf(size.x, size.y) * 4.0)
+	halo(parent, pos + Vector3(0, 0, 0.14), maxf(size.x, size.y) * 2.8)
 
 static func sign_text(parent: Node, text: String, pos: Vector3, size: int = 72) -> void:
 	var l := Label3D.new()

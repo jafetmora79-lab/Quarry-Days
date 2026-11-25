@@ -596,7 +596,7 @@ func run() -> void:
 	g.truck.v = 0.0
 	# --- light and particles
 	Kit.set_halo(1.0)
-	ok(Kit.halo_material != null and Kit.halo_material.albedo_color.a > 0.4, "windows glow at night")
+	ok(Kit.halo_material != null and Kit.halo_material.albedo_color.a > 0.3, "windows glow at night")
 	Kit.set_halo(0.0)
 	ok(Kit.halo_material.albedo_color.a == 0.0, "and not by day")
 	ok(g.breath != null and g.sparks != null and g.truck.sprays.size() == 2, "breath, chimney sparks and wheel spray exist")
@@ -807,6 +807,28 @@ func run() -> void:
 	au.roar(Vector3(30.0, 0.0, -30.0))
 	ok(true, "the one-shot sounds play without trouble")
 	g.player.global_position = home
+	# --- the sky: drifting clouds, stars and the moon
+	var sk: SkyDecor = g.sky_decor
+	ok(sk != null and sk.cloud_items.size() == SkyDecor.CLOUD_COUNT and sk.stars != null and sk.moon != null, "the sky has its clouds, stars and moon")
+	g.s.minutes = 12.0 * 60.0 + 3.0 * 1440.0
+	g.weather_kind = "clear"
+	g.storm = 0.0
+	g._update_sky()
+	sk.update(0.1)
+	var clouds_clear := sk.shown
+	ok(not sk.stars.visible and not sk.moon.visible, "no stars or moon at noon")
+	g.weather_kind = "blizzard"
+	g.storm = 1.0
+	sk.update(0.1)
+	ok(sk.shown > clouds_clear + 8, "a blizzard fills the sky with cloud (%d against %d)" % [sk.shown, clouds_clear])
+	g.weather_kind = "clear"
+	g.storm = 0.0
+	g.s.minutes = 23.0 * 60.0 + 3.0 * 1440.0
+	g._update_sky()
+	sk.update(0.1)
+	ok(sk.stars.visible and sk.moon.visible and g.sun.light_energy > 0.2, "at night the stars and the moon are out, and the moon gives light")
+	g.s.minutes = 12.0 * 60.0
+	g._update_sky()
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")
