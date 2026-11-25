@@ -207,6 +207,11 @@ static func build(g) -> Node3D:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/mountain.gdshader")
 	root.set_meta("material", mat)
+	# the valley floor and its pines stand within a kilometre or two of the playable ground, in the world's own fog; only the sector meshes, far beyond the fog's reach, use the haze shader
+	var near_mat := StandardMaterial3D.new()
+	near_mat.vertex_color_use_as_albedo = true
+	near_mat.roughness = 1.0
+	near_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var noise := FastNoiseLite.new()
 	noise.seed = 19
 	noise.frequency = 0.0028
@@ -235,9 +240,9 @@ static func build(g) -> Node3D:
 		placed += 1
 	root.set_meta("placed", placed)
 	var pine := _pine_mesh()
-	root.add_child(_build_floor(g, avg, noise, mat, rng))
-	root.add_child(_floor_forest(g, avg, noise, mat, rng, pine))
-	root.add_child(_slope_forest(y0, mat, rng, pine))
+	root.add_child(_build_floor(g, avg, noise, near_mat, rng))
+	root.add_child(_floor_forest(g, avg, noise, near_mat, rng, pine))
+	root.add_child(_slope_forest(y0, near_mat, rng, pine))
 	return root
 
 ## Steers the haze from the sky: its colour is the horizon (so it follows sunrise, noon, sunset and night), cooler and softer with distance; a storm pulls the haze in.
