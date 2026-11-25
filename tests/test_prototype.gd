@@ -1036,7 +1036,7 @@ func run() -> void:
 	g.econ.owned.erase("chains")
 	g._apply_gear()
 	# --- performance: trees come in three levels of detail, the town is batched into a few meshes
-	ok(g.mm_far_list.size() == g.mm_list.size() and g.mm_mid_list.size() == g.mm_list.size() and g.tree_far_meshes.size() == g.tree_meshes.size(), "every tree tile has near, mid and far models")
+	ok(g.mm_far_list.size() == g.mm_list.size() and g.tree_far_meshes.size() == g.tree_meshes.size(), "every tree tile has near and far models")
 	var far_tris := 0
 	var near_tris := 0
 	for i in g.tree_meshes.size():

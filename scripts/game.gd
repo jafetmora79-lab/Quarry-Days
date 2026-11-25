@@ -96,8 +96,6 @@ var tree_mats: Array[Material] = []            ## the material of each tree mesh
 var mm_list: Array[MultiMesh] = []
 var mm_far_list: Array[MultiMesh] = []       ## the same trees as cheap far-away models (see _make_far_trees)
 var tree_far_meshes: Array[ArrayMesh] = []
-var tree_mid_meshes: Array[ArrayMesh] = []
-var mm_mid_list: Array[MultiMesh] = []
 var tree_far_mats: Array[Material] = []
 var tree_mm: PackedInt32Array = PackedInt32Array()       ## which MultiMesh tile holds each tree
 var tree_grid: Dictionary = {}                           ## 50 m cells -> the trees in them
@@ -474,7 +472,7 @@ func _build_environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-30, 35, 0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_max_distance = 80.0
 	sun.shadow_blur = 1.5
 	sun.shadow_bias = 0.12                   ## no speckled self-shadowing on the tree crowns
 	sun.shadow_normal_bias = 2.5
@@ -930,8 +928,7 @@ func _meshy_pine(height: float, slim: float) -> ArrayMesh:
 	return out
 
 ## Cheap stand-ins for the trees beyond TREE_NEAR metres (the Meshy pines have over 5,000 triangles each and a dead tree 32,000; a few hundred will do at a distance).
-const TREE_NEAR := 25.0                      ## full models inside this
-const TREE_MID := 60.0                       ## simplified copies of the same models up to here, cheap stand-ins beyond
+const TREE_NEAR := 70.0                      ## the real models inside this; one swap to cheap stand-ins beyond (far enough that it is not noticed)
 
 ## The model with its triangles cut down (mesh simplification; the pines are about half as many, the autumn tree a fraction). Falls back to the model itself.
 func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
@@ -956,13 +953,9 @@ func _simplified(src: ArrayMesh, keep: float) -> ArrayMesh:
 
 func _make_far_trees() -> void:
 	tree_far_meshes.clear()
-	tree_mid_meshes.clear()
-	var cache := {}
-	for i in tree_meshes.size():
-		var sm_: ArrayMesh = tree_meshes[i]
-		if not cache.has(sm_):
-			cache[sm_] = _simplified(sm_, 0.1 if sm_.get_surface_count() > 0 and sm_.get_aabb().size.y > 0.0 and i == 4 else 0.3)
-		tree_mid_meshes.append(cache[sm_])
+	# the leafy autumn tree is 32,000 triangles: thin it everywhere (there are few of them, and the rest is untouched)
+	var slim := _simplified(tree_meshes[4], 0.1)
+	tree_meshes[4] = slim
 	tree_far_mats.clear()
 	var far_green := StandardMaterial3D.new()
 	far_green.vertex_color_use_as_albedo = true
@@ -1080,11 +1073,6 @@ func _build_forest() -> void:
 		mm.instance_count = lst.size()
 		var mi := mm_list.size()
 		mm_list.append(mm)
-		var mm_mid := MultiMesh.new()
-		mm_mid.transform_format = MultiMesh.TRANSFORM_3D
-		mm_mid.mesh = tree_mid_meshes[key.z]
-		mm_mid.instance_count = lst.size()
-		mm_mid_list.append(mm_mid)
 		var mm_far := MultiMesh.new()
 		mm_far.transform_format = MultiMesh.TRANSFORM_3D
 		mm_far.mesh = tree_far_meshes[key.z]
@@ -1096,26 +1084,17 @@ func _build_forest() -> void:
 			tree_idx[tj] = n
 			mm.set_instance_transform(n, _tree_xform(tj))
 			mm_far.set_instance_transform(n, _tree_xform(tj))
-			mm_mid.set_instance_transform(n, _tree_xform(tj))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = tree_mats[key.z]
 		mmi.visibility_range_end = TREE_NEAR
 		mmi.visibility_range_end_margin = 6.0
 		add_child(mmi)
-		var mid := MultiMeshInstance3D.new()
-		mid.multimesh = mm_mid
-		mid.material_override = tree_mats[key.z]
-		mid.visibility_range_begin = TREE_NEAR
-		mid.visibility_range_begin_margin = 4.0
-		mid.visibility_range_end = TREE_MID
-		mid.visibility_range_end_margin = 6.0
-		add_child(mid)
 		var far := MultiMeshInstance3D.new()
 		far.multimesh = mm_far
 		far.material_override = tree_far_mats[key.z]
 		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far.visibility_range_begin = TREE_MID
+		far.visibility_range_begin = TREE_NEAR
 		far.visibility_range_begin_margin = 6.0
 		far.visibility_range_end = 300.0
 		far.visibility_range_end_margin = 30.0
@@ -1128,7 +1107,6 @@ func _tree_xform(i: int) -> Transform3D:
 func _set_tree(i: int, t: Transform3D) -> void:
 	mm_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
 	mm_far_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
-	mm_mid_list[tree_mm[i]].set_instance_transform(tree_idx[i], t)
 
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:
