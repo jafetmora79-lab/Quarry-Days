@@ -40,7 +40,7 @@ func uplift(x: float, z: float) -> float:
 		var d := Vector2(x - pos.x, z - pos.y).length()
 		if d < rad:
 			var k := 1.0 - (d / rad) * (d / rad)
-			up = maxf(up, float(p["bump"]) * k * k)          ## the highest bump counts (overlapping ones do not pile up into a tower)
+			up = maxf(up, float(p["bump"]) * k * sqrt(k))          ## the highest bump counts (overlapping ones do not pile up into a tower)
 	return up
 
 ## Height of the foothill terrain at (x, z): the playable edge continuing outward (Mountains.floor_height), plus rolling hills, ridged spurs and the uplift under each peak.
@@ -175,13 +175,23 @@ func _layout() -> void:
 	var keep: Array = []
 	for p: Dictionary in peaks:
 		var pos: Vector2 = p["pos"]
-		var rad: float = float(p["radius"])
-		if maxf(absf(pos.x), absf(pos.y)) - rad * 0.6 < PLAY + 300.0:
+		var rad: float = float(p["radius"]) / 0.95                       ## the peak's width
+		if maxf(absf(pos.x), absf(pos.y)) - rad * 0.5 < PLAY + 100.0:
 			continue
 		if pos.y > 2200.0 and absf(pos.x) < 700.0:
 			continue
 		keep.append(p)
 	peaks = keep
+
+## Where the peak's flat foot sits: below the lowest foothill ground round its rim (so the foot is buried all the way round and nothing floats), a little deeper again for safety.
+func _peak_base(p: Dictionary) -> float:
+	var pos: Vector2 = p["pos"]
+	var rad: float = float(p["radius"]) / 0.95 * 0.62
+	var lo := terrain_h(pos.x, pos.y)
+	for k in 12:
+		var a := TAU * float(k) / 12.0
+		lo = minf(lo, terrain_h(pos.x + cos(a) * rad, pos.y + sin(a) * rad))
+	return lo - float(p["height"]) * 0.06
 
 func _add_peak(sh: int, pos: Vector2, width: float, stretch: float, yaw: float, king: bool = false) -> void:
 	var s: Dictionary = shapes[sh]
@@ -189,7 +199,7 @@ func _add_peak(sh: int, pos: Vector2, width: float, stretch: float, yaw: float, 
 	var sc := width / (2.0 * maxf(half.x, half.y))                    ## the model's widest extent becomes `width`
 	var bb: AABB = s["aabb"]
 	var h := bb.end.y * sc * stretch
-	peaks.append({"shape": sh, "pos": pos, "scale": Vector3(sc, sc * stretch, sc), "yaw": yaw, "radius": width * 0.7, "bump": h * 0.32, "height": h, "king": king})
+	peaks.append({"shape": sh, "pos": pos, "scale": Vector3(sc, sc * stretch, sc), "yaw": yaw, "radius": width * 0.95, "bump": h * 0.45, "height": h, "king": king})
 
 # ---- placing the peaks, the coarse height grid ----------------------------------------------------------------------------------
 
@@ -320,8 +330,10 @@ func build_peaks(root: Node3D, tex_mat: Material) -> int:
 	for p: Dictionary in peaks:
 		var pos: Vector2 = p["pos"]
 		var sc: Vector3 = p["scale"]
-		var by := terrain_h(pos.x, pos.y) - float(p["height"]) * 0.05            ## the foot is buried a little in the uplift
-		p["base_y"] = by
+		var by := float(p["base_y"])
+		if by == 0.0:
+			by = _peak_base(p)
+			p["base_y"] = by
 		var mi := MeshInstance3D.new()
 		mi.mesh = (shapes[int(p["shape"])] as Dictionary)["mesh"]
 		mi.material_override = tex_mat
@@ -408,8 +420,7 @@ func build(game, root: Node3D, y_base: float, avg_edge: float, tex_mat: Material
 		return 0
 	# the bases first (terrain_h uses the uplift), then the heights of the peaks
 	for p: Dictionary in peaks:
-		var pos: Vector2 = p["pos"]
-		p["base_y"] = terrain_h(pos.x, pos.y) - float(p["height"]) * 0.05
+		p["base_y"] = _peak_base(p)
 	_rasterise_peaks()
 	var t2 := Time.get_ticks_msec()
 	root.add_child(build_terrain(terrain_mat))

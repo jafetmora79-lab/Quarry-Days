@@ -11,7 +11,7 @@ falling physics, logs, regrowth, furniture and tools. Nothing global was changed
   side of the pass behind Pinecrest) are populated at about 520 to 800 m steps, so peaks overlap and run together. 57 peaks in all.
 - **A dominant mountain behind the cabin:** the tallest summit stands north (about 1,850 m above the valley base) with two shoulders tying it into the north range.
 - **Foothills:** one undulating terrain mesh continues the playable terrain's own edge (`Mountains.floor_height`), then adds rolling hills, ridged spurs and an uplift under each peak
-  (the highest bump counts), so the peak bases merge into the land and nothing floats. The open valley behind Pinecrest is kept lower. About 4,800 vertices, coloured by height and
+  (the highest bump counts; its radius reaches past the peak's foot), and each peak's flat foot is set below the lowest foothill ground round its rim, so the base is buried all the way round and nothing floats (the first version set the foot from the centre height and some peaks hung above the land). The open valley behind Pinecrest is kept lower. About 4,800 vertices, coloured by height and
   slope in the same muted palette: pale snowy forest floor, blue-grey rock on steep ground, snow high up and on gentle high ground.
 - **Slope forest from the real surfaces:** each peak mesh is rasterised once into a 40 x 40 height map; all peaks are written into a 160 x 160 coarse grid, and `top_h()` returns the
   higher of the foothills and a peak's own surface. Pines (the cheap dark-green tiered cone with a separate snow cap) are placed by that height: dense below about 110 m, clusters up to
