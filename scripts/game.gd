@@ -58,6 +58,7 @@ var warned_fuel_t: float = 0.0
 var storm_snow: CPUParticles3D
 var aim_pos: Vector3 = Vector3.INF
 var wildlife: Wildlife
+var predators: Predators
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
 var terrain_n: int = 0
@@ -135,6 +136,8 @@ func _ready() -> void:
 	_build_hud()
 	wildlife = Wildlife.new()
 	wildlife.setup(self)
+	predators = Predators.new()
+	predators.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()

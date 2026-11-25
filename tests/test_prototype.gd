@@ -634,6 +634,38 @@ func run() -> void:
 	g.storm = 0.0
 	g._update_weather(60.0)
 	ok(g.breath.local_coords, "your breath rides with your face")
+	# --- wolves and the bear: announced first, keep their distance, never hurt you, leave
+	g.s.minutes = 3.0 * 1440.0 + 12.0 * 60.0
+	g.player.global_position = Vector3(60.0, g.ground_at(60.0, -80.0), -80.0)
+	g.wildlife.beasts.clear()
+	g.predators.start_event("wolves", Vector3(1, 0, 0))
+	ok(g.predators.phase == "warn" and g.predators.wolves.is_empty(), "wolves are announced before they appear")
+	for i in 40:
+		g.predators.step(0.5)
+	ok(g.predators.phase == "active" and g.predators.wolves.size() == 3, "three wolves show up after the warning")
+	var nearest := 1e9
+	for i in 200:
+		g.predators.step(0.25)
+		for w in g.predators.wolves:
+			nearest = minf(nearest, g.predators._dist(w))
+	ok(nearest > 12.0, "the wolves keep their distance (%.1f m)" % nearest)
+	for i in 400:
+		g.predators.step(0.25)
+	ok(not g.predators.active(), "the wolves lose interest and leave")
+	var hp0: float = g.s.warmth
+	g.predators.start_event("bear", Vector3(0, 0, -1))
+	for i in 40:
+		g.predators.step(0.5)
+	ok(g.predators.bear != null and g.predators.bear_state == "approach", "the bear appears and walks up")
+	var reared := false
+	for i in 400:
+		g.predators.step(0.25)
+		if g.predators.bear != null and g.predators.bear_state == "rear":
+			reared = true
+	ok(reared, "the bear rears up to scare you")
+	for i in 600:
+		g.predators.step(0.25)
+	ok(not g.predators.active() and g.s.warmth >= hp0 - 0.01, "the bear leaves and nothing was hurt")
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")
