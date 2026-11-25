@@ -8,6 +8,9 @@ render_mode fog_disabled, specular_disabled, cull_disabled;
 uniform vec3 haze_color : source_color = vec3(0.62, 0.74, 0.95);
 uniform float haze_near = 1100.0;
 uniform float haze_far = 5200.0;
+uniform float fog_density = 0.001;          // the world's own fog density, so the foothills and the forest nearby are hazed like the playable forest
+uniform vec3 fog_color : source_color = vec3(0.55, 0.62, 0.72);
+uniform float fog_cap = 0.42;               // but never more than this in clear weather: the far peaks must stay readable
 uniform float haze_max = 0.58;
 
 varying float vdist;
@@ -21,6 +24,8 @@ void fragment() {
 	vec3 c = COLOR.rgb;
 	float lum = dot(c, vec3(0.299, 0.587, 0.114));
 	c = mix(c, mix(vec3(lum), c * vec3(0.9, 0.98, 1.12), 0.6), t * 0.7);
+	float f = min(1.0 - exp(-fog_density * vdist), fog_cap);
+	c = mix(c, fog_color, f);
 	ALBEDO = mix(c, haze_color, t * haze_max);
 	ROUGHNESS = 1.0;
 }

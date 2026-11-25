@@ -1552,44 +1552,109 @@ const FOREST_FLOOR := [
 var forest_floor_counts: Dictionary = {}
 var forest_floor_samples: Dictionary = {}     ## one position of each kind (for tests and screenshots)
 
+## Believable little scenes instead of a uniform sprinkle: a litter of pinecones and sticks at the foot of a tree, a small group of rocks (a big one, some small ones) out in the open
+## with a patch of compacted snow under it, and a few mushrooms by a trunk. Kept off the roads, the yard, the town and every building.
+const FLOOR_CLUSTERS := [
+	{"name": "litter", "count": 120, "near_tree": true, "spread": 1.7, "items": [["FF_pinecone", 2, 4], ["FF_sticks", 1, 2]], "patch": 0.6},
+	{"name": "rocks", "count": 75, "near_tree": false, "spread": 1.9, "items": [["FF_rock", 1, 3], ["FF_sticks", 0, 1]], "patch": 1.0},
+	{"name": "mushrooms", "count": 42, "near_tree": true, "spread": 0.9, "items": [["FF_mushroom_orange_a", 1, 2], ["FF_mushroom_orange_b", 0, 2], ["FF_mushroom_red", 1, 2]], "patch": 0.0},
+]
+
+func _floor_spot_ok(p: Vector2, margin: float) -> bool:
+	if absf(p.x) > WORLD * 0.5 - 20.0 or absf(p.y) > WORLD * 0.5 - 20.0:
+		return false
+	if not _forest_ok(p) or tree_near(p, 0.9) or in_yard(p) or in_town(p, 14.0):
+		return false
+	if road_distance(p) < 6.0 + margin:
+		return false
+	for fp in footprints:
+		if fp.grow(3.0 + margin).has_point(p):
+			return false
+	return true
+
 func _build_forest_floor() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 4401
-	var limit := WORLD * 0.5 - 20.0
+	var by_mesh := {}
+	var meshes := {}
+	var scales := {}
 	for spec: Array in FOREST_FLOOR:
-		var mesh := Kit.merged_mesh(String(spec[0]))
-		if mesh == null:
-			continue
-		var count: int = spec[1]
-		var near_tree: float = spec[4]
-		var xs: Array[Transform3D] = []
+		var path := String(spec[0])
+		var key := path.get_file().get_basename()
+		var mesh := Kit.merged_mesh(path)
+		if mesh != null:
+			meshes[key] = mesh
+			scales[key] = Vector2(float(spec[2]), float(spec[3]))
+			by_mesh[key] = [] as Array[Transform3D]
+	var patches: Array[Transform3D] = []
+	for cl: Dictionary in FLOOR_CLUSTERS:
+		var made := 0
 		var tries := 0
-		while xs.size() < count and tries < count * 20:
+		while made < int(cl["count"]) and tries < int(cl["count"]) * 30:
 			tries += 1
-			var x: float
-			var z: float
-			if tree_pos.size() > 0 and r.randf() < near_tree:
+			var c: Vector2
+			if bool(cl["near_tree"]) and tree_pos.size() > 0:
 				var ti := r.randi() % tree_pos.size()
 				var a := r.randf() * TAU
-				var d := r.randf_range(1.0, 3.2)
-				x = tree_pos[ti].x + cos(a) * d
-				z = tree_pos[ti].z + sin(a) * d
+				c = Vector2(tree_pos[ti].x, tree_pos[ti].z) + Vector2(cos(a), sin(a)) * r.randf_range(1.3, 2.4)
 			else:
-				x = r.randf_range(-limit, limit)
-				z = r.randf_range(-limit, limit)
-			var p := Vector2(x, z)
-			if absf(x) > limit or absf(z) > limit or not _forest_ok(p) or tree_near(p, 0.9):
+				c = Vector2(r.randf_range(-WORLD * 0.5, WORLD * 0.5), r.randf_range(-WORLD * 0.5, WORLD * 0.5))
+			if not _floor_spot_ok(c, float(cl["spread"])):
 				continue
-			var h := ground_at(x, z)
-			if h > 120.0:
+			var gh := ground_at(c.x, c.y)
+			if gh > 120.0:
 				continue
-			var sc := r.randf_range(float(spec[2]), float(spec[3]))
-			var tilt := Basis(Vector3.RIGHT, r.randf_range(-0.12, 0.12)) * Basis(Vector3.BACK, r.randf_range(-0.12, 0.12))
-			xs.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU) * tilt * Basis.from_scale(Vector3(sc, sc, sc)), Vector3(x, h - 0.03 * sc, z)))
-		_add_tiled_multimesh(mesh, xs, float(spec[5]), Kit.pixelate(mesh.surface_get_material(0), 64), false)
-		forest_floor_counts[String(spec[0])] = xs.size()
+			made += 1
+			var first := true
+			for it: Array in cl["items"]:
+				var key := String(it[0])
+				if not meshes.has(key):
+					continue
+				var n := r.randi_range(int(it[1]), int(it[2]))
+				for k in n:
+					var off := Vector2(r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0)).normalized() * r.randf_range(0.0 if first else 0.3, float(cl["spread"]))
+					var q := c + off
+					if not _floor_spot_ok(q, 0.0):
+						continue
+					var sr: Vector2 = scales[key]
+					var sc := r.randf_range(sr.x, sr.y)
+					if first and key == "FF_rock":
+						sc = sr.y * r.randf_range(0.9, 1.25)                ## the big rock of the group
+					elif key == "FF_rock":
+						sc = sr.x * r.randf_range(0.5, 0.9)                 ## its small neighbours
+					first = false
+					var tilt := Basis(Vector3.RIGHT, r.randf_range(-0.12, 0.12)) * Basis(Vector3.BACK, r.randf_range(-0.12, 0.12))
+					(by_mesh[key] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, r.randf() * TAU) * tilt * Basis.from_scale(Vector3(sc, sc, sc)), Vector3(q.x, ground_at(q.x, q.y) - 0.03 * sc, q.y)))
+			if float(cl["patch"]) > 0.0:
+				var pr := r.randf_range(1.1, 2.4) * float(cl["patch"])
+				patches.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU) * Basis.from_scale(Vector3(pr, 0.05, pr * r.randf_range(0.7, 1.1))), Vector3(c.x, ground_at(c.x, c.y) - 0.01, c.y)))
+	for key: String in meshes:
+		var mesh: Mesh = meshes[key]
+		var xs: Array[Transform3D] = by_mesh[key]
+		var range_end := 55.0
+		if key == "FF_rock":
+			range_end = 85.0
+		elif key == "FF_sticks":
+			range_end = 70.0
+		elif key == "FF_pinecone":
+			range_end = 45.0
+		_add_tiled_multimesh(mesh, xs, range_end, Kit.pixelate(mesh.surface_get_material(0), 64), false)
+		forest_floor_counts["res://assets/forest_floor/%s.glb" % key] = xs.size()
 		if xs.size() > 0:
-			forest_floor_samples[String(spec[0])] = xs[0].origin
+			forest_floor_samples["res://assets/forest_floor/%s.glb" % key] = xs[0].origin
+	# patches of compacted, slightly grey snow (flattened discs) break up the white round the groups
+	if not patches.is_empty():
+		var pm := SphereMesh.new()
+		pm.radius = 1.0
+		pm.height = 2.0
+		pm.radial_segments = 10
+		pm.rings = 3
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.74, 0.77, 0.82)
+		pmat.roughness = 1.0
+		pmat.metallic_specular = 0.0
+		_add_tiled_multimesh(pm, patches, 60.0, pmat, false)
+		forest_floor_counts["snow_patches"] = patches.size()
 
 ## Tufts of dry golden grass standing up through the snow: round the cabin yard (thick along the fences and the driveway), and thinner across the open slopes nearby.
 func _dry_grass_mesh() -> ArrayMesh:

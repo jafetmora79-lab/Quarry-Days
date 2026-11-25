@@ -7,6 +7,9 @@ uniform sampler2D albedo_tex : source_color, filter_nearest_mipmap, repeat_disab
 uniform vec3 haze_color : source_color = vec3(0.62, 0.74, 0.95);
 uniform float haze_near = 1100.0;
 uniform float haze_far = 5200.0;
+uniform float fog_density = 0.001;          // the world's own fog density, so the foothills and the forest nearby are hazed like the playable forest
+uniform vec3 fog_color : source_color = vec3(0.55, 0.62, 0.72);
+uniform float fog_cap = 0.42;               // but never more than this in clear weather: the far peaks must stay readable
 uniform float haze_max = 0.5;
 uniform float tint_strength = 0.0;
 uniform vec3 tint : source_color = vec3(0.86, 0.93, 1.1);
@@ -25,6 +28,8 @@ void fragment() {
 	float lum = dot(c, vec3(0.299, 0.587, 0.114));
 	c = mix(vec3(lum), c, saturation);
 	c = mix(c, mix(vec3(lum), c * vec3(0.92, 0.98, 1.06), 0.6), t * 0.7);
+	float f = min(1.0 - exp(-fog_density * vdist), fog_cap);
+	c = mix(c, fog_color, f);
 	ALBEDO = mix(c, haze_color, t * haze_max);
 	ROUGHNESS = 1.0;
 }

@@ -289,6 +289,8 @@ static func build(g) -> Node3D:
 	tex_mat.shader = load("res://shaders/mountain_tex.gdshader")
 	root.set_meta("materials", [mat, tex_mat])
 	var use_meshy := ResourceLoader.exists(MESHY)
+	var use_v3 := use_meshy and ResourceLoader.exists(DIR + "MTN_peak_0.glb")
+	root.set_meta("env", g.env)
 	# the valley floor and its pines stand within a kilometre or two of the playable ground, in the world's own fog; only the sector meshes, far beyond the fog's reach, use the haze shader
 	var near_mat := StandardMaterial3D.new()
 	near_mat.vertex_color_use_as_albedo = true
@@ -307,6 +309,18 @@ static func build(g) -> Node3D:
 	var y0 := avg - 20.0                                     ## the sector meshes are modelled from this level
 	root.set_meta("base_y", y0)
 	var placed := 0
+	if use_v3:
+		# one continuous range: four different peaks along irregular ridges, undulating foothills under them, and a decorative forest placed from the real heights
+		var msm := (Kit.merged_mesh(MESHY) as Mesh).surface_get_material(0)
+		if msm is StandardMaterial3D and (msm as StandardMaterial3D).albedo_texture != null:
+			tex_mat.set_shader_parameter("albedo_tex", (Kit.pixelate(msm, 256) as StandardMaterial3D).albedo_texture)
+		var rv := RangeV3.new()
+		placed = rv.build(g, root, y0, avg, tex_mat, mat, mat, _pine_mesh())
+		root.set_meta("v3", true)
+		root.set_meta("range_v3", rv)
+		root.set_meta("meshy", true)
+		root.set_meta("placed", placed)
+		return root
 	if use_meshy:
 		placed = _meshy_ring(root, y0, tex_mat, mat)
 	for key in (SECTORS if not use_meshy else []):
@@ -339,7 +353,16 @@ static func apply_light(root: Node3D, horizon: Color, top: Color, storm: float) 
 	var mats: Array = root.get_meta("materials") if root.has_meta("materials") else [root.get_meta("material")]
 	var hz := horizon.lerp(Color(0.6, 0.72, 0.95) * horizon.get_luminance() * 1.4, 0.15 * (1.0 - storm))
 	hz = hz.lerp(top.lerp(horizon, 0.5), storm * 0.9)           ## in a storm the far peaks take the colour of the sky behind them and vanish
+	var fog_d := 0.001
+	var fog_c := hz
+	if root.has_meta("env"):
+		var e: Environment = root.get_meta("env")
+		fog_d = e.fog_density
+		fog_c = e.fog_light_color
 	for m: ShaderMaterial in mats:
+		m.set_shader_parameter("fog_density", fog_d)
+		m.set_shader_parameter("fog_color", fog_c)
+		m.set_shader_parameter("fog_cap", lerpf(0.3 if m == mats[mats.size() - 1] else 0.45, 1.0, storm))         ## the peaks keep more contrast than the foothills and forest in front of them
 		m.set_shader_parameter("haze_color", hz)
 		m.set_shader_parameter("haze_near", lerpf(1100.0, 80.0, storm))
 		m.set_shader_parameter("haze_far", lerpf(5200.0, 700.0, storm))
