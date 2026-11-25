@@ -61,6 +61,7 @@ var aim_pos: Vector3 = Vector3.INF
 var wildlife: Wildlife
 var audio: GameAudio
 var sky_decor: SkyDecor
+var snow_thrower: SnowThrower
 var predators: Predators
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
@@ -152,6 +153,8 @@ func _ready() -> void:
 	audio.setup(self)
 	sky_decor = SkyDecor.new()
 	sky_decor.setup(self)
+	snow_thrower = SnowThrower.new()
+	snow_thrower.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -1634,6 +1637,20 @@ func prompt_for(o: Object) -> String:
 		return "E: eat canned beans (%d left)" % cans if cans > 0 else "The crate is empty"
 	return ""
 
+## A shovel stroke at a drift: the snow flies over the verge in clumps (real physics) and melts into a bank at the side of the road. The last stroke throws a big heap.
+func _shovel_throw(bk: RoadBlock, big: bool) -> void:
+	if snow_thrower == null:
+		return
+	var tg := Vector2(-sin(bk.rotation.y), -cos(bk.rotation.y))      ## the block is turned to lie across the road; this is the road's direction at it
+	var anchor := Vector3(aim_pos.x, aim_pos.y, aim_pos.z)
+	if anchor.distance_to(bk.global_position) > 6.0:
+		anchor = bk.global_position
+	var side := snow_thrower.side_for(anchor, tg)
+	var from := player.cam.global_position + (-player.cam.global_transform.basis.z) * 0.7 + Vector3(0, -0.45, 0)
+	snow_thrower.throw(from, anchor, side, 28 if big else 12)
+	if audio != null:
+		audio.dig()
+
 ## Axe swing at whatever the crosshair is on (null = air). Returns a short result word for tests.
 func apply_swing(o: Object) -> String:
 	if o != null and o.is_in_group("blockage"):
@@ -1645,7 +1662,9 @@ func apply_swing(o: Object) -> String:
 			if not s.spend_stamina(5.0):
 				hud.say("Too tired to dig. Catch your breath.")
 				return "tired"
-			return "cleared" if bk.hit(20.0) else "dug"
+			var done := bk.hit(20.0)
+			_shovel_throw(bk, done)
+			return "cleared" if done else "dug"
 		if not s.spend_stamina(econ.axe_cost()):
 			hud.say("Too tired to swing. Catch your breath.")
 			return "tired"

@@ -845,6 +845,19 @@ func run() -> void:
 	ok(banks != null and banks.mesh != null and banks.mesh.get_surface_count() > 0, "the cabin road has snow banks along its edges")
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
+	# --- shovelled snow flies, lands and builds a bank
+	var st_th: SnowThrower = g.snow_thrower
+	var st_from := Vector3(0.0, g.ground_at(0.0, 60.0) + 1.5, 60.0)
+	var st_anchor := Vector3(0.0, g.ground_at(0.0, 60.0), 60.0)
+	var st_side: Vector2 = st_th.side_for(st_anchor, Vector2(0, 1))
+	ok(absf(st_side.length() - 1.0) < 0.01 and absf(st_side.y) < 0.01, "the snow is thrown across the road, to its side")
+	var st_before := st_th.thrown_total
+	st_th.throw(st_from, st_anchor, st_side, 12)
+	ok(st_th.thrown_total - st_before >= 10 and st_th.chunks_alive >= 10, "a shovel stroke throws a dozen clumps of snow")
+	for i in 420:
+		await physics_frame
+	ok(st_th.chunks_alive == 0, "every clump lands and melts away (none left in the air)")
+	ok(st_th.pile_count() >= 1, "and they leave a pile beside the road (%d)" % st_th.pile_count())
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

@@ -152,6 +152,12 @@ func footstep(sprint: bool, indoors: bool) -> void:
 		return
 	_play_one(step_player, bank[rng.randi() % bank.size()], -19.0 if not sprint else -14.0, rng.randf_range(0.9, 1.1))
 
+## The shovel biting into packed snow and tossing it: a low, crunchy scrape.
+func dig() -> void:
+	if steps_snow.is_empty():
+		return
+	_play_one(sfx_player, steps_snow[rng.randi() % steps_snow.size()], -4.0, rng.randf_range(0.55, 0.7))
+
 func chop() -> void:
 	if chops.is_empty():
 		return
