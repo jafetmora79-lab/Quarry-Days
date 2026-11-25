@@ -163,8 +163,8 @@ def axis():
 ROCK_A = lin((90, 96, 112))
 ROCK_B = lin((118, 122, 136))
 ROCK_C = lin((106, 102, 108))
-FOREST = lin((70, 108, 100))
-FOREST_B = lin((88, 124, 110))
+FOREST = lin((112, 150, 126))
+FOREST_B = lin((128, 166, 138))
 SNOW = lin((238, 242, 250))
 SNOW_COOL = lin((206, 218, 238))
 
