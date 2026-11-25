@@ -53,8 +53,13 @@ static func _collect(n: Node, root: Node3D, inv: Transform3D, cell: float, group
 static func _try_add(mi: MeshInstance3D, inv: Transform3D, cell: float, groups: Dictionary) -> bool:
 	if mi.mesh == null or not mi.visible or mi.layers != 1 or mi.skeleton != NodePath("") and mi.skin != null:
 		return false
-	if mi.visibility_range_end > 0.0 or mi.visibility_range_begin > 0.0 or mi.has_meta("no_batch"):
+	if mi.visibility_range_end > 0.0 or mi.visibility_range_begin > 0.0:
 		return false
+	var up: Node = mi
+	while up != null:
+		if up.has_meta("no_batch"):
+			return false
+		up = up.get_parent()
 	if mi.mesh.get_surface_count() != 1:
 		return false
 	var mat: Material = mi.material_override if mi.material_override != null else mi.mesh.surface_get_material(0)

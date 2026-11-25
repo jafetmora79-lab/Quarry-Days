@@ -33,6 +33,9 @@ var gen_on := false
 var story_done := false
 var notes_read: Array[int] = []
 var hatch_open_once := false
+var stash_firewood := 0                         ## wood kept in the shelter (safe from a collapse)
+var stash_logs := 0
+var bunk_pos := Vector3.ZERO
 var _mound: StaticBody3D
 var _hatch: StaticBody3D
 var _room: Node3D
@@ -212,6 +215,14 @@ func _build_room() -> void:
 	for pz in [0.3, 2.3]:
 		for py in [0.0]:
 			_box(_room, Vector3(-w * 0.5 + 0.1, 1.0, pz), Vector3(0.1, 2.0, 0.1), wood, false)
+	var sleeper := Kit.box(_room, Vector3(-w * 0.5 + 0.55, 0.62, 1.3), Vector3(1.0, 0.3, 2.1), Color(0.45, 0.5, 0.42), false)
+	sleeper.add_to_group("bed")
+	var scs := CollisionShape3D.new()
+	var ssh := BoxShape3D.new()
+	ssh.size = Vector3(1.0, 0.5, 2.1)
+	scs.shape = ssh
+	sleeper.add_child(scs)
+	bunk_pos = Vector3(-w * 0.5 + 1.5, 0.0, 1.3)
 	# shelves with jars and crates along the east wall
 	for k in 3:
 		_box(_room, Vector3(w * 0.5 - 0.35, 0.5 + k * 0.7, 0.8), Vector3(0.5, 0.06, 3.4), wood)
@@ -219,7 +230,23 @@ func _build_room() -> void:
 	for k in 3:
 		for j in 8:
 			_box(_room, Vector3(w * 0.5 - 0.35, 0.65 + k * 0.7, -0.7 + j * 0.42), Vector3(0.18, 0.22, 0.18), jar_cols[(j + k) % 4], false)
-	_box(_room, Vector3(w * 0.5 - 0.5, 0.3, 3.3), Vector3(0.8, 0.6, 0.8), Color(0.5, 0.4, 0.28))             ## crates
+	var stash_box := _box(_room, Vector3(w * 0.5 - 0.5, 0.3, 3.3), Vector3(0.8, 0.6, 0.8), Color(0.5, 0.4, 0.28))             ## crates
+	stash_box.add_to_group("stash")
+	# the workbench with a bench saw, in the south-west corner (it needs the generator)
+	var bench := _box(_room, Vector3(-2.0, 0.45, 3.5), Vector3(1.4, 0.9, 0.8), Color(0.42, 0.3, 0.2))
+	bench.add_to_group("bench")
+	_box(_room, Vector3(-2.0, 0.93, 3.5), Vector3(1.5, 0.08, 0.9), Color(0.55, 0.4, 0.26), false)
+	var blade := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.22
+	bm.bottom_radius = 0.22
+	bm.height = 0.02
+	blade.mesh = bm
+	blade.material_override = _mat(Color(0.7, 0.72, 0.76), 0.4)
+	blade.rotation_degrees.z = 90.0
+	blade.position = Vector3(-2.0, 1.12, 3.5)
+	_room.add_child(blade)
+	_box(_room, Vector3(-2.0, 1.0, 3.5), Vector3(0.1, 0.2, 0.3), Color(0.25, 0.25, 0.28), false)
 	_box(_room, Vector3(w * 0.5 - 0.5, 0.8, 3.3), Vector3(0.6, 0.4, 0.6), Color(0.45, 0.36, 0.24))
 	# a table with the radio and the photograph
 	_box(_room, Vector3(-1.2, 0.75, -1.0), Vector3(1.4, 0.07, 0.8), wood)
@@ -383,6 +410,69 @@ func read_note(idx: int) -> String:
 				game.hud.say("The Harlan shelter is lit again. The mountain is yours now, and winter goes on."))
 	return "read"
 
+## E on the stash crate: put the wood you carry away, or take it back.
+func use_stash() -> String:
+	var g = game
+	if g.firewood > 0 or g.logs_carried > 0:
+		var fw := mini(g.firewood, 60 - stash_firewood)
+		var lg := mini(g.logs_carried, 40 - stash_logs)
+		if fw <= 0 and lg <= 0:
+			g.hud.say("The stash is full.")
+			return "full"
+		stash_firewood += fw
+		stash_logs += lg
+		g.firewood -= fw
+		g.logs_carried -= lg
+		g.hud.firewood = g.firewood
+		g.hud.logs = g.logs_carried
+		g.hud.say("Stored %d firewood and %d logs. The stash holds %d firewood, %d logs, safe even if you collapse." % [fw, lg, stash_firewood, stash_logs])
+		return "stored"
+	if stash_firewood <= 0 and stash_logs <= 0:
+		g.hud.say("The stash is empty. Store wood here and it is safe from a collapse.")
+		return "empty"
+	var tf := mini(stash_firewood, g.econ.firewood_cap() - g.firewood)
+	var tl := mini(stash_logs, g.econ.log_cap() - g.logs_carried)
+	if tf <= 0 and tl <= 0:
+		g.hud.say("Your hands are full.")
+		return "hands"
+	stash_firewood -= tf
+	stash_logs -= tl
+	g.firewood += tf
+	g.logs_carried += tl
+	g.hud.firewood = g.firewood
+	g.hud.logs = g.logs_carried
+	g.hud.say("Took %d firewood and %d logs from the stash." % [tf, tl])
+	return "taken"
+
+## E at the workbench: the bench saw turns every log you carry into three pieces of firewood. It needs the generator.
+func use_bench() -> String:
+	var g = game
+	if not powered():
+		g.hud.say("The bench saw is dead. Start the generator.")
+		return "dead"
+	if g.logs_carried <= 0:
+		g.hud.say("Bring logs and the saw cuts them into firewood.")
+		return "nologs"
+	var room_left: int = g.econ.firewood_cap() - g.firewood
+	var logs_used := mini(g.logs_carried, room_left / 3)
+	if logs_used <= 0:
+		g.hud.say("Your arms are full of firewood.")
+		return "full"
+	g.logs_carried -= logs_used
+	g.firewood += logs_used * 3
+	g.hud.firewood = g.firewood
+	g.hud.logs = g.logs_carried
+	g.hud.say("The saw whines through %d logs: %d pieces of firewood." % [logs_used, logs_used * 3])
+	return "sawed"
+
+## After a collapse near the shelter you wake on the old bunk (cold and dark unless the generator runs).
+func wake_here() -> void:
+	inside = true
+	game.player.global_position = Vector3(site.x + bunk_pos.x, room_floor_y() + 1.1, site.z + bunk_pos.z)
+	game.player.velocity = Vector3.ZERO
+	_set_lantern(true)
+	game._update_sky()
+
 func near_generator() -> bool:
 	if not inside:
 		return false
@@ -459,7 +549,7 @@ func _process(delta: float) -> void:
 	step(delta)
 
 func to_dict() -> Dictionary:
-	return {"stage": stage, "hp": mound_hp, "parts": parts_fitted, "fuel": fuel, "on": gen_on, "notes": notes_read, "story": story_done}
+	return {"stage": stage, "hp": mound_hp, "parts": parts_fitted, "fuel": fuel, "on": gen_on, "notes": notes_read, "story": story_done, "stash_fw": stash_firewood, "stash_lg": stash_logs}
 
 func from_dict(d: Dictionary) -> void:
 	mound_hp = float(d.get("hp", MOUND_HP))
@@ -467,6 +557,8 @@ func from_dict(d: Dictionary) -> void:
 	fuel = float(d.get("fuel", 0.0))
 	gen_on = bool(d.get("on", false)) and fuel > 0.0
 	story_done = bool(d.get("story", false))
+	stash_firewood = int(d.get("stash_fw", 0))
+	stash_logs = int(d.get("stash_lg", 0))
 	notes_read.clear()
 	for n in d.get("notes", []):
 		notes_read.append(int(n))

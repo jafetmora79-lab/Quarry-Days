@@ -1,6 +1,6 @@
 # Mountain Homestead (working title)
 
-Status: idea stage. Written so the idea isn't lost. Nothing is built yet.
+Status: playable. The original idea notes are kept below; see GAME_LOGIC.md (decisions section 13) and GAPS.md for what is built.
 
 ## Pitch
 You are a ~40-year-old who finally did it: bought a big piece of land high on a snowy mountain
@@ -103,7 +103,10 @@ A cold-war era family shelter built by the land's first owner. The old man who r
 as a kid. He opens up a little more each time you become a regular, and his stories point you to
 the bunker's notes, the hidden spots and the reason the land sold so cheap.
 
-## Name ideas (pick later)
+## Names (chosen)
+- Game: Timberline. Town: Pinecrest. Player: Jack Reyes. First owner: Samuel Harlan. Mountain: Whitepine Peak.
+
+## Name ideas (original list)
 - Character: Walt Harlan, Jack Reyes, Tom Brandt, Eli Corbin.
 - Town: Pinecrest, Hollow Creek, Elk Ridge, Stillwater.
 - Mountain: Mount Alder, Iron Crown, Cold Spur, Whitepine Peak.

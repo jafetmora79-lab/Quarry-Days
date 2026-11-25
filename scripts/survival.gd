@@ -17,6 +17,8 @@ var fuel_rate: float = 1.0             ## 1.0 is the bare cabin; sealing and ins
 var warm_mult: float = 1.0             ## windows make the room warm you faster
 var sleep_buff: float = 0.0            ## a bedroom: you wake rested
 var buff: float = 0.0                  ## minutes left of a good breakfast: warmer and quicker to recover
+var wet_mult: float = 1.0              ## boots lower how fast you get wet
+var shelter_warm := false              ## sleeping in the powered shelter: warm without the cabin furnace
 var cold_mult: float = 1.0             ## 1.0 with no gear; coats and parkas lower it
 var outside_cold: float = 1.0          ## 1.0 is the plain winter day; blizzards and deep winter raise it
 var cabin_heat: float = 25.0           ## 0..100: heat held in the cabin. The furnace builds it, the logs leak it away after the fire dies (slower with better insulation)
@@ -131,7 +133,7 @@ func _dampness(mins: float) -> void:
 		var dry := 8.0 if at_fire else (4.0 if heated() else 1.2)
 		wet = maxf(0.0, wet - dry * mins)
 	elif precip > 0.05:
-		wet = minf(100.0, wet + precip * WET_RATE * (0.4 + 0.6 * cold_mult) * mins)
+		wet = minf(100.0, wet + precip * WET_RATE * (0.4 + 0.6 * cold_mult) * wet_mult * mins)
 	else:
 		wet = maxf(0.0, wet - 0.5 * mins)
 
@@ -198,7 +200,7 @@ func sleep() -> bool:
 		var step := minf(10.0, left)
 		left -= step
 		minutes += step
-		var was_burning := fuel > 0.0
+		var was_burning := fuel > 0.0 or shelter_warm
 		fuel = maxf(0.0, fuel - step * 0.5 * fuel_rate)
 		_cabin(step)
 		wet = maxf(0.0, wet - (4.0 if heated() else 1.2) * step)

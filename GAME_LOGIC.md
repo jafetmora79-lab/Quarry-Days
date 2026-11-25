@@ -87,16 +87,16 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - A director rolls once per game day to see whether an event can start, with weather and area limits.
 - Max one event per day, and never in the first 3 days or while the player is inside.
 - Telegraph first: tracks, howls, noises and animals seen at a distance for 30-60 s before any danger.
-- Wolves: a pack circles at distance and closes in if you keep working; flares, fire and the truck drive them off.
-  You can wait them out at the cabin. Chopping near them is unsafe.
-- Bear: appears at the forest edge. Standing tall, noise or bear spray repels it; running works only to the truck or cabin.
+- Wolves: a pack circles at the edge of sight and loses interest; they back off if you walk at them. Flares (F) and bear spray (G) drive them off at once.
+  They never hurt you. You can wait them out at the cabin. Tracks in the snow and howls warn you first.
+- Bear: walks up, rears and roars to scare you off, then drops and leaves if you give it room (or run if you press it). It never hurts you. Flares and bear spray send it away at once.
 - Blizzard: forecast sometimes warns. Visibility drops, drain climbs, tracks fade. You need shelter in time.
   Surviving builds nothing special, but being caught out without gear costs items or condition.
-- Damage: events hurt your health and warmth, not a death spiral; getting back to shelter always possible if you react.
+- Damage: decided to be none: the animals are tense and forgiving, never harmful (the cold is the only real threat).
 
 ## 10. Failure and recovery
 - Health 0 or warmth 0: the player collapses and wakes at the cabin (or the bunker if closest).
-- Penalty: lose part of the carried items or cash, a day passes, and the gear takes some wear.
+- Penalty: lose a tenth of your cash (5 to 150) and half the wood you carry, and a day passes. Tools and gear never wear. Near the shelter you wake on its bunk; wood in its stash is safe.
 - No hard permadeath. The game stays cozy; consequences are time and resources.
 
 ## 11. Story and progression
@@ -148,3 +148,14 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - **Wetness (0-100).** Snowfall out in the open soaks you (up to 2.2 per minute in a blizzard, less in a good coat). Soaked, the cold drains up to 60% faster and breath comes back 20% slower. You dry by the fire (8 per minute), in a heated cabin (4), slowly in a cold one (1.2) or in clear weather (0.5).
 - **Shivering** starts at 40 warmth and grows to freezing: you move up to 22% slower, your stamina cap falls by a third, stamina recovers at under half speed, the view narrows and goes pale, the camera trembles, and you hear your own breath.
 - **Sound** (all synthesised, tools/make_sounds.py): wind that follows the weather and is muffled by walls and the truck's cab, the furnace crackling where it stands, snow and board footsteps, the axe and the falling tree, wolves howling from the direction they come from, the bear's huffing and roar, the truck's engine, and a slow generative piece of music that fades in storms, at night and while something dangerous is near. Pause menu: music and sound switches.
+
+## 13. Added since the first draft (decisions)
+- Names: the game is Timberline (the repo is Timberlane), the town Pinecrest, the player Jack Reyes, the old owner Samuel Harlan, the mountain Whitepine Peak. Change them freely.
+- Safety kit: signal flares ($14, F) and bear spray ($40, G) at the tool shop.
+- Truck: chains (storms slow it half as much), a plough blade (drive through snow drifts), tuned and big engines.
+- Cold gear: wool hat, lined gloves and insulated boots, on top of the coat tiers.
+- Trees: a felled tree leaves a solid stump with growth rings; it grows back as a sapling after four days.
+- Furniture: M picks up the nearest piece inside the cabin and sets it down, R turns it. The bedroom project builds a partitioned corner with a nightstand lamp.
+- Cooking: beans warmed on a burning furnace feed more than cold ones and warm you a little.
+- The shelter: a buried hatch found by the hollow-ringing ground; a generator (parts from the tool shop, jerry-can fuel) gives light, heat, the radio forecast, a bench saw (logs into firewood), a stash crate (wood safe from a collapse) and a bunk to sleep on. Its last note ends the story; the game then continues as a sandbox.
+- Townsfolk walk the streets by day and go in at dusk and in storms.

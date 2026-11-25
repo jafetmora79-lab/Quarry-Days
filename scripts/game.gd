@@ -66,6 +66,8 @@ var shovel_loaded: bool = false             ## snow on the shovel: the next swin
 var predators: Predators
 var villagers: Villagers
 var bunker: Bunker
+var furn_pos: Dictionary = {}                  ## furniture id -> [x, z, yaw]: where you put each piece
+var carrying := ""                            ## the furniture piece in your hands
 var static_stats: Dictionary = {}              ## what the draw-call batching of the town did
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
@@ -101,6 +103,9 @@ var tree_far_meshes: Array[ArrayMesh] = []
 var tree_stump_meshes: Array[ArrayMesh] = []
 var tree_fall_meshes: Array[ArrayMesh] = []
 var stumps_node: Node3D
+var stump_nodes: Dictionary = {}              ## tree index -> its solid stump
+var felled_at: Dictionary = {}                ## tree index -> game minute it was felled (for regrowth)
+var growing: Dictionary = {}                  ## tree index -> how grown it is (0.25..1) while it regrows
 var ring_tex: ImageTexture
 var stump_count := 0
 var tree_far_mats: Array[Material] = []
@@ -159,6 +164,8 @@ func _ready() -> void:
 	var town_node := get_node_or_null("Town") as Node3D
 	if town_node != null:
 		static_stats = StaticBatcher.merge(town_node)
+	furnace.set_meta("no_batch", true)
+	static_stats["cabin"] = StaticBatcher.merge(cabin_root, 20.0)
 	_build_road_blocks()
 	_build_player()
 	_build_minimap()
@@ -1134,19 +1141,66 @@ func _make_felled_meshes() -> void:
 		tree_stump_meshes.append(cache[m][0])
 		tree_fall_meshes.append(cache[m][1])
 
+const REGROW_DAYS := 4                       ## a felled tree grows back after this many days
+const GROW_SECONDS := 150.0                  ## and takes this long (real seconds, while you are about) to reach full size
+
 func _spawn_stump(i: int) -> void:
-	if tree_stump_meshes.is_empty():
+	if tree_stump_meshes.is_empty() or stump_nodes.has(i):
 		return
 	if stumps_node == null:
 		stumps_node = Node3D.new()
 		stumps_node.name = "Stumps"
 		add_child(stumps_node)
+	var body := StaticBody3D.new()                                     ## solid: a stump is something you bump into and can climb onto
+	body.position = tree_pos[i]
+	body.rotation.y = tree_yaw[i]
+	body.add_to_group("stump")
 	var mi := MeshInstance3D.new()
 	mi.mesh = tree_stump_meshes[tree_slot[i]]
-	mi.transform = _tree_xform(i)
+	mi.scale = Vector3.ONE * tree_scale[i]
 	mi.visibility_range_end = 160.0
-	stumps_node.add_child(mi)
+	body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = 0.55 * tree_scale[i]
+	sh.height = STUMP_H * tree_scale[i]
+	cs.shape = sh
+	cs.position.y = STUMP_H * tree_scale[i] * 0.5
+	body.add_child(cs)
+	stumps_node.add_child(body)
+	stump_nodes[i] = body
 	stump_count += 1
+
+## Called every refresh: trees felled REGROW_DAYS days ago grow back from a sapling (the stump goes, the tree rises to full size over GROW_SECONDS).
+func _check_regrowth() -> void:
+	if felled_at.is_empty():
+		return
+	var now: float = s.minutes
+	for i in felled_at.keys():
+		if now - float(felled_at[i]) >= float(REGROW_DAYS) * 1440.0:
+			_regrow_tree(int(i))
+
+func _regrow_tree(i: int) -> void:
+	felled_at.erase(i)
+	if tree_alive[i] == 1:
+		return
+	tree_alive[i] = 1
+	if stump_nodes.has(i):
+		(stump_nodes[i] as Node).queue_free()
+		stump_nodes.erase(i)
+		stump_count = maxi(0, stump_count - 1)
+	growing[i] = 0.25
+	_set_tree(i, _tree_xform(i))
+	near_last = Vector2(1e9, 1e9)                                    ## let the near-tree pass pick it up
+	var tw := create_tween()
+	tw.tween_method(func(f: float) -> void:
+		growing[i] = f
+		if tree_alive[i] == 1:
+			_set_tree(i, _tree_xform(i)), 0.25, 1.0, GROW_SECONDS)
+	tw.tween_callback(func() -> void:
+		growing.erase(i)
+		if tree_alive[i] == 1:
+			_set_tree(i, _tree_xform(i)))
 
 func _forest_ok(p: Vector2) -> bool:
 	if absf(p.x) < 17.0 and p.y > -17.0 and p.y < 22.0:
@@ -1264,7 +1318,7 @@ func _build_forest() -> void:
 	_build_near_trees()
 
 func _tree_xform(i: int) -> Transform3D:
-	var sc := tree_scale[i]
+	var sc: float = tree_scale[i] * float(growing.get(i, 1.0))
 	return Transform3D(Basis(Vector3.UP, tree_yaw[i]).scaled(Vector3(sc, sc, sc)), tree_pos[i])
 
 func _set_tree(i: int, t: Transform3D) -> void:
@@ -1792,6 +1846,7 @@ func _build_town_vegetation() -> void:
 
 ## Gives trees close to the player a collider (so the crosshair can hit them) and drops the ones left behind.
 func _refresh_trees() -> void:
+	_check_regrowth()
 	_update_near_trees()
 	var p := player.global_position
 	var p2 := Vector2(p.x, p.z)
@@ -1853,6 +1908,7 @@ func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
 		audio.tree_fall()
 	var i := tree.index
 	tree_alive[i] = 0
+	felled_at[i] = s.minutes
 	active.erase(i)
 	var away := tree.global_position - from
 	away.y = 0.0
@@ -2083,6 +2139,10 @@ func prompt_for(o: Object) -> String:
 		return "Left click: chop up the fallen tree"
 	if o.is_in_group("mound"):
 		return "Left click: dig away the snow" if econ.has("shovel") else "A hump of snow and roots. You need a shovel."
+	if o.is_in_group("stash"):
+		return "E: store or take wood (%d firewood, %d logs kept)" % [bunker.stash_firewood, bunker.stash_logs]
+	if o.is_in_group("bench"):
+		return "E: use the bench saw (logs into firewood)" if bunker.powered() else "A bench saw. It needs the generator."
 	if o.is_in_group("hatch"):
 		return "E: open the hatch and climb down"
 	if o.is_in_group("bunker_ladder"):
@@ -2216,6 +2276,10 @@ func apply_interact(o: Object) -> String:
 			return _bed_logs()
 		enter_truck()
 		return "truck"
+	if o.is_in_group("stash"):
+		return bunker.use_stash()
+	if o.is_in_group("bench"):
+		return bunker.use_bench()
 	if o.is_in_group("hatch"):
 		return bunker.enter()
 	if o.is_in_group("bunker_ladder"):
@@ -2262,11 +2326,19 @@ func apply_interact(o: Object) -> String:
 			hud.say("Nothing left. You'll need breakfast in town.")
 			return "empty"
 		cans -= 1
+		if s.furnace_burning():
+			s.eat(32.0)
+			s.warmth = minf(100.0, s.warmth + 6.0)
+			hud.say("Beans warmed on the furnace. Much better, and you feel it in your hands.")
+			return "cooked"
 		s.eat(20.0)
-		hud.say("Cold beans. Better than nothing.")
+		hud.say("Cold beans. Light the furnace and they would taste better.")
 		return "ate"
 	if o.is_in_group("bed"):
-		if not s.sleep():
+		s.shelter_warm = bunker != null and bunker.inside and bunker.powered()
+		var slept := s.sleep()
+		s.shelter_warm = false
+		if not slept:
 			if s.can_sleep() == "early":
 				hud.say("You're not tired yet. There's work to do. Evening is the time for bed.")
 				return "early"
@@ -2447,6 +2519,7 @@ func shop_action(shop: String, action: String) -> String:
 ## What you own changes how you play: the coat slows the cold, the carrier raises the log limit.
 func _apply_gear() -> void:
 	s.cold_mult = econ.cold_mult()
+	s.wet_mult = econ.wet_mult()
 	if truck != null:
 		truck.apply_upgrades(econ)
 	s.fuel_rate = econ.fuel_rate()
@@ -2465,6 +2538,7 @@ func _apply_furniture() -> void:
 		var n := Node3D.new()
 		r.add_child(n)
 		placed[id] = n
+		call_deferred("_furn_apply", id)
 		match id:
 			"clock":
 				Kit.cyl(n, Vector3(0, 1.9, -2.27), 0.26, 0.05, Color(0.95, 0.93, 0.85), Vector3(90, 0, 0), -1.0, 16)
@@ -2502,6 +2576,26 @@ func _apply_furniture() -> void:
 				for sx in [-0.45, 0.45]:
 					Kit.box(n, Vector3(-0.9 + sx, 0.5, -1.4), Vector3(0.12, 0.4, 0.8), Color(0.42, 0.18, 0.16), false)
 
+			"bedroom":
+				# the sleeping corner becomes a room of its own: a hanging curtain wall with a doorway, a nightstand with a lamp, a quilt and a rug by the bed
+				Kit.box(n, Vector3(0.9, 1.3, -0.35), Vector3(0.12, 2.5, 1.5), Color(0.5, 0.36, 0.24), false)
+				Kit.box(n, Vector3(0.9, 1.3, -2.2), Vector3(0.12, 2.5, 0.6), Color(0.5, 0.36, 0.24), false)
+				Kit.box(n, Vector3(0.9, 2.32, -1.5), Vector3(0.12, 0.4, 0.9), Color(0.5, 0.36, 0.24), false)
+				Kit.box(n, Vector3(2.0, 0.64, -1.4), Vector3(0.96, 0.05, 1.95), Color(0.3, 0.4, 0.55), false)
+				Kit.box(n, Vector3(2.0, 0.7, -2.1), Vector3(0.8, 0.12, 0.4), Color(0.9, 0.88, 0.82), false)
+				Kit.box(n, Vector3(2.4, 0.3, -2.3), Vector3(0.45, 0.6, 0.4), Color(0.4, 0.28, 0.18))
+				var bl := Kit.cyl(n, Vector3(2.4, 0.7, -2.3), 0.09, 0.2, Color(1.0, 0.85, 0.55), Vector3.ZERO, 0.1, 8)
+				var blm := bl.material_override as StandardMaterial3D
+				blm.emission_enabled = true
+				blm.emission = Color(1.0, 0.7, 0.35)
+				blm.emission_energy_multiplier = 1.0
+				var bll := OmniLight3D.new()
+				bll.position = Vector3(2.4, 1.0, -2.3)
+				bll.light_color = Color(1.0, 0.75, 0.45)
+				bll.light_energy = 0.6
+				bll.omni_range = 4.0
+				n.add_child(bll)
+				Kit.box(n, Vector3(1.45, 0.125, -1.0), Vector3(1.0, 0.02, 1.5), Color(0.32, 0.4, 0.3), false)
 			"porch":
 				var px := CABIN_HALF.x
 				Kit.box(n, Vector3(0, 0.16, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.0, 0.14, 2.6), Color(0.42, 0.29, 0.18), false)
@@ -2542,6 +2636,79 @@ func _apply_furniture() -> void:
 
 # ---- saving and pausing ------------------------------------------------------------------------------------------------
 
+## The floor spot each movable piece is built around (cabin coordinates); you can pick them up and set them elsewhere inside the cabin.
+const MOVABLE := {"rug": Vector2(0.0, 0.3), "lamp": Vector2(-1.9, 1.3), "shelf": Vector2(-2.78, -0.2), "radio": Vector2(-1.55, 1.15), "armchair": Vector2(-0.9, -1.4)}
+
+func _furn_apply(id: String) -> void:
+	if not placed.has(id) or not MOVABLE.has(id):
+		return
+	var spec: Array = furn_pos.get(id, [0.0, 0.0, 0.0])
+	var c: Vector2 = MOVABLE[id]
+	var centre := Vector3(c.x, 0.0, c.y)
+	var b := Basis(Vector3.UP, float(spec[2]))
+	var off := Vector3(float(spec[0]), 0.0, float(spec[1]))
+	(placed[id] as Node3D).transform = Transform3D(b, centre + off - b * centre)
+
+## M: pick up the nearest piece of furniture (or set it down); R turns it while you hold it. Pieces stay where you leave them.
+func toggle_furniture() -> String:
+	if not player_indoors() or driving:
+		return "outside"
+	if carrying != "":
+		var id := carrying
+		carrying = ""
+		hud.say("Set down. It stays there.")
+		_furn_apply(id)
+		return "placed"
+	var best := ""
+	var bd := 3.6
+	var pl := cabin_root.to_local(player.global_position)
+	for id: String in MOVABLE.keys():
+		if not placed.has(id):
+			continue
+		var c: Vector2 = MOVABLE[id]
+		var spec: Array = furn_pos.get(id, [0.0, 0.0, 0.0])
+		var d := Vector2(pl.x, pl.z).distance_to(c + Vector2(float(spec[0]), float(spec[1])))
+		if d < bd:
+			bd = d
+			best = id
+	if best == "":
+		hud.say("No furniture within reach. Stand next to a piece and press M to move it.")
+		return "none"
+	carrying = best
+	hud.say("You pick it up. Walk to where you want it: M sets it down, R turns it.")
+	return "picked"
+
+func _carry_furniture() -> void:
+	if carrying == "":
+		return
+	if not player_indoors():
+		carrying = ""
+		return
+	var fwd := -player.global_transform.basis.z
+	fwd.y = 0.0
+	var tgt := cabin_root.to_local(player.global_position + fwd.normalized() * 1.7)
+	var c: Vector2 = MOVABLE[carrying]
+	var spec: Array = furn_pos.get(carrying, [0.0, 0.0, 0.0])
+	spec[0] = clampf(snappedf(tgt.x, 0.1), -CABIN_HALF.x + 0.7, CABIN_HALF.x - 0.7) - c.x
+	spec[1] = clampf(snappedf(tgt.z, 0.1), -CABIN_HALF.y + 0.7, CABIN_HALF.y - 0.7) - c.y
+	furn_pos[carrying] = spec
+	_furn_apply(carrying)
+
+func rotate_carried() -> bool:
+	if carrying == "":
+		return false
+	var spec: Array = furn_pos.get(carrying, [0.0, 0.0, 0.0])
+	spec[2] = fposmod(float(spec[2]) + PI * 0.5, TAU)
+	furn_pos[carrying] = spec
+	_furn_apply(carrying)
+	return true
+
+func felled_at_save() -> Dictionary:
+	var d := {}
+	for i in felled_at.keys():
+		d[str(i)] = felled_at[i]
+	return d
+
 func autosave() -> void:
 	if not fresh:
 		save_game()
@@ -2562,6 +2729,8 @@ func save_game() -> bool:
 		"felled": felled,
 		"fog": fog.to_base64(),
 		"cleared": cleared_ids,
+		"felled_at": felled_at_save(),
+		"furniture": furn_pos,
 		"bunker": bunker.to_dict(),
 		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y, "fuel": truck.fuel, "bed": truck.bed_logs},
 	}
@@ -2597,6 +2766,7 @@ func load_game() -> bool:
 		var i := int(v)
 		if i >= 0 and i < tree_alive.size() and tree_alive[i] == 1:
 			tree_alive[i] = 0
+			felled_at[i] = float((d.get("felled_at", {}) as Dictionary).get(str(i), s.minutes))
 			_set_tree(i, Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), tree_pos[i]))
 			_spawn_stump(i)
 			if active.has(i):
@@ -2616,6 +2786,7 @@ func load_game() -> bool:
 		truck.fuel = float(tr.get("fuel", truck.fuel))
 		truck.set_bed(int(tr.get("bed", 0)))
 	bunker.from_dict(d.get("bunker", {}))
+	furn_pos = (d.get("furniture", {}) as Dictionary).duplicate()
 	fog.from_base64(String(d.get("fog", "")))
 	var pl: Dictionary = d.get("player", {})
 	if pl.has("x"):
@@ -2655,6 +2826,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("refuel") and not driving and not menu_open:
+		if rotate_carried():
+			return
 		pour_jerry()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and not driving and not menu_open:
@@ -2663,6 +2836,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.physical_keycode == KEY_G:
 			use_spray()
+			return
+		if event.physical_keycode == KEY_M:
+			toggle_furniture()
 			return
 	if driving and not menu_open:
 		if event.is_action_pressed("interact"):
@@ -2982,6 +3158,7 @@ func use_spray() -> String:
 	return "hit" if hit else "miss"
 
 func _physics_process(delta: float) -> void:
+	_carry_furniture()
 	s.indoors = player_indoors()
 	s.at_fire = s.furnace_burning() and player.global_position.distance_to(furnace.global_position) < 3.5
 	s.precip = precip_now()
@@ -2992,12 +3169,18 @@ func _physics_process(delta: float) -> void:
 		rescue_logs()
 	if s.warmth <= 0.0:
 		s.collapse()
-		player.global_position = Vector3(0.6, cabin_y + 0.3, 0.0)
+		var near_shelter: bool = bunker != null and bunker.stage >= 1 and Vector2(player.global_position.x - bunker.site.x, player.global_position.z - bunker.site.z).length() < Vector2(player.global_position.x, player.global_position.z).length()
+		if near_shelter:
+			bunker.wake_here()
+		else:
+			if bunker != null and bunker.inside:
+				bunker.inside = false
+			player.global_position = Vector3(0.6, cabin_y + 0.3, 0.0)
 		var lost := mini(econ.money, clampi(int(econ.money * 0.1), 5, 150))
 		econ.money -= lost
 		logs_carried -= (logs_carried + 1) / 2
 		firewood -= (firewood + 1) / 2
-		hud.say("You collapsed from the cold. You woke by the bed at dawn, $%d short and with half the wood you carried gone." % lost)
+		hud.say("You collapsed from the cold. You woke %s at dawn, $%d short and with half the wood you carried gone%s." % ["on the old bunk in the shelter" if near_shelter else "by the bed", lost, " (the stash is safe)" if near_shelter and (bunker.stash_firewood + bunker.stash_logs) > 0 else ""])
 	var on := s.furnace_burning()
 	furnace_mat.emission_energy_multiplier = (1.6 + sin(Time.get_ticks_msec() * 0.02) * 0.2) if on else 0.0
 	furnace_light.light_energy = (1.4 + sin(Time.get_ticks_msec() * 0.017) * 0.15) if on else 0.0

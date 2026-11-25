@@ -1087,6 +1087,85 @@ func run() -> void:
 	var ct_s: ChoppableTree = g.active[living]
 	ct_s.chop(5000.0, g.player.global_position)
 	ok(g.stump_count == stumps0 + 1 and g.stumps_node != null and g.stumps_node.get_child_count() >= 1, "chopping a tree down leaves a stump")
+	# --- solid stumps that grow back after four days
+	ok(g.stump_nodes.has(living) and (g.stump_nodes[living] as Node).is_in_group("stump") and (g.stump_nodes[living] as Node).get_child_count() >= 2, "the stump is solid (it has a collider)")
+	ok(g.felled_at.has(living), "the day a tree was felled is remembered")
+	g.s.minutes += 3.0 * 1440.0
+	g._check_regrowth()
+	ok(g.tree_alive[living] == 0 and g.stump_nodes.has(living), "after three days the stump is still there")
+	g.s.minutes += 1.0 * 1440.0 + 5.0
+	g._check_regrowth()
+	ok(g.tree_alive[living] == 1 and not g.stump_nodes.has(living) and g.growing.has(living) and not g.felled_at.has(living), "after four days the stump goes and the tree starts to grow back")
+	ok(g._tree_xform(living).basis.x.length() < g.tree_scale[living] * 0.3, "it starts as a sapling")
+	# --- more cold gear
+	var eg := Economy.new()
+	var c0 := eg.cold_mult()
+	eg.owned["hat"] = true
+	ok(absf(eg.cold_mult() - c0 * 0.9) < 0.001, "a wool hat keeps you warmer")
+	eg.owned["gloves"] = true
+	eg.owned["boots"] = true
+	ok(eg.cold_mult() < c0 * 0.8 and eg.wet_mult() < 1.0 and eg.axe_cost() < 8.0, "gloves and boots help too (cold %.2f, wet %.1f)" % [eg.cold_mult(), eg.wet_mult()])
+	g.econ.money = 1000
+	for it in ["hat", "gloves", "boots"]:
+		g.econ.owned.erase(it)
+		ok(g.econ.buy(it) == "ok", "the clothing shop sells the %s" % it)
+	g._apply_gear()
+	ok(g.s.wet_mult < 1.0 and g.s.cold_mult < 1.0, "the gear takes effect")
+	for it in ["hat", "gloves", "boots"]:
+		g.econ.owned.erase(it)
+	g._apply_gear()
+	# --- cooking on the furnace
+	g.cans = 2
+	g.s.fuel = 100.0
+	g.s.hunger = 20.0
+	ok(g.apply_interact(g.food) == "cooked" and g.s.hunger >= 51.0, "beans warmed on the furnace feed you more")
+	g.s.fuel = 0.0
+	g.s.hunger = 20.0
+	ok(g.apply_interact(g.food) == "ate" and g.s.hunger < 41.0 and g.s.hunger >= 39.0, "cold beans feed you less")
+	# --- moving furniture
+	g.player.global_position = Vector3(0.0, g.cabin_y + 0.4, 0.0)
+	g.econ.owned["rug"] = true
+	g.econ.owned["armchair"] = true
+	g.econ.owned["bedroom"] = true
+	g._apply_furniture()
+	ok(g.placed.has("bedroom") and g.placed.has("rug"), "the bedroom corner and the furniture are built")
+	ok(g.toggle_furniture() == "picked" and g.carrying != "", "M picks up the nearest piece of furniture (%s)" % g.carrying)
+	var carried: String = g.carrying
+	g.player.rotation.y = 0.0
+	g._carry_furniture()
+	ok(g.rotate_carried() and absf(float((g.furn_pos[carried] as Array)[2]) - PI * 0.5) < 0.01, "R turns it")
+	ok(g.toggle_furniture() == "placed" and g.carrying == "" and g.furn_pos.has(carried), "M sets it down where you stand it")
+	var c_spot: Vector2 = g.MOVABLE[carried]
+	var placed_at := Vector2(float((g.furn_pos[carried] as Array)[0]) + c_spot.x, float((g.furn_pos[carried] as Array)[1]) + c_spot.y)
+	ok(absf(placed_at.x) <= g.CABIN_HALF.x and absf(placed_at.y) <= g.CABIN_HALF.y, "furniture cannot be put outside the cabin walls")
+	ok(g.static_stats.has("cabin") and int((g.static_stats["cabin"] as Dictionary).get("merged", 0)) > 20, "the cabin's little meshes are batched as well")
+	# --- the shelter: bunk, stash, bench saw, waking there
+	g.firewood = 5
+	g.logs_carried = 2
+	bk.stash_firewood = 0
+	bk.stash_logs = 0
+	ok(bk.use_stash() == "stored" and bk.stash_firewood == 5 and bk.stash_logs == 2 and g.firewood == 0, "the stash crate keeps your wood")
+	ok(bk.use_stash() == "taken" and g.firewood == 5 and g.logs_carried == 2, "and gives it back")
+	bk.gen_on = false
+	ok(bk.use_bench() == "dead", "the bench saw needs the generator")
+	bk.parts_fitted = true
+	bk.fuel = 10.0
+	bk.gen_on = true
+	g.firewood = 0
+	g.logs_carried = 2
+	ok(bk.use_bench() == "sawed" and g.firewood == 6 and g.logs_carried == 0, "the bench saw turns logs into three pieces each")
+	bk.gen_on = false
+	var bunk_nodes := 0
+	for n in bk._room.get_children():
+		if n.is_in_group("bed"):
+			bunk_nodes += 1
+	ok(bunk_nodes >= 1, "there is a bunk to sleep on")
+	g.player.global_position = Vector3(bk.site.x + 3.0, bk.site.y + 0.5, bk.site.z)
+	g.s.warmth = 0.0
+	g._physics_process(0.1)
+	ok(bk.inside and g.s.warmth > 10.0, "a collapse near the shelter wakes you on the bunk")
+	bk.leave()
+	g.player.global_position = Vector3(0.6, g.cabin_y + 0.3, 0.0)
 	var step_loud := au.step_player != null
 	ok(step_loud, "footsteps have their own quiet channel")
 	# --- shovelled snow flies, lands and builds a bank

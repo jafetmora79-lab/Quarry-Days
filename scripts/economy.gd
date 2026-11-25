@@ -40,6 +40,9 @@ const CATALOG := {
 		{"id": "maul", "name": "Splitting maul", "price": 260, "desc": "Splits firewood with half the effort.", "requires": "workshop"},
 	],
 	"clothing": [
+		{"id": "hat", "name": "Wool hat", "price": 90, "desc": "Lose warmth about 10% slower."},
+		{"id": "gloves", "name": "Lined gloves", "price": 130, "desc": "Lose warmth 8% slower, and swinging an axe tires you 10% less."},
+		{"id": "boots", "name": "Insulated boots", "price": 190, "desc": "Lose warmth 10% slower and get wet a third more slowly."},
 		{"id": "coat", "name": "Wool coat", "price": 220, "desc": "You lose warmth about 30% slower outside."},
 		{"id": "parka", "name": "Insulated parka", "price": 700, "desc": "Lose warmth 55% slower.", "requires": "coat"},
 		{"id": "arctic", "name": "Arctic gear", "price": 1700, "desc": "Lose warmth 75% slower.", "requires": "parka"},
@@ -98,7 +101,7 @@ func axe_damage() -> float:
 	return 35.0 if has("felling_axe") else 25.0
 
 func axe_cost() -> float:
-	return 6.0 if has("felling_axe") else 8.0
+	return (6.0 if has("felling_axe") else 8.0) * (0.9 if has("gloves") else 1.0)       ## gloves: a better grip, less effort
 
 func split_cost() -> float:
 	return 4.0 if has("maul") else 8.0
@@ -114,13 +117,24 @@ func firewood_cap() -> int:
 
 ## How much of the cold gets through: 1.0 with no gear.
 func cold_mult() -> float:
+	var m := 1.0
 	if has("arctic"):
-		return 0.25
-	if has("parka"):
-		return 0.45
-	if has("coat"):
-		return 0.7
-	return 1.0
+		m = 0.25
+	elif has("parka"):
+		m = 0.45
+	elif has("coat"):
+		m = 0.7
+	if has("hat"):
+		m *= 0.9                              ## a wool hat: a lot of heat goes out of the head
+	if has("gloves"):
+		m *= 0.92
+	if has("boots"):
+		m *= 0.9
+	return m
+
+## Boots keep snow out: you get wet a third more slowly.
+func wet_mult() -> float:
+	return 0.7 if has("boots") else 1.0
 
 ## How fast the furnace eats wood: 1.0 is the bare cabin.
 func fuel_rate() -> float:
