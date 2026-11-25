@@ -59,3 +59,9 @@ smaller than the originals.
 - Night and storm ambient were not changed: night is deep blue by design.
 - Distant forest on the Meshy foothills is only the valley-floor band; the old slope forest belonged to the replaced sectors and is not drawn.
 - Trees in the shade of other trees can show faint banding from the 110 m shadow map at the edges.
+
+## Build size note
+
+The Meshy textures arrive at 1024 px or more but are used at 64 to 256 px, so their `.import` files carry `process/size_limit=256` (this cut the playtest zip from 103 MB to 58 MB,
+under GitHub's 100 MB file limit). The `.import` files are git-ignored, so after a fresh checkout set that option again (Import dock, Max Size 256) for `assets/furniture`,
+`assets/forest_floor`, `assets/tools`, `assets/mountains/MTN_meshy_range_0.png` and `assets/world/TREE_meshy_pine_0.png` before building a release.
