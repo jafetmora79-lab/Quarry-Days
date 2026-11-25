@@ -8,6 +8,8 @@ var game: Node
 var msg_label: Label
 var new_btn: Button
 var confirm_new: bool = false
+var music_btn: Button
+var sound_btn: Button
 
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -46,6 +48,10 @@ func _ready() -> void:
 	vb.add_child(msg_label)
 	vb.add_child(_button("Resume", close_menu))
 	vb.add_child(_button("Save game", _save))
+	music_btn = _button("Music: on", _toggle_music)
+	vb.add_child(music_btn)
+	sound_btn = _button("Sound: on", _toggle_sound)
+	vb.add_child(sound_btn)
 	new_btn = _button("New game", _new)
 	vb.add_child(new_btn)
 	vb.add_child(_button("Save and quit", _quit))
@@ -89,3 +95,11 @@ func _new() -> void:
 func _quit() -> void:
 	game.save_game()
 	game.get_tree().quit()
+
+func _toggle_music() -> void:
+	if game != null and game.audio != null:
+		music_btn.text = "Music: on" if game.audio.toggle_music() else "Music: off"
+
+func _toggle_sound() -> void:
+	if game != null and game.audio != null:
+		sound_btn.text = "Sound: on" if game.audio.toggle_sound() else "Sound: off"

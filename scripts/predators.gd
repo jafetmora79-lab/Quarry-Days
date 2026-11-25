@@ -41,6 +41,7 @@ var phase_t := 0.0
 var dir := Vector3(1, 0, 0)                  ## the direction they come from
 var bear_t := 0.0
 var bear_state := ""
+var call_t := 0.0                            ## seconds to the next howl (wolves) or heavy breath (bear) from out of sight
 var rng := RandomNumberGenerator.new()
 var _scenes := {}
 var bear_template: Node3D = null
@@ -137,10 +138,29 @@ func start_event(kind: String, from_dir: Vector3 = Vector3.ZERO) -> void:
 	dir = from_dir if from_dir.length() > 0.1 else Vector3.RIGHT.rotated(Vector3.UP, rng.randf() * TAU)
 	dir = Vector3(dir.x, 0.0, dir.z).normalized()
 	var compass := _compass(dir)
+	call_t = 2.0
 	if kind == "wolves":
 		game.hud.say("Wolves are howling somewhere to the %s. Stay close to the cabin or the truck, they keep their distance." % compass)
 	else:
 		game.hud.say("Something heavy is moving through the trees to the %s. Big prints in the snow. Give a bear room." % compass)
+
+## The sounds that give them away: a pack howling from the direction it comes from, and the bear's heavy breathing among the trees.
+func _calls(delta: float) -> void:
+	if game.audio == null:
+		return
+	call_t -= delta
+	if call_t > 0.0:
+		return
+	var pp: Vector3 = game.player.global_position
+	var at := pp + dir.rotated(Vector3.UP, rng.randf_range(-0.35, 0.35)) * rng.randf_range(150.0, 280.0)
+	if event == "wolves" and phase != "leave":
+		game.audio.howl(at)
+		call_t = rng.randf_range(7.0, 13.0)
+	elif event == "bear" and phase == "warn":
+		game.audio.huff(pp + dir * rng.randf_range(70.0, 130.0))
+		call_t = rng.randf_range(5.0, 8.0)
+	else:
+		call_t = 6.0
 
 func _compass(d: Vector3) -> String:
 	var a := rad_to_deg(atan2(d.x, -d.z))          ## 0 = north (-Z), 90 = east
@@ -277,6 +297,8 @@ func _tick_bear(delta: float) -> void:
 				b.anim = ""
 				_place(b, b.root.global_position, _toward(b, pp))
 				_play(b, "rear", false)
+				if game.audio != null:
+					game.audio.roar(b.root.global_position + Vector3(0, 1.6, 0))
 				game.hud.say("The bear rears up on its hind legs and roars. It is bluffing. Back away slowly, do not run.")
 			elif bear_t > 120.0:
 				bear_state = "leave"
@@ -293,6 +315,8 @@ func _tick_bear(delta: float) -> void:
 		"huff":
 			## you stepped closer: it stands its ground, then backs off (never charges)
 			_play(b, "idle")
+			if bear_t < 0.05 and game.audio != null:
+				game.audio.huff(b.root.global_position + Vector3(0, 1.2, 0))
 			if bear_t > 2.5:
 				if d < 11.0:
 					bear_state = "rear"
@@ -324,6 +348,7 @@ func step(delta: float) -> void:
 			start_event("wolves" if rng.randf() < 0.6 else "bear")
 		return
 	phase_t += delta
+	_calls(delta)
 	if phase == "warn":
 		if phase_t >= WARN_TIME:
 			_begin_active()

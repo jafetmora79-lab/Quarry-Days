@@ -59,6 +59,7 @@ var warned_fuel_t: float = 0.0
 var storm_snow: CPUParticles3D
 var aim_pos: Vector3 = Vector3.INF
 var wildlife: Wildlife
+var audio: GameAudio
 var predators: Predators
 var snow_node: CPUParticles3D
 var terrain_h: PackedFloat32Array = PackedFloat32Array()
@@ -145,6 +146,8 @@ func _ready() -> void:
 	wildlife.setup(self)
 	predators = Predators.new()
 	predators.setup(self)
+	audio = GameAudio.new()
+	audio.setup(self)
 	_refresh_trees()
 	_apply_gear()
 	_apply_furniture()
@@ -1221,6 +1224,8 @@ func _on_tree_hit(tree: ChoppableTree, from: Vector3) -> void:
 			_set_tree(i, base))
 
 func _on_felled(tree: ChoppableTree, from: Vector3) -> void:
+	if audio != null:
+		audio.tree_fall()
 	var i := tree.index
 	tree_alive[i] = 0
 	active.erase(i)
@@ -1281,7 +1286,10 @@ func _build_player() -> void:
 	player.position = Vector3(0, cabin_y + 0.4, 9.0)
 	player.survival = s
 	add_child(player)
-	player.swung.connect(func() -> void: apply_swing(_target()))
+	player.swung.connect(func() -> void:
+		var res := apply_swing(_target())
+		if audio != null and res in ["hit", "felled", "cleared", "dug", "split"]:
+			audio.chop())
 	player.interacted.connect(func() -> void: apply_interact(_target()))
 	var snow := CPUParticles3D.new()
 	snow.amount = 700
@@ -1564,11 +1572,30 @@ func apply_interact(o: Object) -> String:
 func is_warm() -> bool:
 	if driving:
 		return true                           ## the cab heater
-	if not s.furnace_burning():
-		return false
+	if s.furnace_burning() and player.global_position.distance_to(furnace.global_position) < 3.5:
+		return true
+	return player_indoors() and (s.furnace_burning() or s.heated())          ## a cabin the fire has warmed keeps you warm for a while after it dies
+
+## In the cabin (out of the wind and the snow). The truck's cab counts too.
+func player_indoors() -> bool:
+	if driving:
+		return true
 	var p := player.global_position
-	var inside := absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and absf(p.y - cabin_y) < 3.0
-	return inside or p.distance_to(furnace.global_position) < 3.5
+	return absf(p.x) < CABIN_HALF.x and absf(p.z) < CABIN_HALF.y and absf(p.y - cabin_y) < 3.0
+
+## How hard it is snowing where the player stands, 0..1, from the day's weather.
+func precip_now() -> float:
+	var base := 0.0
+	match weather_kind:
+		"snow":
+			base = 0.35
+		"heavy":
+			base = 0.65
+		"wind":
+			base = 0.4
+		"blizzard":
+			base = 1.0
+	return base * (0.4 + 0.6 * minf(1.0, storm * 1.5))
 
 # ---- shops, gear, furniture --------------------------------------------------------------------------------------
 
@@ -1788,7 +1815,7 @@ func save_game() -> bool:
 			felled.append(i)
 	var d := {
 		"version": 1,
-		"survival": {"minutes": s.minutes, "warmth": s.warmth, "hunger": s.hunger, "stamina": s.stamina, "fuel": s.fuel, "buff": s.buff},
+		"survival": {"minutes": s.minutes, "warmth": s.warmth, "hunger": s.hunger, "stamina": s.stamina, "fuel": s.fuel, "buff": s.buff, "wet": s.wet, "cabin_heat": s.cabin_heat},
 		"econ": econ.to_dict(),
 		"cans": cans,
 		"logs": logs_carried,
@@ -1821,6 +1848,8 @@ func load_game() -> bool:
 	s.stamina = float(sv.get("stamina", s.stamina))
 	s.fuel = float(sv.get("fuel", s.fuel))
 	s.buff = float(sv.get("buff", 0.0))
+	s.wet = float(sv.get("wet", 0.0))
+	s.cabin_heat = float(sv.get("cabin_heat", 25.0))
 	econ.from_dict(d.get("econ", {}))
 	cans = int(d.get("cans", cans))
 	logs_carried = int(d.get("logs", 0))
@@ -2170,6 +2199,9 @@ func pour_jerry() -> String:
 # ---- loop ---------------------------------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	s.indoors = player_indoors()
+	s.at_fire = s.furnace_burning() and player.global_position.distance_to(furnace.global_position) < 3.5
+	s.precip = precip_now()
 	s.step(delta, is_warm())
 	rescue_t -= delta
 	if rescue_t <= 0.0:

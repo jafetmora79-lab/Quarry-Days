@@ -141,3 +141,10 @@ All numbers are starting guesses to be tuned in play. Time is in game minutes un
 - Tools never wear out.
 - Both buying and crafting.
 - Walks to town are about 8 minutes, not 25.
+
+## Cold rules and sound (Phase 4)
+
+- **Cabin heat (0-100).** The furnace builds it (3 per minute while it burns); with the fire out the logs leak it away (0.55 per minute x the outside cold x the cabin's leakiness, so insulation slows it). Above 35 the cabin keeps you warm; warming indoors scales with the heat. Even a cold cabin is out of the wind: half the cold drain.
+- **Wetness (0-100).** Snowfall out in the open soaks you (up to 2.2 per minute in a blizzard, less in a good coat). Soaked, the cold drains up to 60% faster and breath comes back 20% slower. You dry by the fire (8 per minute), in a heated cabin (4), slowly in a cold one (1.2) or in clear weather (0.5).
+- **Shivering** starts at 40 warmth and grows to freezing: you move up to 22% slower, your stamina cap falls by a third, stamina recovers at under half speed, the view narrows and goes pale, the camera trembles, and you hear your own breath.
+- **Sound** (all synthesised, tools/make_sounds.py): wind that follows the weather and is muffled by walls and the truck's cab, the furnace crackling where it stands, snow and board footsteps, the axe and the falling tree, wolves howling from the direction they come from, the bear's huffing and roar, the truck's engine, and a slow generative piece of music that fades in storms, at night and while something dangerous is near. Pause menu: music and sound switches.

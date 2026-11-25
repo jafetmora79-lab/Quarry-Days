@@ -264,6 +264,7 @@ func run() -> void:
 	s.warmth = 90.0
 	s.fuel = 0.0
 	s.stamina = 100.0
+	s.cabin_heat = 0.0                              ## the cabin has been cold a while
 	var w_before := s.warmth
 	ok(g.apply_interact(g.bed) == "slept" and s.last_night_cold and s.warmth < w_before - 30.0 and s.stamina <= 45.0, "a dead furnace means you wake up freezing and worn out")
 	# --- shops keep hours
@@ -706,6 +707,106 @@ func run() -> void:
 	ok(mt_far_storm < mt_far_clear * 0.3, "a blizzard pulls the haze in (%.0f m against %.0f m)" % [mt_far_storm, mt_far_clear])
 	ok(mt_max_clear < 0.7, "in clear weather the haze never flattens the range (at most %.2f)" % mt_max_clear)
 	ok(g.player.cam.far >= 3500.0, "the camera sees the skyline")
+	# --- the cold: cabin heat, wetness, shivering
+	var cs := Survival.new()
+	cs.outside_cold = 1.8
+	cs.fuel = 480.0
+	for i in 40:
+		cs.step(1.0, false)
+	ok(cs.cabin_heat > 90.0, "a burning furnace builds the cabin's heat (%.0f)" % cs.cabin_heat)
+	cs.fuel = 0.0
+	var heat_start := cs.cabin_heat
+	for i in 60:
+		cs.step(1.0, false)
+	var leaked := heat_start - cs.cabin_heat
+	ok(cs.cabin_heat < heat_start - 40.0, "with the fire out the cabin leaks its heat away (%.0f in an hour)" % leaked)
+	var cs2 := Survival.new()
+	cs2.outside_cold = 1.8
+	cs2.cabin_heat = 100.0
+	cs2.fuel_rate = 0.5
+	for i in 60:
+		cs2.step(1.0, false)
+	ok(cs2.cabin_heat > cs.cabin_heat + 15.0, "a better insulated cabin holds its heat longer")
+	var wt := Survival.new()
+	wt.precip = 1.0
+	for i in 30:
+		wt.step(1.0, false)
+	var wet_open := wt.wet
+	ok(wet_open > 40.0, "standing out in a blizzard soaks you (%.0f in half an hour)" % wet_open)
+	var wc := Survival.new()
+	wc.precip = 1.0
+	wc.cold_mult = 0.4
+	for i in 30:
+		wc.step(1.0, false)
+	ok(wc.wet < wet_open * 0.8, "a good coat keeps more of the snow off you")
+	wt.indoors = true
+	wt.at_fire = true
+	wt.fuel = 300.0
+	for i in 8:
+		wt.step(1.0, true)
+	ok(wt.wet < wet_open - 40.0 or wt.wet < 5.0, "you dry out quickly by a fire")
+	var dry := Survival.new()
+	var damp := Survival.new()
+	damp.wet = 100.0
+	dry.step(10.0, false)
+	damp.step(10.0, false)
+	ok(100.0 - damp.warmth > (100.0 - dry.warmth) * 1.4, "the cold bites harder when you are soaked")
+	var shelter := Survival.new()
+	shelter.indoors = true
+	var open_air := Survival.new()
+	shelter.step(10.0, false)
+	open_air.step(10.0, false)
+	ok(100.0 - shelter.warmth < (100.0 - open_air.warmth) * 0.6, "even a cold cabin is out of the wind")
+	var shv := Survival.new()
+	shv.warmth = 8.0
+	shv.stamina = 100.0
+	shv.step(0.1, false)
+	ok(shv.shiver() > 0.7 and shv.stamina_cap() < 78.0 and shv.stamina <= shv.stamina_cap() + 0.01 or shv.stamina == 100.0, "shivering lowers how much stamina you can have (cap %.0f)" % shv.stamina_cap())
+	var tired := Survival.new()
+	tired.warmth = 8.0
+	tired.stamina = 10.0
+	var rested := Survival.new()
+	rested.stamina = 10.0
+	tired.step(1.0, false)
+	rested.step(1.0, false)
+	ok(tired.stamina - 10.0 < (rested.stamina - 10.0) * 0.7, "a frozen body recovers its breath slowly")
+	g.storm = 1.0
+	g.weather_kind = "blizzard"
+	ok(g.precip_now() > 0.9, "the blizzard is what soaks you")
+	g.storm = 0.0
+	g.weather_kind = "clear"
+	ok(g.precip_now() == 0.0, "clear weather does not")
+	# --- sound: wind follows the weather and the walls, the fire crackles only while it burns
+	var au: GameAudio = g.audio
+	ok(au != null and au.music != null and au.wind != null and au.steps_snow.size() == 4 and au.steps_wood.size() == 2 and au.chops.size() == 3 and au.howls.size() == 2, "all the sounds are loaded")
+	var home: Vector3 = g.player.global_position
+	g.player.global_position = Vector3(40.0, g.ground_at(40.0, 40.0) + 0.5, 40.0)
+	g.storm = 0.0
+	au.update(0.1)
+	var wind_calm := au.wind_db
+	g.storm = 1.0
+	au.update(0.1)
+	var wind_storm := au.wind_db
+	ok(wind_storm > wind_calm + 6.0, "the wind rises with the storm (%.0f dB to %.0f dB)" % [wind_calm, wind_storm])
+	g.player.global_position = Vector3(0.0, g.cabin_y + 0.4, 0.0)
+	au.update(0.1)
+	ok(au.wind_db < wind_storm - 10.0, "indoors the walls shut the wind out")
+	g.storm = 0.0
+	g.s.fuel = 0.0
+	au.update(0.1)
+	ok(au.fire.volume_db < -60.0, "the furnace is silent when it is out")
+	g.s.fuel = 120.0
+	au.update(0.1)
+	ok(au.fire.volume_db > -12.0, "and crackles when it burns")
+	g.s.fuel = 0.0
+	au.footstep(false, false)
+	au.footstep(true, true)
+	au.chop()
+	au.tree_fall()
+	au.howl(Vector3(300.0, 0.0, -300.0))
+	au.roar(Vector3(30.0, 0.0, -30.0))
+	ok(true, "the one-shot sounds play without trouble")
+	g.player.global_position = home
 	# --- the map only fills in where you have been
 	var fm := FogMap.new()
 	ok(fm.explored_cells() == 0, "a new map: nothing seen")

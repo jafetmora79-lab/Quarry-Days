@@ -19,6 +19,11 @@ var sleep_buff: float = 0.0            ## a bedroom: you wake rested
 var buff: float = 0.0                  ## minutes left of a good breakfast: warmer and quicker to recover
 var cold_mult: float = 1.0             ## 1.0 with no gear; coats and parkas lower it
 var outside_cold: float = 1.0          ## 1.0 is the plain winter day; blizzards and deep winter raise it
+var cabin_heat: float = 25.0           ## 0..100: heat held in the cabin. The furnace builds it, the logs leak it away after the fire dies (slower with better insulation)
+var wet: float = 0.0                   ## 0..100: soaked by snowfall out in the open; the cold bites harder when wet. Dry by a fire or in a heated cabin
+var precip: float = 0.0                ## 0..1 how hard it is snowing where the player stands (set by the game every tick)
+var indoors: bool = false              ## in the cabin or in the truck: out of the wind and the snow
+var at_fire: bool = false              ## close enough to the burning furnace to dry and warm up fast
 
 const FUEL_PER_LOG := 60.0
 const FUEL_PER_PIECE := 30.0           ## one split piece of firewood; a log splits into two
@@ -27,6 +32,11 @@ const COLD_DRAIN := 0.14               ## warmth lost per minute outside with no
 const WARM_GAIN := 1.6                 ## warmth gained per minute by a fire / indoors with a fire
 const HUNGER_DRAIN := 0.07             ## about 100 over a day
 const STAMINA_REGEN := 9.0             ## per second
+const HEAT_RATE := 3.0                 ## cabin heat gained per minute while the furnace burns
+const COOL_RATE := 0.55                ## cabin heat lost per minute with the fire out (times the outside cold and the cabin's leakiness)
+const HEAT_OK := 35.0                  ## above this the cabin is warm enough to recover in
+const WET_RATE := 2.2                  ## wetness gained per minute in the hardest snowfall
+const WET_COLD := 0.6                  ## up to +60% cold drain when soaked
 
 func day() -> int:
 	return int(minutes / DAY_MIN)
@@ -97,21 +107,56 @@ func spend_stamina(cost: float) -> bool:
 	hunger = maxf(0.0, hunger - cost * 0.02)    ## heavy work makes you hungrier
 	return true
 
-## One step of real time (dt seconds). `warm` is true when the player stands where a fire warms them.
+## 0 when comfortable, up to 1 when freezing (it starts at 40 warmth): shivering slows you, tires you, tightens your vision.
+func shiver() -> float:
+	return clampf((40.0 - warmth) / 40.0, 0.0, 1.0)
+
+## The most stamina you can have: the cold takes up to a third of it.
+func stamina_cap() -> float:
+	return 100.0 - 35.0 * shiver()
+
+func heated() -> bool:
+	return cabin_heat >= HEAT_OK
+
+## One game minute of the cabin: the furnace heats it, the logs leak the heat out again once the fire is dead.
+func _cabin(mins: float) -> void:
+	if fuel > 0.0:
+		cabin_heat = minf(100.0, cabin_heat + HEAT_RATE * mins)
+	else:
+		cabin_heat = maxf(0.0, cabin_heat - COOL_RATE * outside_cold * fuel_rate * mins)
+
+## Wet by the snow out in the open (less in a good coat); dry by the fire, quicker there than in a heated cabin, slowly in a cold one or in clear weather.
+func _dampness(mins: float) -> void:
+	if indoors:
+		var dry := 8.0 if at_fire else (4.0 if heated() else 1.2)
+		wet = maxf(0.0, wet - dry * mins)
+	elif precip > 0.05:
+		wet = minf(100.0, wet + precip * WET_RATE * (0.4 + 0.6 * cold_mult) * mins)
+	else:
+		wet = maxf(0.0, wet - 0.5 * mins)
+
+## One step of real time (dt seconds). `warm` is true when the player stands where a fire (or a heated cabin) warms them.
 func step(dt: float, warm: bool, moving: bool = false) -> void:
 	var mins := dt
 	minutes += mins
-	if fuel > 0.0:
+	var burning := fuel > 0.0
+	if burning:
 		fuel = maxf(0.0, fuel - mins * fuel_rate)
+	_cabin(mins)
+	_dampness(mins)
 	hunger = maxf(0.0, hunger - HUNGER_DRAIN * mins)
 	if buff > 0.0:
 		buff = maxf(0.0, buff - mins)
 	var regen := STAMINA_REGEN * dt * (1.2 if buff > 0.0 else 1.0)
 	if hunger < 30.0:
 		regen *= 0.5
-	stamina = minf(100.0, stamina + regen)
+	regen *= lerpf(1.0, 0.45, shiver()) * (1.0 - 0.2 * wet / 100.0)     ## cold and wet both leave you slow to recover
+	stamina = minf(minf(100.0, stamina + regen), maxf(stamina, stamina_cap()))        ## regenerates up to the cap, but a cold-lowered cap does not take away what you already have
 	if warm:
-		warmth = minf(100.0, warmth + WARM_GAIN * warm_mult * mins)
+		var gain := WARM_GAIN * warm_mult * mins
+		if indoors and not at_fire:
+			gain *= 0.45 + 0.55 * cabin_heat / 100.0                # a cabin that is cooling warms you less and less
+		warmth = minf(100.0, warmth + gain)
 	else:
 		var drain := COLD_DRAIN * outside_cold * cold_mult * mins
 		if buff > 0.0:
@@ -120,6 +165,9 @@ func step(dt: float, warm: bool, moving: bool = false) -> void:
 			drain *= 1.5
 		if is_night():
 			drain *= 1.4
+		if indoors:
+			drain *= 0.5                                         ## out of the wind, even in a cold cabin
+		drain *= 1.0 + WET_COLD * wet / 100.0
 		warmth = maxf(0.0, warmth - drain)
 
 var last_night_cold: bool = false      ## the fire died in the night and you woke freezing
@@ -150,10 +198,15 @@ func sleep() -> bool:
 		var step := minf(10.0, left)
 		left -= step
 		minutes += step
+		var was_burning := fuel > 0.0
 		fuel = maxf(0.0, fuel - step * 0.5 * fuel_rate)
+		_cabin(step)
+		wet = maxf(0.0, wet - (4.0 if heated() else 1.2) * step)
 		hunger = maxf(0.0, hunger - step * HUNGER_DRAIN * 0.5)
-		if fuel > 0.0:
+		if was_burning:
 			warmth = minf(100.0, warmth + WARM_GAIN * warm_mult * step * 0.5)
+		elif heated():
+			warmth = minf(100.0, warmth + WARM_GAIN * warm_mult * step * 0.06)    ## the logs still hold some of the heat
 		else:
 			warmth = maxf(0.0, warmth - COLD_DRAIN * 1.4 * cold_mult * 0.8 * step)
 	buff = maxf(0.0, buff - span)
@@ -183,4 +236,6 @@ func collapse() -> float:
 	buff = 0.0
 	warmth = 40.0
 	stamina = 50.0
+	wet = 0.0
+	cabin_heat = minf(cabin_heat, 20.0)
 	return span

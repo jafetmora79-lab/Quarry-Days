@@ -77,6 +77,9 @@ func _draw() -> void:
 			var r := Rect2(Vector2(i * 6.0, i * 6.0), size - Vector2(i * 12.0, i * 12.0))
 			draw_rect(r, Color(0.8, 0.9, 1.0, frost * 0.07), false, 14.0)
 	draw_texture_rect(vignette, Rect2(Vector2.ZERO, size), false)
+	var shiv := survival.shiver()
+	if shiv > 0.0:
+		draw_texture_rect(vignette, Rect2(Vector2.ZERO, size), false, Color(0.75, 0.88, 1.0, minf(1.0, shiv * 1.4)))      ## the edges of the view close in and go pale
 	var c := size * 0.5
 	draw_circle(c, 2.0, Color(1, 1, 1, 0.8))
 	# --- the clock ring around the map (the map itself and its dots are child nodes drawn on top of this backing)
@@ -95,6 +98,11 @@ func _draw() -> void:
 	var bx := ctr.x + RING_R + 28.0
 	draw_rect(Rect2(Vector2(bx - 10.0, size.y - 152.0), Vector2(300, 128)), Color(0.05, 0.05, 0.07, 0.6))
 	draw_string(font, Vector2(bx, size.y - 128), "%s   Day %d" % [survival.clock_text(), survival.day() + 1], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1))
+	if survival.wet > 8.0:
+		var wet_word := "Damp" if survival.wet < 35.0 else ("Wet" if survival.wet < 70.0 else "Soaked")
+		draw_string(font, Vector2(bx + 150, size.y - 128), wet_word, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.55, 0.78, 1.0))
+	if shiv > 0.35:
+		draw_string(font, Vector2(bx + 215, size.y - 128), "Shivering", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.9, 0.55, 0.45))
 	_bar(Vector2(bx, size.y - 100), "Warmth", survival.warmth, Color(0.95, 0.55, 0.25), font)
 	_bar(Vector2(bx, size.y - 72), "Hunger", survival.hunger, Color(0.75, 0.6, 0.3), font)
 	_bar(Vector2(bx, size.y - 44), "Stamina", survival.stamina, Color(0.4, 0.75, 0.5), font)

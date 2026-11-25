@@ -130,13 +130,16 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_pressed("sprint") and dir != Vector2.ZERO and survival != null and survival.stamina > 0.0 and not tired:
 		speed = SPRINT
 		survival.stamina = maxf(0.0, survival.stamina - 14.0 * delta)
-	if survival != null and survival.warmth < 25.0:
-		speed *= 0.8
+	var shiver := survival.shiver() if survival != null else 0.0
+	speed *= lerpf(1.0, 0.78, shiver)                       ## shivering slows you down, smoothly from 40 warmth to freezing
 	if survival != null and survival.hunger <= 0.0:
 		speed *= 0.75                      ## weak with hunger: you never starve, but you are slow until you eat
 	velocity.x = wish.x * speed
 	velocity.z = wish.z * speed
 	move_and_slide()
+	# the cold narrows your view and sets the camera trembling
+	cam.fov = lerpf(cam.fov, 75.0 - 8.0 * shiver, clampf(delta * 3.0, 0.0, 1.0))
+	cam.rotation.z = sin(Time.get_ticks_msec() * 0.043) * 0.006 * shiver * shiver
 	if dir != Vector2.ZERO and is_on_floor():
 		bob += delta * speed * 1.7
 		cam.position.y = 1.62 + sin(bob) * 0.025
