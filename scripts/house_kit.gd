@@ -250,3 +250,47 @@ static func build_a_cabin(parent: Node, pos: Vector3, yaw: float = 0.0) -> Node3
 	lamp.shadow_enabled = false
 	root.add_child(lamp)
 	return root
+
+## A run of kit wall pieces tiled along one side (at most ~4.5 m each), outside face turned out by `yaw`; `pos` is the middle of the run at floor level.
+static func wall_run(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, y0: float, height: float, yaw: float) -> void:
+	if length < 0.2 or height < 0.1:
+		return
+	var n := maxi(1, int(ceil(length / 4.5)))
+	var seg := length / float(n)
+	for i in n:
+		var off := -length * 0.5 + seg * (float(i) + 0.5)
+		var p := pos + (Vector3(off, y0, 0) if along_x else Vector3(0, y0, off))
+		place(parent, piece, p, yaw, Vector3(seg + 0.02, height, 0.4))
+
+## The four walls of a walk-in building built from kit pieces: front (with a doorway `door_w` wide and a lintel over it), back and sides. `style`: "log" (chinked logs), "clap" (clapboard with windows)
+## or "barn" (red board and batten). A shop or awning front gets the storefront-window wall. Invisible boxes give the walls their collision.
+static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: String, shopfront: bool) -> void:
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var side_piece := "wall_chinked"
+	var back_piece := "wall_plain"
+	var front_piece := "wall_plain"
+	match style:
+		"clap":
+			side_piece = "cl_wall_window"
+			back_piece = "cl_wall"
+			front_piece = "cl_wall"
+		"barn":
+			side_piece = "barn_wall"
+			back_piece = "barn_wall"
+			front_piece = "barn_wall"
+	if shopfront:
+		front_piece = "wall_shop"
+	var seg := (size.x - door_w) * 0.5
+	wall_run(parent, back_piece, Vector3(0, 0, -hz), true, size.x, 0.0, h, PI)
+	wall_run(parent, side_piece, Vector3(-hx, 0, 0), false, size.y, 0.0, h, -PI * 0.5)
+	wall_run(parent, side_piece, Vector3(hx, 0, 0), false, size.y, 0.0, h, PI * 0.5)
+	wall_run(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5), 0, hz), true, seg, 0.0, h, 0.0)
+	wall_run(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5, 0, hz), true, seg, 0.0, h, 0.0)
+	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, 2.2, h - 2.2, 0.0)
+	Kit.box(parent, Vector3(0, h * 0.5, -hz), Vector3(size.x, h, 0.35), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(-hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(-(door_w * 0.5 + seg * 0.5), h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(door_w * 0.5 + seg * 0.5, h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(0, 2.2 + (h - 2.2) * 0.5, hz), Vector3(door_w, h - 2.2, 0.35), Color.WHITE, true, false)

@@ -591,17 +591,23 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	var h: float = opts.get("h", 3.0)
 	var wall_tint: Color = opts.get("tint", Color(0.46, 0.3, 0.17))
 	box(root, Vector3(0, 0.05, 0), Vector3(size.x + 0.4, 0.1, size.y + 0.4), Color(0.3, 0.2, 0.12))
-	log_wall(root, Vector3(0, 0, -hz), size.x, true, h, 0.0, true, wall_tint)
-	log_wall(root, Vector3(-hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
-	log_wall(root, Vector3(hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
-	var door := 1.6
-	var seg := (size.x - door) * 0.5
-	log_wall(root, Vector3(-(door * 0.5 + seg * 0.5), 0, hz), seg, true, h, 0.0, true, wall_tint)
-	log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, hz), seg, true, h, 0.0, true, wall_tint)
-	log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
+	var kit_style: String = opts.get("wall", "")
+	if kit_style != "":
+		var door_kit: float = opts.get("door", 1.6)
+		HouseKit.walls(root, size, h, door_kit, kit_style, opts.has("shop") or opts.has("awning"))
+	else:
+		log_wall(root, Vector3(0, 0, -hz), size.x, true, h, 0.0, true, wall_tint)
+		log_wall(root, Vector3(-hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
+		log_wall(root, Vector3(hx, 0, 0), size.y, false, h, 0.0, true, wall_tint)
+		var door := 1.6
+		var seg := (size.x - door) * 0.5
+		log_wall(root, Vector3(-(door * 0.5 + seg * 0.5), 0, hz), seg, true, h, 0.0, true, wall_tint)
+		log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, hz), seg, true, h, 0.0, true, wall_tint)
+		log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
 	roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
-	glow(root, Vector3(-hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
-	glow(root, Vector3(hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
+	var gz := hz + (0.24 if kit_style != "" else 0.12)
+	glow(root, Vector3(-hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
+	glow(root, Vector3(hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
 	if title != "":
 		sign_text(root, title, Vector3(0, h + 1.35, hz + 0.3))
 	if opts.has("hours"):
@@ -783,41 +789,14 @@ static func fence_line(parent: Node, a: Vector3, b: Vector3, col: Color = Color(
 	var len := d.length()
 	if len < 0.5:
 		return
-	var yaw := atan2(d.x, d.z)
 	var n := maxi(1, int(round(len / 2.4)))
-	if textured:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var rr := RandomNumberGenerator.new()
-		rr.seed = int(absf(a.x * 31.0 + a.z * 57.0)) + n
-		for i in n + 1:
-			var p := a + d * (float(i) / float(n))
-			var sh := rr.randf_range(0.86, 1.0)
-			_wood_box(st, Transform3D(Basis.IDENTITY, p + Vector3(0, 0.55, 0)), Vector3(0.14, 1.1, 0.14), Color(sh, sh, sh), rr)
-		for hgt in [0.45, 0.85]:
-			var sh2 := rr.randf_range(0.88, 1.0)
-			_wood_box(st, Transform3D(Basis(Vector3.UP, yaw), (a + b) * 0.5 + Vector3(0, hgt, 0)), Vector3(0.07, 0.09, len), Color(sh2, sh2, sh2), rr)
-		var wmi := MeshInstance3D.new()
-		wmi.mesh = st.commit()
-		wmi.material_override = weathered_log_mat()
-		parent.add_child(wmi)
-		for i in n + 1:
-			var p2 := a + d * (float(i) / float(n))
-			var cap := box(parent, p2 + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.6, 0.62, 0.66), false)
-			cap.rotation.y = yaw
-		var wall2 := box(parent, (a + b) * 0.5 + Vector3(0, 0.55, 0), Vector3(0.12, 1.1, len), Color.WHITE, true, false)
-		wall2.rotation.y = yaw
-		return
-	for i in n + 1:
-		var p := a + d * (float(i) / float(n))
-		box(parent, p + Vector3(0, 0.55, 0), Vector3(0.14, 1.1, 0.14), col, false)
-		var snow := box(parent, p + Vector3(0, 1.14, 0), Vector3(0.2, 0.07, 0.2), Color(0.6, 0.62, 0.66), false)
-		snow.rotation.y = yaw
-	for hgt in [0.45, 0.85]:
-		var r := box(parent, (a + b) * 0.5 + Vector3(0, hgt, 0), Vector3(0.07, 0.09, len), col, false)
-		r.rotation.y = yaw
+	var seg := len / float(n)
+	var yaw := atan2(-d.z, d.x)                           ## the kit panel runs along its own x
+	for i in n:
+		var p := a + d * ((float(i) + 0.5) / float(n))
+		HouseKit.place(parent, "fence", p, yaw, Vector3(seg + 0.1, 1.1, 0.3))
 	var wall := box(parent, (a + b) * 0.5 + Vector3(0, 0.55, 0), Vector3(0.12, 1.1, len), Color.WHITE, true, false)
-	wall.rotation.y = yaw
+	wall.rotation.y = atan2(d.x, d.z)
 
 ## A fence around a rectangle on flat ground, with a gate gap on one side (0 none, 1 +z, 2 -z, 3 +x, 4 -x), `gate` metres wide.
 static func fence_rect(parent: Node, centre: Vector3, size: Vector2, gate_side: int = 0, gate: float = 3.0, col: Color = Color(0.4, 0.28, 0.17), textured: bool = false) -> void:
