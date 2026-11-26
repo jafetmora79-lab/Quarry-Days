@@ -1,7 +1,7 @@
 extends StaticBody3D
 class_name RoadBlock
 ## Something the overnight storm left on the road: a snow drift (dig it out with a shovel) or a fallen pine (chop it up). The truck cannot
-## pass until it is gone. Drifts do not stop a person on foot; trees do.
+## pass until it is gone. Both stop a walker as well as the truck.
 
 signal cleared(block: RoadBlock)
 
@@ -22,10 +22,10 @@ func setup(block_id: String, k: String, tree_mesh: Mesh, tree_mat: Material) -> 
 	if kind == "drift":
 		hp = 100.0
 		max_hp = 100.0
-		collision_layer = 2                     ## the truck stops; a walker does not
+		collision_layer = 3                     ## the truck and the walker both stop (shovel it out, or walk round)
 		collision_mask = 0
-		sh.size = Vector3(9.0, 1.8, 3.4)
-		cs.position = Vector3(0, 0.9, 0)
+		sh.size = Vector3(8.0, 1.5, 3.0)
+		cs.position = Vector3(0, 0.75, 0)
 		var white := StandardMaterial3D.new()
 		white.albedo_color = Color(0.6, 0.62, 0.66)
 		white.roughness = 0.85

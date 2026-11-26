@@ -1685,6 +1685,12 @@ func _build_forest_floor() -> void:
 		var range_end := 55.0
 		if key == "FF_rock":
 			range_end = 85.0
+			var rb_k := mesh.get_aabb()
+			for xr: Transform3D in xs:
+				var sr_k := xr.basis.get_scale().x
+				var rad_k := minf(rb_k.size.x, rb_k.size.z) * 0.5 * sr_k * 0.8
+				if rad_k >= 0.35 and rb_k.size.y * sr_k >= 0.35:       ## the big rocks are solid; pebbles are not
+					_solid_post(xr.origin, rad_k, rb_k.size.y * sr_k)
 		elif key == "FF_sticks":
 			range_end = 70.0
 		elif key == "FF_pinecone":
@@ -1706,6 +1712,20 @@ func _build_forest_floor() -> void:
 		pmat.metallic_specular = 0.0
 		_add_tiled_multimesh(pm, patches, 60.0, pmat, false)
 		forest_floor_counts["snow_patches"] = patches.size()
+
+## An invisible solid cylinder, so a rock, bush or small tree cannot be walked through (the thing itself is drawn by a MultiMesh).
+func _solid_post(at: Vector3, radius: float, height: float) -> void:
+	var body := StaticBody3D.new()
+	body.position = at
+	body.add_to_group("decor_solid")
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = radius
+	sh.height = height
+	cs.shape = sh
+	cs.position.y = height * 0.5
+	body.add_child(cs)
+	add_child(body)
 
 ## Tufts of dry golden grass standing up through the snow: round the cabin yard (thick along the fences and the driveway), and thinner across the open slopes nearby.
 func _dry_grass_mesh() -> ArrayMesh:
@@ -2090,7 +2110,7 @@ func _build_town_vegetation() -> void:
 			continue
 		var blocked := false
 		for fp in footprints:
-			if fp.grow(2.2).has_point(q):
+			if fp.grow(4.5).has_point(q):                  ## well clear of walls and doorways: the bushes and stones are solid
 				blocked = true
 				break
 		if blocked:
@@ -2126,6 +2146,16 @@ func _build_town_vegetation() -> void:
 				material = _nature_mat()
 		if mesh == null:
 			continue
+		if kind in ["spruce", "snag"]:
+			for xf: Transform3D in xs:
+				_solid_post(xf.origin, 0.45, 3.0)                      ## a small tree: you walk round its trunk
+		elif kind in ["bush", "mossy", "stone", "stump", "log"]:
+			var box_k := mesh.get_aabb()
+			for xf2: Transform3D in xs:
+				var sk := xf2.basis.get_scale().x
+				var rad := minf(box_k.size.x, box_k.size.z) * 0.5 * sk * 0.8
+				if rad >= 0.25 and box_k.size.y * sk >= 0.3:            ## only what is big enough to bump into
+					_solid_post(xf2.origin, rad, maxf(box_k.size.y * sk, 0.5))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mesh

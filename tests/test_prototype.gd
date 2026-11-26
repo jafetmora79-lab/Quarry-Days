@@ -1061,7 +1061,7 @@ func run() -> void:
 		near_tris += (g.tree_meshes[i] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
 		far_tris += (g.tree_far_meshes[i] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
 	ok(far_tris * 4 < near_tris, "the far trees are a fraction of the cost of the near ones (%d vs %d vertices)" % [far_tris, near_tris])
-	ok(int(g.static_stats.get("merged", 0)) > 500 and int(g.static_stats.get("batches", 0)) < int(g.static_stats.get("merged", 0)) / 10, "the town's little meshes are merged into batches (%s)" % str(g.static_stats))
+	ok(int(g.static_stats.get("merged", 0)) > 150 and int(g.static_stats.get("batches", 0)) < int(g.static_stats.get("merged", 0)) / 7, "the town's little meshes are merged into batches (%s)" % str(g.static_stats))
 	# --- stumps: a felled tree leaves a stump, the roots are never above the snow
 	var pine_v: PackedVector3Array = (g.tree_meshes[0] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var pine_lowest := 1e9

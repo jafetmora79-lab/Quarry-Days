@@ -61,5 +61,20 @@ func run() -> void:
 		if not ok2:
 			fails += 1
 		idx += 1
+	var g: Node3D = (load("res://main.tscn") as PackedScene).instantiate()
+	root.add_child(g)
+	for i in 20:
+		await process_frame
+	var T: Vector2 = g.TOWN
+	for b: Array in [["diner", -32, -52, 16, 10], ["sawmill", 30, -52, 18, 10], ["clothing", -38, 52, 9, 7], ["furniture", 2, 52, 10, 8], ["barn", 106, -66, 14, 10]]:
+		for dz in [-1.0, 1.0]:
+			var a := Vector3(T.x + b[1] - b[3] * 0.5 + 0.6, g.ground_at(T.x + b[1], T.y + b[2]) + 0.7, T.y + b[2] + dz * (b[4] * 0.5 - 1.0))
+			var q := PhysicsRayQueryParameters3D.create(a, a + Vector3(b[3] - 1.2, 0, 0))
+			var hit: Dictionary = g.get_world_3d().direct_space_state.intersect_ray(q)
+			if not hit.is_empty() and (hit["collider"] as Node).get_child_count() > 0:
+				var cs := (hit["collider"] as Node).get_child(0)
+				if cs is CollisionShape3D and (cs as CollisionShape3D).shape is BoxShape3D and ((cs as CollisionShape3D).shape as BoxShape3D).size.y == 1.1:
+					fails += 1
+					print("%s: a fence runs through the building BLOCKED" % b[0])
 	print("RESULT: doors, %d failures" % fails)
 	quit(fails)

@@ -645,7 +645,12 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		cyl(root, Vector3(0, h + 4.9, -hz * 0.4), 1.25, 2.6, Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.0, 4)
 	if opts.has("shop"):
 		counter(root, size, String(opts["shop"]))
-	_building_details(root, size, h, roof_col, opts)
+	if kit_style == "":
+		_building_details(root, size, h, roof_col, opts)      ## the old log building's trim, icicles and drifts; the kit-built ones carry their own pieces
+	else:
+		var lx_kit: float = float(opts.get("door", 1.3)) * 0.5 + 0.35
+		HouseKit.place(root, "lantern", Vector3(lx_kit, 1.75, hz + 0.42), 0.0, Vector3(0.4, 0.45, 0.4))
+		glow(root, Vector3(lx_kit, 1.95, hz + 0.5), Vector2(0.1, 0.16))
 	if opts.get("pumps", false):
 		box(root, Vector3(0, 0.04, hz + 3.2), Vector3(size.x, 0.08, 5.5), Color(0.5, 0.5, 0.52), false)
 		for sx in [-1.2, 1.2]:

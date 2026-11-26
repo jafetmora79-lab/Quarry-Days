@@ -45,7 +45,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 			shops.append(title)
 	# --- north row (doors face the loop road to the south)
 	shop.call(-32, -52, Vector2(16, 10), 0, "DINER", Color(0.7, 0.25, 0.2), {"porch": true, "h": 3.4, "wall": "log", "open_sign": true}, Vector2(26, 20), 1)
-	shop.call(30, -52, Vector2(18, 10), 0, "SAWMILL", Color(0.4, 0.34, 0.3), {"h": 3.6, "tint": Color(0.5, 0.36, 0.22), "wall": "barn", "door": 3.2}, Vector2.ZERO, 0)
+	shop.call(30, -52, Vector2(18, 10), 0, "SAWMILL", Color(0.4, 0.34, 0.3), {"h": 3.6, "tint": Color(0.5, 0.36, 0.22), "wall": "barn", "door": 3.2, "chimney": false}, Vector2.ZERO, 0)
 	# --- south row (doors face north)
 	shop.call(-38, 52, Vector2(9, 7), 1, "CLOTHING", Color(0.5, 0.3, 0.45), {"awning": Color(0.78, 0.2, 0.2), "wall": "clap"}, Vector2(18, 16), 2)
 	shop.call(2, 52, Vector2(10, 8), 1, "FURNITURE", Color(0.62, 0.45, 0.2), {"awning": Color(0.3, 0.55, 0.35), "wall": "log"}, Vector2(18, 16), 2)
@@ -67,7 +67,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	for i in 4:
 		Kit.crate(root, _at(t, 96 + i * 1.1, -50, h), 0.9, 0.2 * i)
 	# ground that vegetation and other scatter must keep off
-	for r in [Vector4(108, -62, 52, 36), Vector4(49, -52, 34, 28), Vector4(-128, -66, 68, 68), Vector4(-74, 0, 14, 14), Vector4(0, 0, 38, 24), Vector4(-6, -42, 9, 4), Vector4(-14, -43, 7, 7), Vector4(0, 80, 14, 14)]:
+	for r in [Vector4(108, -62, 52, 36), Vector4(55, -52, 26, 28), Vector4(-128, -66, 68, 68), Vector4(-74, 0, 14, 14), Vector4(0, 0, 38, 24), Vector4(-6, -42, 9, 4), Vector4(-14, -43, 7, 7), Vector4(0, 80, 14, 14)]:
 		var cp := _at(t, r.x, r.y, h)
 		fps.append(Rect2(cp.x - r.z * 0.5, cp.z - r.w * 0.5, r.z, r.w))
 	# --- plaza: paving, well, lamps, benches
@@ -86,7 +86,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	_prop(root, "log_pile", sy + Vector3(0, 0, -3), PI * 0.5, Vector3(5.6, 2.2, 3.4), Vector3(5.2, 1.8, 3.0))
 	_prop(root, "log_pile", sy + Vector3(0, 0, 3), PI * 0.5, Vector3(5.6, 2.0, 3.2), Vector3(5.2, 1.7, 2.8))
 	_prop(root, "log_pile", _at(t, 30, -62, h), 0.0, Vector3(6.0, 2.2, 3.4), Vector3(5.6, 1.8, 3.0))
-	Kit.fence_rect(root, _at(t, 49, -52, h), Vector2(34, 28), 1, 6.0)
+	Kit.fence_rect(root, _at(t, 55, -52, h), Vector2(26, 28), 1, 6.0)
 	for i in 3:
 		Kit.barrel(root, _at(t, 42 + i * 0.8, -45, h))
 	Kit.model(root, "res://assets/world/WLD_QD_stump.glb", _at(t, 62, -45, h), 0.5, 1.4)

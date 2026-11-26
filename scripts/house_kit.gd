@@ -292,12 +292,8 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 			side_piece = "barn_wall"
 			back_piece = "barn_wall"
 			front_piece = "barn_wall"
-	if shopfront:
-		front_piece = "wall_shop"
 	var seg := (size.x - door_w) * 0.5
 	var glazed := style != "barn"
-	if shopfront:
-		front_piece = "wall_plain" if style == "log" else front_piece
 	if style == "clap" or style == "chapel":
 		side_piece = "cl_wall"
 	var side_wins: Array = []
@@ -352,8 +348,20 @@ static func roof(parent: Node, base_y: float, size: Vector2, style: String, fron
 			parent.add_child(pv)
 			place(pv, "barn_roof", Vector3.ZERO, 0.0, Vector3(length, 0.4, slope))
 		Kit.box(parent, Vector3(0, base_y - 0.4 + rise, 0.0), Vector3(length, 0.18, 0.5), Color(0.3, 0.2, 0.13), false)
+		# the gable ends: red boards cut to sit exactly under the two roof panels (nothing pokes above them), with pale barge boards along the slopes
+		var red := Kit._tex_mat("res://assets/textures/T_log_weathered_pixel.png", Color(0.66, 0.24, 0.2), 0.7)
+		red.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var pale := Color(0.62, 0.56, 0.5)
 		for gs2: float in [-1.0, 1.0]:
-			place(parent, "barn_gable", Vector3(gs2 * (size.x * 0.5 + 0.02), base_y - 0.38, 0.0), gs2 * PI * 0.5, Vector3(span - 0.12, rise - 0.02, 0.4))
+			var ex := gs2 * (size.x * 0.5 + 0.02)
+			var ge := Kit.gable(parent, base_y - 0.4, 0.0, hs, rise, Color(0.66, 0.24, 0.2))
+			ge.position = Vector3(ex, base_y - 0.4, 0.0)
+			ge.rotation.y = gs2 * PI * 0.5
+			ge.material_override = red
+			for zs: float in [-1.0, 1.0]:
+				var bb := Kit.box(parent, Vector3(ex + gs2 * 0.04, base_y - 0.45 + rise * 0.5, zs * hs * 0.5), Vector3(0.1, 0.16, slope), pale, false)
+				bb.rotation.x = zs * th
+			Kit.box(parent, Vector3(ex + gs2 * 0.04, base_y + 0.02, 0.0), Vector3(0.1, 0.16, size.y + 0.3), pale, false)
 		return
 	var n := maxi(1, int(ceil(length / 4.2)))
 	var seg := length / float(n)
