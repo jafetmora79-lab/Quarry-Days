@@ -104,3 +104,9 @@ Short status messages; do the work, then show screenshots (`SendUserFile`) and p
 Batch 1 (13 notes, from the first F2 playtest): fixed and marked done = 1, 2, 3, 4, 5, 9, 10, 11, 12 (see `tl_notes.json` for the done text). Still open = 6 (bushes ugly), 7 (trees completely white, not covered in snow; unclear which trees, check note_007.png), 8 (road snow corners look bad), 13 (plants need new graphics). Notes 6 / 7 / 13 need new plant art: ask the user for ChatGPT images of bushes, shrubs and small plants, convert with Meshy, replace the procedural ones.
 
 Batch 2: note 14 (walking through things) fixed: road drifts now stop walkers, big rocks / bushes / stumps / small town trees have invisible solid posts (`_solid_post`, group `decor_solid`). Also fixed from chat screenshots: leftover procedural eave icicles and window/door trim no longer added to kit-built buildings (`_building_details` only for the old log style), barn gables are now exact procedural red triangles under the roof panels (the `barn_gable` piece is unused), the sawmill front no longer takes the log shop wall, the sawmill yard fence no longer runs through the building (tests/test_doors.gd checks this), sawmill has no chimney.
+
+## Ambiance and axe (latest)
+- Warm filter: `scripts/warm_filter.gd` and `shaders/warm_filter.gdshader`, built in `Game._build_warm_filter`; F9 toggles it (details in LIGHTING.md).
+- The first-person axe has no arms: `assets/tools/TOOL_axe.glb` is `TOOL_axe_arms.glb` with the two sleeves, cuffs, gloves and hands removed. Placement constants (`AXE_SCALE`, `AXE_LEAN`, pivot, swing pivot) are in `player.gd`.
+- Concept-art prompts for the item upgrades: `docs/CHATGPT_PROMPTS.md`.
+- `tools/slim_assets.py` caps all textures at 512 px (assets went from 640 MB to 80 MB).

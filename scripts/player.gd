@@ -62,22 +62,23 @@ func _ready() -> void:
 		(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-const AXE_MODEL := "res://assets/tools/TOOL_axe_arms.glb"
+const AXE_MODEL := "res://assets/tools/TOOL_axe.glb"
+const AXE_SCALE := 0.9
+const AXE_CENTRE := Vector3(0.165, 0.09, -0.16)     ## the middle of the model (model units), so it can be placed by its centre
+const AXE_LEAN := -20.0                              ## degrees: turns the handle from 35 to 15 degrees off upright, blade edge leaning toward the tree
 
 func _build_axe() -> Node3D:
 	if ResourceLoader.exists(AXE_MODEL):
-		# the Meshy axe with its own arms (plaid sleeves, work gloves): seen from behind, so the model is already modelled as seen from behind the arms
+		# The Meshy axe on its own (no arms or gloves: the model's sleeves were cut away). It floats low and to the right, handle end off the bottom of the screen.
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, -0.36, -0.85)
+		pivot.position = Vector3(0.3, -0.28, -0.85)
 		var model := (load(AXE_MODEL) as PackedScene).instantiate() as Node3D
-		model.rotation_degrees = Vector3(0, 0, 0)
-		model.scale = Vector3.ONE * 0.7
-		for mi0 in model.find_children("*", "MeshInstance3D", true, false):
-			(mi0 as MeshInstance3D).mesh = _lengthen_arms((mi0 as MeshInstance3D).mesh as ArrayMesh)
+		var lean := Basis(Vector3.BACK, deg_to_rad(AXE_LEAN))
+		model.basis = lean * Basis.from_scale(Vector3.ONE * AXE_SCALE)
+		model.position = -(lean * (AXE_CENTRE * AXE_SCALE))
 		pivot.add_child(model)
-		pivot.rotation_degrees = Vector3(0, 0, -6)
-		Kit.pixelate_node(model, 256)                          ## crisp pixels, matte steel, wool and leather
-		Kit.grade_node(model, 0.78, 0.9)                              ## the plaid, leather and steel share the environment's muted palette
+		Kit.pixelate_node(model, 256)                          ## crisp pixels, matte steel and wood
+		Kit.grade_node(model, 0.78, 0.9)                       ## the leather wrap, wood and steel share the environment's muted palette
 		return pivot
 	var root := Node3D.new()
 	root.position = Vector3(0.32, -0.34, -0.55)
@@ -96,40 +97,6 @@ func _build_axe() -> Node3D:
 	head.material_override = _flat(Color(0.55, 0.57, 0.6))
 	root.add_child(head)
 	return root
-
-## The model's sleeves stop short, and in first person the cut ends show at the bottom of the screen. This stretches the far end of each sleeve further along its own
-## direction (smoothly, so nothing tears), which puts the cut ends below the edge of the view. Model units: the arm axes were measured from the model.
-const ARM_EXTRA := 1.3
-const ARM_HANDS := [Vector3(-0.08, -0.05, 0.0), Vector3(0.08, -0.05, 0.06)]
-const ARM_ENDS := [Vector3(-0.343, -0.363, -0.02), Vector3(0.356, -0.298, 0.116)]
-
-func _lengthen_arms(src: ArrayMesh) -> ArrayMesh:
-	if src == null or src.get_surface_count() == 0:
-		return src
-	var arr := src.surface_get_arrays(0)
-	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var out_v := vs.duplicate()
-	for side in 2:
-		var h: Vector3 = ARM_HANDS[side]
-		var e: Vector3 = ARM_ENDS[side]
-		var d := (e - h).normalized()
-		var t_end := (e - h).length()
-		var t0 := t_end * 0.5
-		for i in vs.size():
-			var rel := vs[i] - h
-			var t := rel.dot(d)
-			if t <= t0:
-				continue
-			var perp := (rel - d * t).length()
-			if perp > 0.16:
-				continue                                     ## not part of this sleeve (the axe, the other arm)
-			var w := smoothstep(t0, t_end + 0.02, t)
-			out_v[i] = out_v[i] + d * ARM_EXTRA * w
-	arr[Mesh.ARRAY_VERTEX] = out_v
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	m.surface_set_material(0, src.surface_get_material(0))
-	return m
 
 func _flat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -180,9 +147,9 @@ func try_swing() -> void:
 	tw.tween_callback(func() -> void: swung.emit())
 	tw.tween_method(_swing_pose, hit, Vector3.ZERO, RECOVER).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-## Poses the held axe by turning it about the shoulders (below and behind the hands), so the arms sweep like arms and the cut ends of the sleeves hardly move.
+## Poses the held axe by turning it about a point below the bottom of the screen (where the hands would be), so the handle end barely moves and the head sweeps through the swing.
 func _swing_pose(p: Vector3) -> void:
-	var shoulder := Vector3(0.0, -0.8, 0.1)
+	var shoulder := Vector3(0.3, -0.75, 0.0)
 	var r := Basis(Vector3.UP, deg_to_rad(p.x)) * Basis(Vector3.RIGHT, deg_to_rad(p.y)) * Basis(Vector3.BACK, deg_to_rad(p.z))
 	var rest := Transform3D(Basis.from_euler(axe_rest_rot * (PI / 180.0)), axe_rest_pos)
 	axe.transform = Transform3D(r, shoulder - r * shoulder) * rest

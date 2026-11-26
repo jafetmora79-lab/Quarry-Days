@@ -94,7 +94,7 @@
 256 assets/mountains/MTN_peak_1_Image_0.png.import
 256 assets/mountains/MTN_peak_2_Image_0.png.import
 256 assets/mountains/MTN_peak_3_Image_0.png.import
-256 assets/tools/TOOL_axe_arms_0.png.import
+256 assets/tools/TOOL_axe_0.png.import
 256 assets/tools/TOOL_shovel_0.png.import
 256 assets/world/TREE_meshy_pine_0.png.import
 256 assets/nature/PL_berry_0.jpg.import

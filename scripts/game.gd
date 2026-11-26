@@ -179,6 +179,7 @@ func _ready() -> void:
 	_build_player()
 	_build_minimap()
 	_build_hud()
+	_build_warm_filter()
 	wildlife = Wildlife.new()
 	wildlife.setup(self)
 	predators = Predators.new()
@@ -2748,6 +2749,16 @@ func _build_minimap() -> void:
 func _update_minimap() -> void:
 	var p := player.global_position
 	mm_cam.global_position = Vector3(p.x, 500.0, p.z)
+
+const WarmFilter := preload("res://scripts/warm_filter.gd")
+var warm_filter: CanvasLayer
+
+## The ambiance filter (warm grade, vignette, halation, grain). It is a layer under the HUD, so only the 3D view is graded. F9 toggles it.
+func _build_warm_filter() -> void:
+	warm_filter = WarmFilter.new()
+	warm_filter.name = "WarmFilter"
+	warm_filter.game = self
+	add_child(warm_filter)
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()

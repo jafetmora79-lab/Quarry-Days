@@ -46,7 +46,7 @@ disabled) so it is not applied twice. The old Blender sectors remain as the fall
 
 ## First-person tools
 
-The axe: pixel texture 256, matte steel and wood, no glow (the extra glow I had added is removed). Wool, gloves and wood keep their colours.
+The axe: pixel texture 256, matte steel and wood, no glow (the extra glow I had added is removed). The axe is shown on its own, with no arms or gloves (`assets/tools/TOOL_axe.glb`: the sleeves, gloves and hands of the old `TOOL_axe_arms.glb` were cut out of the mesh).
 
 ## Performance (RX 550 at 1080p, same probe as before)
 
@@ -78,7 +78,7 @@ Goal: cozy, semi-realistic low-poly with pixel textures and natural colours; mat
 - Clouds: long low lumpy banks with a flat grey-blue base, smaller than before.
 - Cabin: one textured mesh per log wall (`Kit.log_wall(... textured)`, `T_log_weathered_pixel.png`), shingle roof (`T_shingle_pixel.png`) under pixel snow, stone plinth, ridge board, eave fascia, window lintels and muted-green shutters; windows glow 0.9 (amber 1.0, 0.64, 0.3), lamps 0.55-0.8. Collision, interior and the six upgrade stages are unchanged.
 - Dry grass: shorter, duller straw, 7 blades per tuft, noise-driven clumping (fewer tufts, varied height).
-- Axe and arms: `Kit.grade_node(model, 0.78, 0.9)`.
+- Axe: `Kit.grade_node(model, 0.78, 0.9)`.
 
 
 ## Final Environmental Art Polish V4.1
@@ -90,3 +90,10 @@ Goal: cozy, semi-realistic low-poly with pixel textures and natural colours; mat
 - Lighting: shadow opacity 0.62, ambient 0.6 to 0.54, sun 0.9 at noon.
 - HUD notification wraps (`draw_multiline_string`) in a column of at most 58% of the screen width, with font size scaled to the window height.
 - The cabin's yard lamp moved from (3.2, 11.3) to (-6.4, 8.6) so it no longer stands in front of the truck; it is only a visual prop.
+
+## Ambiance filter (warm grade)
+
+`scripts/warm_filter.gd` + `shaders/warm_filter.gdshader`: a full-screen canvas shader on a `CanvasLayer` at layer -1, so it grades the 3D view and the HUD and menus (drawn above) stay untouched.
+It warms the shadows toward brown instead of blue, pushes highlights to cream-gold, adds a gentle S-curve, a soft halation around bright snow and sky, a warm vignette and a hint of grain.
+One screen read plus one blurred read per pixel. `warmth` follows the clock (about 0.62 at midday, up to 1.0 at sunrise and sunset, 0.45 at night, 30% less in a storm). F9 toggles it.
+Tweak the look with the uniforms at the top of the shader (`strength`, `saturation`, `contrast`, `halation`, `vignette`, `grain`, `shadow_tint`, `highlight_tint`).
