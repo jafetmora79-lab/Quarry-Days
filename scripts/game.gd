@@ -2544,6 +2544,9 @@ func _build_hud() -> void:
 	hud.player = player
 	hud.fog = fog
 	layer.add_child(hud)
+	var review := TimberlineReviewMode.new()                 ## F2: review mode, sticky notes about what is wrong (read with tools/review_notes.py)
+	review.name = "ReviewMode"
+	add_child(review)
 	var layer2 := CanvasLayer.new()
 	layer2.layer = 20
 	add_child(layer2)
@@ -3358,10 +3361,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.physical_keycode == KEY_G:
 			use_spray()
-			return
-		if event.physical_keycode == KEY_F4:
-			player.set_survey(not player.survey)
-			hud.say("Survey mode ON: WASD fly, Space up, Ctrl down, Shift fast, Alt very fast. F4 to leave." if player.survey else "Survey mode off")
 			return
 		if event.physical_keycode == KEY_M:
 			toggle_furniture()
