@@ -96,6 +96,32 @@ def log_wood(n=32):
     img *= np.array([0.99, 1.0, 1.01])
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
+def floor_planks(n=64):
+    """Interior plank floor: boards 8 px wide running along x, staggered end joints, a dark seam between boards, warm brown tones, a little grain and two nail dots per joint. Seamless."""
+    base = np.array([0.58, 0.40, 0.24])
+    img = np.zeros((n, n, 3))
+    bh = 8
+    for r in range(n // bh):
+        tone = rng.uniform(0.88, 1.1)
+        joint = int(rng.integers(0, n))
+        for x in range(n):
+            for y in range(bh):
+                col = base * tone
+                if y == 0:
+                    col = col * 0.55
+                elif y == bh - 1:
+                    col = col * 1.06
+                img[r * bh + y, x] = col
+        for y in range(bh):
+            img[r * bh + y, joint] = base * tone * 0.5
+        for dy in (2, 5):
+            img[r * bh + dy, (joint + 2) % n] = base * 0.35
+            img[r * bh + dy, (joint - 2) % n] = base * 0.35
+    grain = np.kron(tiled_noise(16, 4, rng), np.ones((n // 16, n // 16)))
+    img *= (0.95 + 0.1 * grain)[:, :, None]
+    img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.06)
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
 def bark(n=64, base=(0.50, 0.35, 0.22), dark=(0.30, 0.20, 0.13), light=(0.66, 0.50, 0.34)):
     """Pixel-art pine bark: long vertical furrows (dark), flat plates between them (mid brown) and a few lighter ridges, wrapping seamlessly."""
     cols = n // 4
@@ -154,4 +180,5 @@ Image.fromarray(snow(128), "RGB").save(os.path.join(OUT, "T_snow_pixel.png"))
 Image.fromarray(road(128), "RGB").save(os.path.join(OUT, "T_road_pixel.png"))
 Image.fromarray(log_wood(32), "RGB").save(os.path.join(OUT, "T_log_weathered_pixel.png"))
 Image.fromarray(shingles(64), "RGB").save(os.path.join(OUT, "T_shingle_pixel.png"))
+Image.fromarray(floor_planks(64), "RGB").save(os.path.join(OUT, "T_floor_pixel.png"))
 print("ok")

@@ -60,7 +60,10 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	var op_y1 := 1.9
 	# stone plinth, then the log walls (solid), with the window openings cut through the logs
 	var stone := Color(0.4, 0.39, 0.38)
-	Kit.box(root, Vector3(0, 0.12, 0), Vector3(width + 0.5, 0.24, depth + 0.5), stone, false)
+	Kit.box(root, Vector3(0, 0.12, hz + 0.2), Vector3(width + 0.7, 0.24, 0.3), stone, false)      ## the stone plinth is a ring under the logs, not a slab: the room has its own floor
+	Kit.box(root, Vector3(0, 0.12, -hz - 0.2), Vector3(width + 0.7, 0.24, 0.3), stone, false)
+	Kit.box(root, Vector3(-hx - 0.2, 0.12, 0), Vector3(0.3, 0.24, depth + 0.7), stone, false)
+	Kit.box(root, Vector3(hx + 0.2, 0.12, 0), Vector3(0.3, 0.24, depth + 0.7), stone, false)
 	var wx := hx * 0.62                                  ## the front windows' distance from the middle
 	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true, [[0.0, 0.95, op_y0, op_y1]])
 	if enterable:
@@ -86,10 +89,10 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	if not enterable:
 		place(root, "door", Vector3(0, 0.1, hz + 0.12), 0.0, Vector3(1.25, 2.2, 0.5))
 	for wsg: float in [-1.0, 1.0]:
-		place(root, "window", Vector3(wsg * wx, 0.85, hz), 0.0, Vector3(1.9, 1.35, 0.4))
+		place(root, "window", Vector3(wsg * wx, 0.85, hz + 0.15), 0.0, Vector3(1.9, 1.35, 0.3))
 	for sx2: float in [-1.0, 1.0]:
-		place(root, "window", Vector3(sx2 * hx, 0.85, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.4))
-	place(root, "window", Vector3(0, 0.85, -hz), PI, Vector3(1.9, 1.35, 0.4))
+		place(root, "window", Vector3(sx2 * (hx + 0.15), 0.85, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.3))
+	place(root, "window", Vector3(0, 0.85, -hz - 0.15), PI, Vector3(1.9, 1.35, 0.3))
 	# the porch in front of the door, with its deck and steps (the deck is walkable)
 	var porch_w := minf(width - 1.0, 4.6)
 	place(root, "porch", Vector3(0, 0.0, hz + 1.7), 0.0, Vector3(porch_w, 2.6, 3.3))
@@ -105,7 +108,17 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 
 ## The room: plank floor, a warm lamp, beams, a stove under the chimney, a bed and an armchair (the same furniture as the starting cabin).
 static func _furnish(root: Node3D, hx: float, hz: float) -> void:
-	Kit.box(root, Vector3(0, 0.05, 0), Vector3(hx * 2.0 - 0.3, 0.1, hz * 2.0 - 0.3), Color(0.34, 0.23, 0.14), true)
+	var floor_body := Kit.box(root, Vector3(0, 0.05, 0), Vector3(hx * 2.0 - 0.3, 0.1, hz * 2.0 - 0.3), Color(0.58, 0.4, 0.24), true)
+	var ftex := load("res://assets/textures/T_floor_pixel.png") as Texture2D        ## plank floor in the game's pixel style
+	if ftex != null and floor_body.get_child_count() > 0:
+		var fm := Kit.mat(Color(1, 1, 1), 1.0)
+		fm.albedo_texture = ftex
+		fm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		fm.uv1_triplanar = true
+		fm.uv1_world_triplanar = true
+		fm.uv1_scale = Vector3(0.8, 0.8, 0.8)
+		fm.metallic_specular = 0.0
+		(floor_body.get_child(0) as MeshInstance3D).material_override = fm
 	for bz: float in [-hz * 0.45, hz * 0.45]:
 		Kit.box(root, Vector3(0, WALL_H - 0.12, bz), Vector3(hx * 2.0 - 0.3, 0.2, 0.22), Color(0.26, 0.18, 0.12), false)
 	var lamp := OmniLight3D.new()
