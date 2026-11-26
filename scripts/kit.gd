@@ -625,7 +625,7 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		box(root, Vector3(-hx * 0.6, h + 2.55, -hz * 0.3), Vector3(0.76, 0.1, 0.76), Color(0.36, 0.33, 0.32), false)
 		box(root, Vector3(-hx * 0.6, h + 2.65, -hz * 0.3), Vector3(0.7, 0.1, 0.7), Color(0.6, 0.62, 0.66), false)
 	if opts.get("porch", false):
-		box(root, Vector3(0, 0.18, hz + 1.3), Vector3(size.x * 0.8, 0.12, 2.4), Color(0.4, 0.28, 0.18))
+		box(root, Vector3(0, 0.05, hz + 1.3), Vector3(size.x * 0.8, 0.1, 2.4), Color(0.4, 0.28, 0.18))
 		box(root, Vector3(-size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(size.x * 0.36, 1.4, hz + 2.3), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
 		box(root, Vector3(0, 2.75, hz + 1.3), Vector3(size.x * 0.8 + 0.4, 0.15, 2.8), Color(0.3, 0.2, 0.12), false)

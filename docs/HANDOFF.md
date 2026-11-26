@@ -1,0 +1,88 @@
+# TIMBERLINE (Timberlane) - handoff for the next Claude
+
+Written at the end of a long session. Read this first, then `assets/house_kit/STYLE.md`, `assets/house_kit/LIGHTING.md`, and `scripts/house_kit.gd` / `scripts/town.gd` / `scripts/kit.gd`.
+
+## What this is
+"Timberline" (also called Timberlane): a cozy winter-survival first-person game, **Godot 4.3, GL Compatibility renderer**. The user (Spanish speaker, writes quick typo-heavy messages) wants it to look like a consistent low-poly / chunky pixel-texture winter world. Keep rendering cheap (no expensive effects), keep performance, keep gameplay, keep the mountain/terrain/trees/pixel textures as they are unless asked.
+
+## Where everything is
+- Worktree: `C:\Users\Themo\Documents\Mountain-Homestead`, branch `idea/mountain-homestead`. **Never touch Timberlane `main`.**
+- Push code: `git push https://github.com/jafetmora79-lab/Timberlane.git HEAD:idea/mountain-homestead` (plain push, never force).
+- Commit messages end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; PR bodies end with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Do not open PRs or merge unless asked. Treat the user's email as private.
+- Playable zip is published to branch `game-zip` of `https://github.com/jafetmora79-lab/Quarry-Days` as `Timberline_latest.zip` (download: `https://github.com/jafetmora79-lab/Quarry-Days/raw/game-zip/Timberline_latest.zip`). GitHub rejects files over 100 MB, so see "Publishing the zip" below.
+- Godot exe: `C:\Users\Themo\Documents\godot43\Godot_v4.3-stable_win64.exe`. Blender 5.2 headless: `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`.
+- Scratch/render scripts (outside the repo): `C:\Users\Themo\Documents\mh_shots\` - `kit_view.gd` (contact sheet of kit pieces; edit the `var names := [...]` line 6), `town_view.gd` (town screenshots; edit `var views := [...]`, coordinates are town-local u east / v south), `bshot.gd` (one standalone building from 6 angles; env `BSTYLE=log|clap|barn`), `note_view.gd` (screenshots from review-note coordinates; env `NV` JSON), `gaps.gd`/`gaps2.gd`/`stages.gd` (starting-cabin views), `glassout.py` (Blender: delete amber/blue glass faces from a piece), `icicle_out.py` (Blender: delete white icicle faces from roof pieces), `decim.py` (Blender decimate).
+- Meshy output: `C:\Users\Themo\Documents\Quarry-Days\meshy_output\<timestamp>_image-to-3d_<id>\model.glb`.
+
+## Tests (run before every commit)
+```
+TIMBERLINE_FRESH=1 godot --headless --fixed-fps 60 -s tests/test_prototype.gd     # 333 checks, 0 failures at last run (takes ~1.5 min)
+godot --headless --fixed-fps 60 -s tests/test_review_mode.gd                       # F2 review mode
+godot --headless --fixed-fps 60 -s tests/test_doors.gd                             # walks a capsule out of/into every kind of town building
+```
+After adding or renaming a `class_name` script, run `godot --headless --import` once so the global class cache refreshes. Ambient light energy must stay 0.4-0.55 (a test checks it).
+
+## The Meshy house kit (the user's main art effort)
+The user makes concept images in ChatGPT (up to 5 per message) and wants me to convert them with Meshy (`mcp__meshy__meshy_image_to_3d`, ai_model `meshy-t2.5`, target_polycount ~8000, 15 credits each). **Style consistency across all assets matters.** Account balance was ~1,450 credits at the end; the user's own planned budget was 900 for housing/town assets (about 810-885 used).
+Pipeline per piece:
+1. `meshy_image_to_3d` -> `meshy_get_task_status` (wait) -> `meshy_download_model` (files only land in meshy_output when download is called).
+2. Copy `model.glb` to `assets/house_kit/HK_<name>.glb`, run `godot --headless --import`.
+3. Set `process/size_limit=256` in the new `HK_<name>_0.*.import` (and `_Image_0`/`_base_color` imports) - keeps the pack small and the look chunky. Re-run import.
+4. `python -I tools/normalise_kit_textures.py` (pulls wood into the shared warm-brown palette).
+5. Render with `kit_view.gd`, look, commit (`.import` files are git-ignored, the `HK_*_0.*` textures are tracked).
+Flat wall images come back from Meshy as thick boxes; I sliced the front slab in Blender. Mid-turn images the user pastes are not saved to disk; they must be resent as a normal message (files then appear in `C:\Users\Themo\AppData\Local\Temp\claude\<id>\...\images\NNN.webp`).
+
+Pieces in `assets/house_kit/` (all `HK_*.glb`): awning barn_door barn_gable barn_roof barn_wall barrel_crate bridge chapel_door chapel_steeple chapel_window chimney chimney_brick cl_corner cl_gable cl_wall cl_wall_door cl_wall_window cl_window corner counter diner_counter dock door door_rough door_shop fence floor_finished floor_worn furnace gable garage_wall gas_pump gate hatch hay lantern log_pile mailbox open_sign outhouse partition pew picnic plank_stack porch roof_end roof_section sign_board signpost silo steps string_lights tyres_drums wall_chinked wall_door wall_interior wall_plain wall_shop well windmill window window_boarded woodpile workbench. Pieces never used in code (excluded from the export, see below): barn_door (it is a whole mini-barn front, not a door), cl_corner, cl_window, corner, door_rough, gate, partition.
+Edited by me in Blender (originals kept as `*.orig.glb` in `mh_shots`): `fence`, `gate` (decimated to ~600 tris), `window`, `chapel_window` (glass faces removed so they are see-through), `roof_section`, `barn_roof`, `gable` (icicle faces removed; `gable` glass removed too).
+
+### Code map
+- `scripts/house_kit.gd` (class `HouseKit`): `place(parent, name, pos, yaw, size, crop_l, crop_r)` scales a piece per-axis to `size` metres, centres xz on pos, lowest point at pos.y, applies `Kit.pixelate_node(256)` + `Kit.grade_node` (barn pieces get a stronger desaturation). Sizes refer to model-local axes (pieces face +z). Also `walls()`, `wall_run()`, `wall_open()` (window openings with kit windows), `roof()` (roof sections + gables; barn uses `barn_roof` panels; `front_gable` for the chapel), `floor_and_door()` (kit floor slabs, stone foundation, threshold, door frame, door swung open inside), `chimney()` (brick stack from the ground up the end wall), `chapel_extras()`, `build_shop()`, `build_a_cabin()`.
+- `scripts/kit.gd`: `Kit.building(parent, pos, size, yaw, title, roof_col, opts)` makes a walk-in building. `opts["wall"]` = `"log"`, `"clap"`, `"barn"` or `"chapel"` selects the kit-built version (no `wall` key = the old procedural log building). Other opts: `h`, `door` (doorway width, default 1.3), `shop`, `awning`, `porch`, `pumps`, `chimney`, `chapel`, `open_sign`. `Kit.fence_line/fence_rect` now tile kit fence panels. `Kit.counter` uses kit counters (invisible box keeps the shop interaction group `counter`).
+- `scripts/town.gd`: Pinecrest layout (shops, homes, farm, lake, creek); `_prop()` places a kit piece with optional invisible collision; `_kit_props()` scatters props.
+- `scripts/game.gd`: `_build_cabin` builds the starting cabin from kit pieces; upgrade stages swap pieces in `_apply_furniture` (groups `walls_plain`/`walls_chinked`, `floor_worn`, `window_boards`, `brick_chimney`, `cabin_steps`). Cabin stove: stovepipe cylinder + brick stack that starts under the roof. Review mode node is created in `_build_hud`.
+- `scripts/review_mode.gd` (class `TimberlineReviewMode`) + `tools/review_notes.py`: see "Review notes".
+- Looks: ACES exposure 0.95, fog density 0.0007, sun 0.9, ambient 0.54, shadow blur 2.6, snow with triplanar pixel texture, far pines use `shaders/far_tree.gdshader`.
+
+## Review notes (F2) - how the user reports problems
+In game press **F2**, aim, click, type a note. Notes are saved to `%APPDATA%\Godot\app_userdata\Timberline\tl_notes.json` with screenshots in `...\Timberline\review\note_NNN.png`.
+```
+python -I tools/review_notes.py list          # open notes
+python -I tools/review_notes.py show 7
+python -I tools/review_notes.py done 7 "what was changed" <commit>
+python -I tools/review_notes.py wontfix 7 "why"
+```
+To look at a note, view its screenshot and use `mh_shots\note_view.gd` with the note's `player.position` and `target.hit_position` (world coordinates). Always mark notes done only after checking.
+
+## Status of the 13 review notes (first batch)
+See the "Notes" section at the bottom of this file (kept up to date).
+
+## Publishing the zip
+```
+cp export_presets.cfg ep_backup.cfg                     # temporary change only
+set exclude_filter in export_presets.cfg to: tests/*, assets/house_kit/HK_{barn_door,cl_corner,cl_window,corner,door_rough,gate,partition}.glb and their HK_<name>_0.* textures
+godot --headless --export-pack "Windows Desktop" build/Timberline/Timberline.pck
+restore export_presets.cfg
+zip build/Timberline/* with python zipfile (ZIP_DEFLATED, compresslevel=9)   # ~87 MB; must stay under 100 MB
+cd <scratchpad>/gz (clone of Quarry-Days)
+git fetch origin && git reset --hard origin/game-zip     # never include an oversize blob in history, the hook rejects the whole push
+copy zip in, git add, commit, git push origin HEAD:game-zip   # plain push, never force
+```
+`build/Timberline/` also holds `Timberline.exe` and `HOW_TO_PLAY.txt`.
+
+## Open / known issues
+- Plants: the user dislikes the current bushes/shrubs/dead plants and wants new graphics (notes 6, 7, 13). They are procedural (white snow blocks + green polygons). Ask the user for ChatGPT concept images of bushes, shrubs and small plants, then convert with Meshy and replace the procedural ones (search `scripts/` for bush/shrub/plant generation).
+- Road snow corners look bad (note 8): the snowbank wedges along the road are a dark angular slab at corners (`_bank_mat`, road banks in `game.gd`).
+- Painted-on windows remain on `wall_shop`, `wall_door`, `cl_wall_window`, `barn_wall`, `cl_gable`, `barn_gable` pieces (cannot be made see-through without remodelling); real kit windows are used in all town buildings. Window glass in the cabin is see-through too.
+- Barn walls show a strong vertical stripe pattern up close (texture).
+- Chapel/barn/clapboard door pieces: clapboard door wall has a leftover white wedge and the plain clapboard wall is a block, so `cl_wall_door` is unused.
+- The steeple building, bedroom partition, workshop bench, cellar hatch and furnace2 upgrades in the starting cabin are still procedural (kit pieces `partition`, `workbench`, `hatch`, `furnace` exist).
+- Window glass no longer glows at night (open frames); interior lights show through instead.
+- The Blender-made homes (farmhouse, cottage, A-frame via `Kit.house`) are not kit-built.
+- Not tested in game: buying at the new shop counters, save/reload with the kit cabin, night lighting of the new buildings.
+- Shop door leaves (swung open inside) are barely visible from outside.
+
+## Working style that the user likes
+Short status messages; do the work, then show screenshots (`SendUserFile`) and publish the zip so they can try it. They test by playing and F2 notes. When they say "use them all" or "fix as needed" they mean do it without asking. Their typos are frequent ("curstion", "4mage"): read for intent, state the interpretation in one line.
+
+## Notes
+Batch 1 (13 notes, from the first F2 playtest): fixed and marked done = 1, 2, 3, 4, 5, 9, 10, 11, 12 (see `tl_notes.json` for the done text). Still open = 6 (bushes ugly), 7 (trees completely white, not covered in snow; unclear which trees, check note_007.png), 8 (road snow corners look bad), 13 (plants need new graphics). Notes 6 / 7 / 13 need new plant art: ask the user for ChatGPT images of bushes, shrubs and small plants, convert with Meshy, replace the procedural ones.

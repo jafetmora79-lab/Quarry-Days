@@ -83,9 +83,9 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.model(root, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", plaza + Vector3(12, 0.1, 8.5), 0.0)
 	# --- the sawmill yard: stacked logs, a chopping block, barrels
 	var sy := _at(t, 56, -52, h)
-	Kit.log_stack(root, sy + Vector3(0, 0, -3), PI * 0.5, 5.5, 4, 5)
-	Kit.log_stack(root, sy + Vector3(0, 0, 3), PI * 0.5, 5.5, 3, 4)
-	Kit.log_stack(root, _at(t, 30, -62, h), 0.0, 6.0, 4, 6)
+	_prop(root, "log_pile", sy + Vector3(0, 0, -3), PI * 0.5, Vector3(5.6, 2.2, 3.4), Vector3(5.2, 1.8, 3.0))
+	_prop(root, "log_pile", sy + Vector3(0, 0, 3), PI * 0.5, Vector3(5.6, 2.0, 3.2), Vector3(5.2, 1.7, 2.8))
+	_prop(root, "log_pile", _at(t, 30, -62, h), 0.0, Vector3(6.0, 2.2, 3.4), Vector3(5.6, 1.8, 3.0))
 	Kit.fence_rect(root, _at(t, 49, -52, h), Vector2(34, 28), 1, 6.0)
 	for i in 3:
 		Kit.barrel(root, _at(t, 42 + i * 0.8, -45, h))

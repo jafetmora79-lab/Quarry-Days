@@ -8,7 +8,7 @@ const WALL_H := 2.6
 static var _scenes := {}
 
 ## Places a kit model: scaled to `size` metres (each axis; pass 0 on an axis to keep the proportion of the first non-zero one), its horizontal centre at `pos`'s x and z, its lowest point at `pos`.y.
-static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Vector3) -> Node3D:
+static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Vector3, crop_l: bool = false, crop_r: bool = false) -> Node3D:
 	if not _scenes.has(name):
 		_scenes[name] = load(DIR % name)
 	var ps := _scenes[name] as PackedScene
@@ -29,6 +29,8 @@ static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Ve
 		lo = lo.min(bb.position)
 		hi = hi.max(bb.end)
 	var ext := hi - lo
+	if crop_l or crop_r:
+		_crop_ends(model, lo, ext, crop_l, crop_r)
 	var k := Vector3(size.x / ext.x if size.x > 0.0 else 0.0, size.y / ext.y if size.y > 0.0 else 0.0, size.z / ext.z if size.z > 0.0 else 0.0)
 	var first := maxf(k.x, maxf(k.y, k.z))
 	for a in 3:
@@ -255,7 +257,7 @@ static func build_a_cabin(parent: Node, pos: Vector3, yaw: float = 0.0) -> Node3
 	return root
 
 ## A run of kit wall pieces tiled along one side (at most ~4.5 m each), outside face turned out by `yaw`; `pos` is the middle of the run at floor level.
-static func wall_run(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, y0: float, height: float, yaw: float) -> void:
+static func wall_run(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, y0: float, height: float, yaw: float, keep: int = 3) -> void:
 	if length < 0.2 or height < 0.1:
 		return
 	if y0 <= 0.0:                                         ## the bottom row sinks a little into the floor, so no light shows under a wall
@@ -266,7 +268,12 @@ static func wall_run(parent: Node, piece: String, pos: Vector3, along_x: bool, l
 	for i in n:
 		var off := -length * 0.5 + seg * (float(i) + 0.5)
 		var p := pos + (Vector3(off, y0, 0) if along_x else Vector3(0, y0, off))
-		place(parent, piece, p, yaw, Vector3(seg + 0.02, height, 0.4))
+		# the log ends show only at the outer ends of a run (a building corner); every joint inside it is cropped
+		var crop_run_l := not (i == 0 and (keep & 1) != 0)
+		var crop_run_r := not (i == n - 1 and (keep & 2) != 0)
+		var flip := Vector3(1, 0, 0).rotated(Vector3.UP, yaw).dot(Vector3(1, 0, 0) if along_x else Vector3(0, 0, 1)) < 0.0
+		var logs := piece in ["wall_plain", "wall_chinked", "wall_shop", "wall_door"]
+		place(parent, piece, p, yaw, Vector3(seg + 0.02, height, 0.4), logs and (crop_run_r if flip else crop_run_l), logs and (crop_run_l if flip else crop_run_r))
 
 ## The four walls of a walk-in building built from kit pieces: front (with a doorway `door_w` wide and a lintel over it), back and sides. `style`: "log" (chinked logs), "clap" (clapboard with windows)
 ## or "barn" (red board and batten). A shop or awning front gets the storefront-window wall. Invisible boxes give the walls their collision.
@@ -293,7 +300,11 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 		front_piece = "wall_plain" if style == "log" else front_piece
 	if style == "clap" or style == "chapel":
 		side_piece = "cl_wall"
-	var side_wins: Array = [0.0] if (glazed and size.y >= 5.0) else []
+	var side_wins: Array = []
+	if glazed and size.y >= 7.0:
+		side_wins = [-size.y * 0.27, size.y * 0.27]
+	elif glazed and size.y >= 5.0:
+		side_wins = [size.y * 0.3]
 	var side_win: Dictionary = {}
 	if style == "chapel":
 		side_wins = [-2.6, 0.0, 2.6]
@@ -302,12 +313,12 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	if glazed and seg >= 2.4:
 		front_wins = [-seg * 0.25, seg * 0.25] if seg >= 5.5 else [0.0]
 	wall_run(parent, back_piece, Vector3(0, 0, -hz), true, size.x + 0.4, 0.0, h, PI)
-	wall_open(parent, side_piece, Vector3(-hx, 0, 0), false, size.y, h, -PI * 0.5, side_wins, side_win)
-	wall_open(parent, side_piece, Vector3(hx, 0, 0), false, size.y, h, PI * 0.5, side_wins, side_win)
-	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5 + 0.1), 0, hz), true, seg + 0.2, h, 0.0, front_wins)
-	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5 + 0.1, 0, hz), true, seg + 0.2, h, 0.0, front_wins)
+	wall_open(parent, side_piece, Vector3(-hx, 0, 0), false, size.y, h, -PI * 0.5, side_wins, side_win, 3)
+	wall_open(parent, side_piece, Vector3(hx, 0, 0), false, size.y, h, PI * 0.5, side_wins, side_win, 3)
+	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5 + 0.1), 0, hz), true, seg + 0.2, h, 0.0, front_wins, {}, 1)
+	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5 + 0.1, 0, hz), true, seg + 0.2, h, 0.0, front_wins, {}, 2)
 	var lintel := 3.5 if style == "barn" else 2.2                     ## a barn's doorway is tall enough for the hay wagon
-	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, lintel, h - lintel, 0.0)
+	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, lintel, h - lintel, 0.0, 0)
 	if style == "barn":                                     ## the two big sliding doors, pushed open and parked against the front wall either side of the doorway
 		for ds: float in [-1.0, 1.0]:
 			place(parent, "barn_wall", Vector3(ds * (door_w * 0.5 + 0.95), 0.0, hz + 0.3), 0.0, Vector3(1.9, 3.45, 0.2))
@@ -361,7 +372,7 @@ static func roof(parent: Node, base_y: float, size: Vector2, style: String, fron
 		place(parent, gable_piece, Vector3(gs * (size.x * 0.5 + 0.02), base_y - 0.38, 0.0), gs * PI * 0.5, Vector3(span - 0.12, rise - 0.02, 0.4))
 
 ## A wall run with real window openings (1 m wide, 0.95 to 1.9 m up) at the given offsets along it; each opening holds a kit window with its shutters.
-static func wall_open(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, h: float, yaw: float, wins: Array, win: Dictionary = {}) -> void:
+static func wall_open(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, h: float, yaw: float, wins: Array, win: Dictionary = {}, keep: int = 3) -> void:
 	var dir := Vector3(1, 0, 0) if along_x else Vector3(0, 0, 1)
 	var ow: float = win.get("w", 1.0)
 	var y0: float = win.get("y0", 0.95)
@@ -375,12 +386,12 @@ static func wall_open(parent: Node, piece: String, pos: Vector3, along_x: bool, 
 	for w: float in sorted:
 		var lo := w - ow * 0.5
 		var hi := w + ow * 0.5
-		wall_run(parent, piece, pos + dir * ((cursor + lo) * 0.5), along_x, lo - cursor, 0.0, h, yaw)
-		wall_run(parent, piece, pos + dir * w, along_x, ow, 0.0, y0, yaw)
-		wall_run(parent, piece, pos + dir * w, along_x, ow, y1, h - y1, yaw)
+		wall_run(parent, piece, pos + dir * ((cursor + lo) * 0.5), along_x, lo - cursor, 0.0, h, yaw, (keep & 1) if cursor <= -length * 0.5 + 0.01 else 0)
+		wall_run(parent, piece, pos + dir * w, along_x, ow, 0.0, y0, yaw, 0)
+		wall_run(parent, piece, pos + dir * w, along_x, ow, y1, h - y1, yaw, 0)
 		place(parent, wpiece, pos + dir * w + Vector3(0, py, 0), yaw, wsize)
 		cursor = hi
-	wall_run(parent, piece, pos + dir * ((cursor + length * 0.5) * 0.5), along_x, length * 0.5 - cursor, 0.0, h, yaw)
+	wall_run(parent, piece, pos + dir * ((cursor + length * 0.5) * 0.5), along_x, length * 0.5 - cursor, 0.0, h, yaw, (keep & 2) if not sorted.is_empty() else keep)
 
 ## The chapel's own pieces: the bell tower on the roof, pointed windows on the sides and pews in two rows with an aisle between them.
 static func chapel_extras(parent: Node, size: Vector2, h: float) -> void:
@@ -439,3 +450,40 @@ static func floor_and_door(parent: Node, size: Vector2, h: float, door_w: float,
 		return
 	var dp := "door_shop" if shopfront else "door"
 	place(parent, dp, Vector3(-door_w * 0.5 + 0.1, 0.1, hz - 0.62), PI * 0.5, Vector3(1.05, 2.1, 0.12))
+
+## Drops the triangles of a log wall tile's left and/or right edge column (the round log ends), so two tiles butted together, or a tile beside a window, show no row of "stumps" at the joint.
+## `lo`/`ext`: the model's box in its own space. Only the outermost ~7 % of the width on the cropped side goes.
+static func _crop_ends(model: Node3D, lo: Vector3, ext: Vector3, crop_l: bool, crop_r: bool) -> void:
+	var frac := 0.075
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		var xf := m.transform
+		var n: Node = m.get_parent()
+		while n != null and n != model:
+			xf = (n as Node3D).transform * xf
+			n = n.get_parent()
+		var nm := ArrayMesh.new()
+		for s in m.mesh.get_surface_count():
+			var arrays := m.mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			if idx.is_empty():
+				nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+				nm.surface_set_material(nm.get_surface_count() - 1, m.mesh.surface_get_material(s))
+				continue
+			var keep := PackedInt32Array()
+			var tri := 0
+			while tri < idx.size():
+				var cx := ((xf * verts[idx[tri]]).x + (xf * verts[idx[tri + 1]]).x + (xf * verts[idx[tri + 2]]).x) / 3.0
+				var u := (cx - lo.x) / ext.x
+				if not ((crop_l and u < frac) or (crop_r and u > 1.0 - frac)):
+					keep.append(idx[tri])
+					keep.append(idx[tri + 1])
+					keep.append(idx[tri + 2])
+				tri += 3
+			arrays[Mesh.ARRAY_INDEX] = keep
+			nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			nm.surface_set_material(nm.get_surface_count() - 1, m.mesh.surface_get_material(s))
+		m.mesh = nm

@@ -741,7 +741,8 @@ func _build_cabin_details() -> void:
 		var shed := Kit.model_on(r, "res://assets/furniture/FURN_woodshed.glb", Vector2(-4.0, 0.8), ground_at(-4.0, 0.8) - cabin_y - 0.03, -PI * 0.5, 2.0)
 		Kit.box(r, Vector3(-4.0, 0.6, 0.8), Vector3(1.0, 1.2, 1.9), Color(0.4, 0.3, 0.2), true, false)
 	else:
-		Kit.log_stack(r, Vector3(-3.75, 0, 1.15), 0.0, 2.3, 3, 4)
+		HouseKit.place(r, "log_pile", Vector3(-3.75, 0, 1.15), 0.0, Vector3(2.3, 1.7, 1.4))
+		Kit.box(r, Vector3(-3.75, 0, 1.15) + Vector3(0, 0.83, 0), Vector3(2.3, 1.7, 1.4), Color.WHITE, true, false).rotation.y = 0.0
 	# the snow shovel stuck in the snow by the door
 	if ResourceLoader.exists("res://assets/tools/TOOL_shovel.glb"):
 		var sh_ := Kit.model(r, "res://assets/tools/TOOL_shovel.glb", Vector3(1.55, 0.55, cz + 0.55), 0.6, 1.1)
@@ -764,9 +765,12 @@ func _build_cabin_yard() -> void:
 		dm.metallic_specular = 0.0
 		(drive.get_child(0) as MeshInstance3D).material_override = dm
 	# woodpile along the back fence and by the cabin wall
-	Kit.log_stack(r, Vector3(0, 0, -10.3), PI * 0.5, 9.0, 4, 6)
-	Kit.log_stack(r, Vector3(-8.2, 0, -7.6), 0.0, 3.6, 3, 4)
-	Kit.log_stack(r, Vector3(5.0, 0, -4.6), 0.0, 2.6, 2, 3)
+	HouseKit.place(r, "log_pile", Vector3(0, 0, -10.3), PI * 0.5, Vector3(9.0, 2.1, 3.6))
+	Kit.box(r, Vector3(0, 0, -10.3) + Vector3(0, 1.05, 0), Vector3(9.0, 2.1, 3.6), Color.WHITE, true, false).rotation.y = PI * 0.5
+	HouseKit.place(r, "log_pile", Vector3(-8.2, 0, -7.6), 0.0, Vector3(3.6, 1.7, 1.4))
+	Kit.box(r, Vector3(-8.2, 0, -7.6) + Vector3(0, 0.83, 0), Vector3(3.6, 1.7, 1.4), Color.WHITE, true, false).rotation.y = 0.0
+	HouseKit.place(r, "log_pile", Vector3(5.0, 0, -4.6), 0.0, Vector3(2.6, 1.2, 1.4))
+	Kit.box(r, Vector3(5.0, 0, -4.6) + Vector3(0, 0.60, 0), Vector3(2.6, 1.2, 1.4), Color.WHITE, true, false).rotation.y = 0.0
 	# stumps of trees already cut, a chopping block, logs on the ground
 	for p in [Vector3(-8.5, 0, 0.5), Vector3(-9.8, 0, 6.0), Vector3(8.5, 0, -7.5), Vector3(10.2, 0, 2.5), Vector3(-4.5, 0, 9.0), Vector3(6.5, 0, 8.5)]:
 		Kit.model(r, "res://assets/world/WLD_QD_stump.glb", p, p.x * 0.7, 1.3)
@@ -3124,7 +3128,8 @@ func _apply_furniture() -> void:
 				HouseKit.place(n, "porch", Vector3(0, 0.0, CABIN_HALF.y + 1.75), 0.0, Vector3(4.6, 2.6, 3.3))
 				for sp in get_tree().get_nodes_in_group("cabin_steps"):
 					(sp as Node3D).visible = false                          ## the porch has its own steps
-				Kit.log_stack(n, Vector3(-5.3, 0, -0.4), 0.0, 3.0, 4, 5)
+				HouseKit.place(n, "log_pile", Vector3(-5.3, 0, -0.4), 0.0, Vector3(3.0, 2.1, 1.4))
+				Kit.box(n, Vector3(-5.3, 0, -0.4) + Vector3(0, 1.05, 0), Vector3(3.0, 2.1, 1.4), Color.WHITE, true, false).rotation.y = 0.0
 				for cx2 in [-6.4, -4.2]:
 					for cz2 in [-1.9, 1.1]:
 						Kit.box(n, Vector3(cx2, 1.1, cz2), Vector3(0.16, 2.2, 0.16), Color(0.35, 0.24, 0.15), false)
