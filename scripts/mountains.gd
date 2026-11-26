@@ -53,7 +53,7 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color
 		c = t
 		n = -n
 	n = n.normalized()
-	for v: Vector3 in [a, b, c]:
+	for v: Vector3 in [a, c, b]:              ## clockwise seen from above (Godot's front face): the other order drew the foothills as back faces lit from below, a dark band
 		st.set_normal(n)
 		st.set_color(col)
 		st.add_vertex(v)

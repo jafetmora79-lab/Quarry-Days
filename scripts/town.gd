@@ -89,7 +89,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.fence_rect(root, _at(t, 55, -52, h), Vector2(26, 28), 1, 6.0)
 	for i in 3:
 		Kit.barrel(root, _at(t, 42 + i * 0.8, -45, h))
-	Kit.model(root, "res://assets/world/WLD_QD_stump.glb", _at(t, 62, -45, h), 0.5, 1.4)
+	parent.call("decor_piece", root, "tree:stump", _at(t, 62, -45, h), 0.5, 1.1)          ## the same stump a felled tree leaves
 	# --- diner: parked pickup, log pile, a bin, barrels
 	Kit.pickup(root, _at(t, -14, -43, h), PI * 0.5, Color(0.55, 0.2, 0.15))
 	_prop(root, "log_pile", _at(t, -47, -52, h), PI * 0.5, Vector3(2.8, 1.3, 2.4), Vector3(2.6, 1.1, 2.2))

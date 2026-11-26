@@ -160,6 +160,7 @@ func _ready() -> void:
 		{"pos": TOWN, "col": Color(0.5, 0.85, 1.0), "name": "Town"},
 	]
 	_build_forest()
+	_flush_decor()
 	mountains = Mountains.build(self)
 	add_child(mountains)
 	_update_sky()
@@ -773,10 +774,10 @@ func _build_cabin_yard() -> void:
 	Kit.box(r, Vector3(5.0, 0, -4.6) + Vector3(0, 0.60, 0), Vector3(2.6, 1.2, 1.4), Color.WHITE, true, false).rotation.y = 0.0
 	# stumps of trees already cut, a chopping block, logs on the ground
 	for p in [Vector3(-8.5, 0, 0.5), Vector3(-9.8, 0, 6.0), Vector3(8.5, 0, -7.5), Vector3(10.2, 0, 2.5), Vector3(-4.5, 0, 9.0), Vector3(6.5, 0, 8.5)]:
-		Kit.model(r, "res://assets/world/WLD_QD_stump.glb", p, p.x * 0.7, 1.3)
-	Kit.model(r, "res://assets/world/WLD_QD_stump.glb", Vector3(-5.0, 0, 3.8), 0.0, 1.0)
+		decor_piece(r, "tree:stump", p, p.x * 0.7, 1.0)
+	decor_piece(r, "tree:stump", Vector3(-5.0, 0, 3.8), 0.0, 0.85)
 	for p in [Vector3(-8.0, 0, 3.2), Vector3(9.0, 0, 5.5), Vector3(-2.5, 0, 9.8)]:
-		Kit.model(r, "res://assets/world/WLD_QD_log.glb", p, p.z * 0.8, 1.6)
+		decor_piece(r, "tree:log", p, p.z * 0.8, 1.2)
 	# trash, bins and the bicycle
 	Kit.model(r, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", Vector3(10.2, 0, 9.4), 0.4)
 	Kit.model(r, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", Vector3(11.4, 0, 8.4), 0.9)
@@ -1529,25 +1530,19 @@ func _update_near_trees(force: bool = false) -> void:
 func _build_scatter() -> void:
 	var specs := [
 		## the Meshy plants (PL_*): the two numbers are the height in metres, not a scale
-		["res://assets/nature/PL_evergreen.glb", 130, 0.9, 1.4],
+		["res://assets/nature/PL_evergreen.glb", 180, 0.9, 1.4],
 		["res://assets/nature/PL_berry.glb", 45, 1.0, 1.3],                 ## pickable: each one its own node (see _add_berry_bush)
 		["res://assets/nature/PL_twig.glb", 110, 1.0, 1.6],
-		["res://assets/nature/PL_juniper.glb", 100, 0.55, 0.85],
-		["res://assets/nature/PL_snowbush.glb", 90, 0.8, 1.2],
-		["res://assets/world/WLD_QD_fern.glb", 250, 0.9, 1.4],
-		["res://assets/world/WLD_QD_grass.glb", 500, 0.9, 1.5],
-		["res://assets/nature/ROCK_a.glb", 100, 0.7, 2.0],
-		["res://assets/nature/ROCK_b.glb", 90, 0.8, 2.2],
-		["res://assets/nature/ROCK_c.glb", 90, 0.7, 1.8],
-		["res://assets/nature/ROCK_d.glb", 80, 0.9, 2.4],
-		["res://assets/world/WLD_QD_stump.glb", 150, 1.0, 1.6],
-		["res://assets/world/WLD_QD_log.glb", 90, 1.2, 1.8],
+		["res://assets/nature/PL_juniper.glb", 240, 0.55, 0.85],          ## (the green "lego" ferns and grass and the faceted rocks are gone: notes 15, 16)
+		["res://assets/nature/PL_snowbush.glb", 200, 0.8, 1.2],
+		["tree:stump", 150, 0.8, 1.2],                                    ## the stump a felled tree leaves, and the log you carry (notes 17, 18)
+		["tree:log", 90, 1.0, 1.5],
 	]
 	var limit := WORLD * 0.5 - 20.0
 	for spec: Array in specs:
 		var path := String(spec[0])
 		var berry := path.ends_with("PL_berry.glb")
-		var mesh: Mesh = null if berry else Kit.merged_mesh(path)
+		var mesh: Mesh = null if berry else _decor_mesh(path)
 		if mesh == null and not berry:
 			continue
 		var plant := path.contains("/PL_")
@@ -1574,7 +1569,9 @@ func _build_scatter() -> void:
 			if plant:                                              ## height in metres -> scale, standing on its lowest point
 				sc /= maxf(box.size.y, 0.01)
 				lift = -box.position.y * sc
-			xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, h - 0.05 + lift, z)))
+			if path == "tree:log":
+				lift = 0.17 * sc
+			xs.append(Transform3D(_decor_basis(path, rng.randf() * TAU, sc), Vector3(x, h - 0.05 + lift, z)))
 		if berry:
 			continue
 		_add_tiled_multimesh(mesh, xs, 130.0, _nature_mat() if path.contains("/nature/") and not plant else null)
@@ -1728,6 +1725,56 @@ func _build_forest_floor() -> void:
 		pmat.metallic_specular = 0.0
 		_add_tiled_multimesh(pm, patches, 60.0, pmat, false)
 		forest_floor_counts["snow_patches"] = patches.size()
+
+## ---- decor stumps and logs: the very stump a felled tree leaves and the log you carry (the old WLD_QD stump and log models looked like toys).
+var _pending_decor: Array = []
+
+func _decor_mesh(path: String) -> Mesh:
+	if path == "tree:stump":
+		return tree_stump_meshes[0] if not tree_stump_meshes.is_empty() else null
+	if path == "tree:log":
+		return _log_mesh()
+	return _plant_mesh(path) if path.contains("/PL_") else Kit.merged_mesh(path)
+
+## The log mesh stands on end (y is its length): lay it down.
+func _decor_basis(path: String, yaw: float, sc: float) -> Basis:
+	var b := Basis(Vector3.UP, yaw)
+	if path == "tree:log":
+		b = b * Basis(Vector3.BACK, PI * 0.5)
+	return b.scaled(Vector3(sc, sc, sc))
+
+## One solid stump or log under `parent` at local `pos`. Built before the forest exists (cabin yard, town) it waits until the stump mesh is there.
+func decor_piece(parent: Node3D, path: String, pos: Vector3, yaw: float, sc: float) -> void:
+	if path == "tree:stump" and tree_stump_meshes.is_empty():
+		_pending_decor.append([parent, path, pos, yaw, sc])
+		return
+	var body := StaticBody3D.new()
+	body.position = pos + (Vector3(0, 0.17 * sc, 0) if path == "tree:log" else Vector3.ZERO)
+	body.add_to_group("decor_solid")
+	var mi := MeshInstance3D.new()
+	mi.mesh = _decor_mesh(path)
+	mi.basis = _decor_basis(path, yaw, sc)
+	mi.visibility_range_end = 160.0
+	body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	if path == "tree:log":
+		sh.radius = 0.2 * sc
+		sh.height = 1.2 * sc
+		cs.basis = mi.basis.orthonormalized()
+	else:
+		sh.radius = 0.5 * sc
+		sh.height = STUMP_H * sc
+		cs.position.y = STUMP_H * sc * 0.5
+	cs.shape = sh
+	body.add_child(cs)
+	parent.add_child(body)
+
+func _flush_decor() -> void:
+	for d: Array in _pending_decor:
+		if is_instance_valid(d[0]):
+			decor_piece(d[0], d[1], d[2], d[3], d[4])
+	_pending_decor.clear()
 
 ## ---- berry bushes: walk up, press E, eat a handful (a little hunger back). The berries are gone until they grow back BERRY_REGROW_DAYS later.
 const BERRY_HUNGER := 6.0
@@ -2214,12 +2261,10 @@ func _build_town_vegetation() -> void:
 	var specs := {
 		"bush": ["res://assets/nature/PL_evergreen.glb", 0.9, 1.3],        ## PL_ plants: height in metres
 		"snowbush": ["res://assets/nature/PL_snowbush.glb", 0.8, 1.1],
-		"fern": ["res://assets/world/WLD_QD_fern.glb", 1.3, 1.9],
-		"grass": ["res://assets/world/WLD_QD_grass.glb", 1.2, 1.8],
-		"mossy": ["res://assets/nature/ROCK_b.glb", 1.0, 2.2],
-		"stone": ["res://assets/nature/ROCK_a.glb", 1.0, 2.0],
-		"stump": ["res://assets/world/WLD_QD_stump.glb", 1.3, 1.9],
-		"log": ["res://assets/world/WLD_QD_log.glb", 1.2, 1.7],
+		"fern": ["res://assets/nature/PL_juniper.glb", 0.5, 0.8],
+		"grass": ["res://assets/nature/PL_twig.glb", 0.8, 1.2],
+		"stump": ["tree:stump", 0.8, 1.1],
+		"log": ["tree:log", 1.0, 1.3],
 	}
 	var plaza := Rect2(TOWN.x - 20.0, TOWN.y - 13.0, 40.0, 26.0)
 	var lists := {}
@@ -2227,7 +2272,7 @@ func _build_town_vegetation() -> void:
 		lists[k] = []
 	lists["spruce"] = []
 	lists["snag"] = []
-	var kinds := ["bush", "snowbush", "berry", "fern", "grass", "grass", "mossy", "stone", "stump", "stump", "spruce", "spruce", "log", "snag"]
+	var kinds := ["bush", "snowbush", "berry", "fern", "grass", "grass", "stump", "stump", "spruce", "spruce", "log", "snag"]
 	var pts: Array[Vector2] = []
 	for fp in footprints:
 		for k in 14:
@@ -2263,7 +2308,9 @@ func _build_town_vegetation() -> void:
 				var pbox := _plant_box(String(sp[0]))
 				sc3 /= maxf(pbox.size.y, 0.01)
 				lift = -pbox.position.y * sc3
-			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc3, sc3, sc3)), Vector3(q.x, y - 0.03 + lift, q.y)))
+			if kind == "log":
+				lift = 0.17 * sc3
+			(lists[kind] as Array).append(Transform3D(_decor_basis(String(sp[0]), yaw, sc3), Vector3(q.x, y - 0.03 + lift, q.y)))
 	for kind: String in lists:
 		var xs: Array = lists[kind]
 		if xs.is_empty():
@@ -2277,7 +2324,7 @@ func _build_town_vegetation() -> void:
 			mesh = tree_meshes[2]
 			material = tree_mat
 		else:
-			mesh = Kit.merged_mesh(String((specs[kind] as Array)[0]))
+			mesh = _decor_mesh(String((specs[kind] as Array)[0]))
 			if String((specs[kind] as Array)[0]).contains("/nature/") and not String((specs[kind] as Array)[0]).contains("/PL_"):
 				material = _nature_mat()
 		if mesh == null:
