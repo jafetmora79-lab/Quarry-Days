@@ -56,24 +56,28 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	var hx := width * 0.5
 	var hz := depth * 0.5
 	var wt := Color(0.46, 0.3, 0.17)
-	# stone plinth, then the log walls (solid)
+	var op_y0 := 0.95                                    ## window openings: 0.95 wide, from 0.95 m to 1.9 m up; the window piece fills each one
+	var op_y1 := 1.9
+	# stone plinth, then the log walls (solid), with the window openings cut through the logs
 	var stone := Color(0.4, 0.39, 0.38)
 	Kit.box(root, Vector3(0, 0.12, 0), Vector3(width + 0.5, 0.24, depth + 0.5), stone, false)
-	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true)
+	var wx := hx * 0.62                                  ## the front windows' distance from the middle
+	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true, [[0.0, 0.95, op_y0, op_y1]])
 	if enterable:
 		var door_w := 1.3
 		var seg := (width - door_w) * 0.5
-		Kit.log_wall(root, Vector3(-(door_w * 0.5 + seg * 0.5), 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true)
-		Kit.log_wall(root, Vector3(door_w * 0.5 + seg * 0.5, 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true)
+		var segc := door_w * 0.5 + seg * 0.5
+		Kit.log_wall(root, Vector3(-segc, 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true, [[-wx + segc, 0.95, op_y0, op_y1]])
+		Kit.log_wall(root, Vector3(segc, 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true, [[wx - segc, 0.95, op_y0, op_y1]])
 		Kit.log_wall(root, Vector3(0, 0.0, hz), door_w, true, WALL_H, 2.2, false, wt, true)
 		var trim := Color(0.3, 0.2, 0.13)
 		Kit.box(root, Vector3(-door_w * 0.5 - 0.05, 1.1, hz + 0.16), Vector3(0.12, 2.2, 0.14), trim, false)
 		Kit.box(root, Vector3(door_w * 0.5 + 0.05, 1.1, hz + 0.16), Vector3(0.12, 2.2, 0.14), trim, false)
 		Kit.box(root, Vector3(0, 2.26, hz + 0.16), Vector3(door_w + 0.3, 0.14, 0.14), trim, false)
 	else:
-		Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true)
-	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)      ## the side walls' logs sit half a row higher, so at every corner the round ends of the two walls interlock and show on both faces
-	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)
+		Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true, [[-wx, 0.95, op_y0, op_y1], [wx, 0.95, op_y0, op_y1]])
+	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true, [[0.0, 0.95, op_y0, op_y1]])      ## the side walls' logs sit half a row higher, so at every corner the round ends of the two walls interlock and show on both faces
+	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true, [[0.0, 0.95, op_y0, op_y1]])
 	# the roof: pitched slabs with shingles under pixel snow, ridge along x
 	Kit.roof(root, WALL_H, width, depth, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
 	var rise := tan(deg_to_rad(24.0)) * (hz + 0.5)
@@ -81,12 +85,11 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	# front: the door in the middle, a window on each side, all standing proud of the logs
 	if not enterable:
 		place(root, "door", Vector3(0, 0.1, hz + 0.12), 0.0, Vector3(1.25, 2.2, 0.5))
-	for wx: float in [-1.0, 1.0]:
-		place(root, "window", Vector3(wx * (hx * 0.62), 1.0, hz + 0.1), 0.0, Vector3(1.9, 1.35, 0.35))
-	# the sides and the back each get a window
+	for wsg: float in [-1.0, 1.0]:
+		place(root, "window", Vector3(wsg * wx, 0.85, hz), 0.0, Vector3(1.9, 1.35, 0.4))
 	for sx2: float in [-1.0, 1.0]:
-		place(root, "window", Vector3(sx2 * (hx + 0.08), 1.0, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.35))
-	place(root, "window", Vector3(0, 1.0, -hz - 0.08), PI, Vector3(1.9, 1.35, 0.35))
+		place(root, "window", Vector3(sx2 * hx, 0.85, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.4))
+	place(root, "window", Vector3(0, 0.85, -hz), PI, Vector3(1.9, 1.35, 0.4))
 	# the porch in front of the door, with its deck and steps (the deck is walkable)
 	var porch_w := minf(width - 1.0, 4.6)
 	place(root, "porch", Vector3(0, 0.0, hz + 1.7), 0.0, Vector3(porch_w, 2.6, 3.3))

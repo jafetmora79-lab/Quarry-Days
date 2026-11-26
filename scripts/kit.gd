@@ -290,10 +290,10 @@ static func first_mesh(path: String) -> Mesh:
 # ---- walls and roofs -------------------------------------------------------------------------------------------
 
 ## Horizontal logs stacked into a wall. `along_x` walls run along x, else along z. Collision is one box.
-static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true, tint: Color = Color(0.46, 0.3, 0.17), textured: bool = false) -> void:
+static func log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float = 0.0, solid: bool = true, tint: Color = Color(0.46, 0.3, 0.17), textured: bool = false, openings: Array = []) -> void:
 	var rows := int(ceil((height - from_y) / (LOG_R * 1.9)))
 	if textured:
-		_textured_log_wall(parent, centre, length, along_x, height, from_y, rows)
+		_textured_log_wall(parent, centre, length, along_x, height, from_y, rows, openings)
 		rows = 0
 	for i in rows:
 		var y := from_y + LOG_R + i * LOG_R * 1.9
@@ -336,44 +336,90 @@ static func weathered_log_mat() -> StandardMaterial3D:
 		_log_tex_mat = m
 	return _log_tex_mat
 
-## All the logs of one wall in ONE textured mesh (one draw call): each log an 8-sided cylinder with its own tone, the bark texture running along it, flat ends.
-static func _textured_log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float, rows: int) -> void:
+static var _wall_tex_mat: StandardMaterial3D = null
+
+## The log-wall atlas (tools/make_wall_texture.py, painted from the concept wall): four log bodies side by side and, in the fifth column, the round log end.
+static func wall_log_mat() -> StandardMaterial3D:
+	if _wall_tex_mat == null:
+		var tex := load("res://assets/textures/T_log_wall_pixel.png") as Texture2D
+		if tex == null:
+			return weathered_log_mat()
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.roughness = 1.0
+		m.metallic_specular = 0.0
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.albedo_texture = tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		_wall_tex_mat = m
+	return _wall_tex_mat
+
+## All the logs of one wall in ONE textured mesh (one draw call): each log an 8-sided cylinder with its own tone and its own painted body from the atlas (grain along it, shading round it),
+## round painted ends. `openings` cut windows out of the wall: each is [centre along the wall (0 = middle), width, bottom y, top y]; logs that cross an opening are split around it.
+static func _textured_log_wall(parent: Node, centre: Vector3, length: float, along_x: bool, height: float, from_y: float, rows: int, openings: Array = []) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rr := RandomNumberGenerator.new()
 	rr.seed = int(absf(centre.x * 37.0 + centre.z * 91.0)) + rows
 	var half := (length + 0.25) * 0.5
 	var sides := 8
+	var a_out := (PI * 0.5 if centre.z >= 0.0 else PI * 1.5) if along_x else (0.0 if centre.x >= 0.0 else PI)             ## the angle round a log that faces away from the house
+	var ysgn := -1.0 if along_x else 1.0                 ## which way a log's own axis points once it is laid along the wall
+	var basis := Basis(Vector3(0, 0, 1), PI * 0.5) if along_x else Basis(Vector3(1, 0, 0), PI * 0.5)
 	for i in rows:
 		var y := from_y + LOG_R + i * LOG_R * 1.9
-		var shade := rr.randf_range(0.88, 1.0)
-		var tone := Color(shade, shade * rr.randf_range(0.94, 1.0), shade * rr.randf_range(0.9, 0.98))
-		var basis := Basis(Vector3(0, 0, 1), PI * 0.5) if along_x else Basis(Vector3(1, 0, 0), PI * 0.5)
+		var segs: Array = [[-half, half]]
+		for op: Array in openings:
+			if y + LOG_R > float(op[2]) and y - LOG_R < float(op[3]):
+				var lo := float(op[0]) - float(op[1]) * 0.5
+				var hi := float(op[0]) + float(op[1]) * 0.5
+				var nxt: Array = []
+				for sg: Array in segs:
+					if hi <= float(sg[0]) or lo >= float(sg[1]):
+						nxt.append(sg)
+					else:
+						if lo > float(sg[0]) + 0.05:
+							nxt.append([float(sg[0]), lo])
+						if hi < float(sg[1]) - 0.05:
+							nxt.append([hi, float(sg[1])])
+				segs = nxt
+		var shade := rr.randf_range(0.9, 1.0)
+		var tone := Color(shade, shade * rr.randf_range(0.97, 1.0), shade * rr.randf_range(0.94, 1.0))
+		var variant := (i + int(absf(centre.x * 3.0 + centre.z * 7.0))) % 4
+		var voff := rr.randf()
 		var xf := Transform3D(basis, Vector3(centre.x, y, centre.z))
-		var vrep := (length + 0.25) / 1.0
-		for k in sides:
-			var a0 := TAU * float(k) / sides
-			var a1 := TAU * float(k + 1) / sides
-			var n0 := Vector3(cos(a0), 0, sin(a0))
-			var n1 := Vector3(cos(a1), 0, sin(a1))
-			var u0 := float(k) / sides
-			var u1 := float(k + 1) / sides
-			for e: Array in [[n0 * LOG_R + Vector3(0, -half, 0), n0, Vector2(u0, 0.0)], [n0 * LOG_R + Vector3(0, half, 0), n0, Vector2(u0, vrep)], [n1 * LOG_R + Vector3(0, -half, 0), n1, Vector2(u1, 0.0)], [n1 * LOG_R + Vector3(0, -half, 0), n1, Vector2(u1, 0.0)], [n0 * LOG_R + Vector3(0, half, 0), n0, Vector2(u0, vrep)], [n1 * LOG_R + Vector3(0, half, 0), n1, Vector2(u1, vrep)]]:
-				st.set_color(tone)
-				st.set_normal(xf.basis * (e[1] as Vector3))
-				st.set_uv(e[2] as Vector2)
-				st.add_vertex(xf * (e[0] as Vector3))
-			for end: float in [-1.0, 1.0]:
-				var cy: float = end * half
-				var cn := xf.basis * Vector3(0, end, 0)
-				for pt: Vector3 in [Vector3(0, cy, 0), n0 * LOG_R + Vector3(0, cy, 0), n1 * LOG_R + Vector3(0, cy, 0)]:
-					st.set_color(tone * 1.12)
-					st.set_normal(cn)
-					st.set_uv(Vector2(0.5 + pt.x / (2.0 * LOG_R), 0.5 + pt.z / (2.0 * LOG_R)) * 0.5)
-					st.add_vertex(xf * pt)
+		for sg: Array in segs:
+			var s0 := float(sg[0])
+			var s1 := float(sg[1])
+			if s1 - s0 < 0.1:
+				continue
+			var y0 := ysgn * s0
+			var y1 := ysgn * s1
+			var v0 := (s0 + half) / 3.0 + voff
+			var v1 := (s1 + half) / 3.0 + voff
+			for k in sides:
+				var a0 := TAU * float(k) / sides
+				var a1 := TAU * float(k + 1) / sides
+				var n0 := Vector3(cos(a0), 0, sin(a0))
+				var n1 := Vector3(cos(a1), 0, sin(a1))
+				var u0 := (float(variant) + 0.5 + 0.45 * sin(a0 - a_out)) / 5.0           ## the painted log is wrapped so its lit middle faces outward AND inward; the dark outlines fall where the logs meet
+				var u1 := (float(variant) + 0.5 + 0.45 * sin(a1 - a_out)) / 5.0
+				for e: Array in [[n0 * LOG_R + Vector3(0, y0, 0), n0, Vector2(u0, v0)], [n0 * LOG_R + Vector3(0, y1, 0), n0, Vector2(u0, v1)], [n1 * LOG_R + Vector3(0, y0, 0), n1, Vector2(u1, v0)], [n1 * LOG_R + Vector3(0, y0, 0), n1, Vector2(u1, v0)], [n0 * LOG_R + Vector3(0, y1, 0), n0, Vector2(u0, v1)], [n1 * LOG_R + Vector3(0, y1, 0), n1, Vector2(u1, v1)]]:
+					st.set_color(tone)
+					st.set_normal(xf.basis * (e[1] as Vector3))
+					st.set_uv(e[2] as Vector2)
+					st.add_vertex(xf * (e[0] as Vector3))
+				for end: float in [-1.0, 1.0]:
+					var cy: float = y0 if end < 0.0 else y1
+					var cn := xf.basis * Vector3(0, ysgn * end, 0)
+					for pt: Vector3 in [Vector3(0, cy, 0), n0 * LOG_R + Vector3(0, cy, 0), n1 * LOG_R + Vector3(0, cy, 0)]:
+						st.set_color(tone)
+						st.set_normal(cn)
+						st.set_uv(Vector2((4.0 + 0.5 + pt.x / (2.0 * LOG_R)) / 5.0, (0.5 + pt.z / (2.0 * LOG_R)) * 0.125))
+						st.add_vertex(xf * pt)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = weathered_log_mat()
+	mi.material_override = wall_log_mat()
 	parent.add_child(mi)
 
 static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> MeshInstance3D:
