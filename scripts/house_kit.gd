@@ -93,6 +93,9 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	for sx2: float in [-1.0, 1.0]:
 		place(root, "window", Vector3(sx2 * (hx + 0.15), 0.85, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.3))
 	place(root, "window", Vector3(0, 0.85, -hz - 0.15), PI, Vector3(1.9, 1.35, 0.3))
+	# a small attic window in each gable end
+	for gs: float in [-1.0, 1.0]:
+		place(root, "window", Vector3(gs * (hx + 0.03), WALL_H + 0.3, 0.0), gs * PI * 0.5, Vector3(1.3, 0.9, 0.2))
 	# the porch in front of the door, with its deck and steps (the deck is walkable)
 	var porch_w := minf(width - 1.0, 4.6)
 	place(root, "porch", Vector3(0, 0.0, hz + 1.7), 0.0, Vector3(porch_w, 2.6, 3.3))

@@ -466,6 +466,20 @@ static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wo
 		var ge := gable(parent, base_y - 0.02, 0.0, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
 		ge.position = Vector3(sgn2 * (width_x * 0.5 - 0.02), base_y - 0.02, 0.0)
 		ge.rotation.y = sgn2 * PI * 0.5
+		if textured:
+			# a plank-clad gable (vertical boards, the same warm wood as the logs), framed by barge boards along both slopes and a tie beam across the foot
+			var gm := _tex_mat("res://assets/textures/T_log_weathered_pixel.png", Color(0.9, 0.8, 0.7), 0.7)
+			gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			ge.material_override = gm
+			var hw2 := depth_z * 0.5 + 0.25
+			var rise2 := rise * 0.95
+			var slope_len := sqrt(hw2 * hw2 + rise2 * rise2)
+			var ang := atan2(rise2, hw2)
+			var trim_col := Color(0.3, 0.2, 0.13)
+			for zs: float in [-1.0, 1.0]:
+				var bm := box(parent, Vector3(sgn2 * (width_x * 0.5 + 0.03), base_y - 0.02 + rise2 * 0.5 + 0.04, zs * hw2 * 0.5), Vector3(0.14, 0.16, slope_len + 0.2), trim_col, false)
+				bm.rotation.x = zs * ang
+			box(parent, Vector3(sgn2 * (width_x * 0.5 + 0.03), base_y + 0.1, 0.0), Vector3(0.14, 0.2, hw2 * 2.0), trim_col, false)
 
 ## A matte pixel-textured material mapped in object space (triplanar), `scale` tiles per metre.
 static func _tex_mat(path: String, col: Color, scale: float) -> StandardMaterial3D:
