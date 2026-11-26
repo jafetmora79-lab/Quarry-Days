@@ -3359,6 +3359,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_G:
 			use_spray()
 			return
+		if event.physical_keycode == KEY_F4:
+			player.set_survey(not player.survey)
+			hud.say("Survey mode ON: WASD fly, Space up, Ctrl down, Shift fast, Alt very fast. F4 to leave." if player.survey else "Survey mode off")
+			return
 		if event.physical_keycode == KEY_M:
 			toggle_furniture()
 			return

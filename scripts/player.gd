@@ -199,9 +199,50 @@ func look_at_thing() -> Dictionary:
 	q.collide_with_areas = false
 	return get_world_3d().direct_space_state.intersect_ray(q)
 
+## Survey mode (F4): a free-flying camera for looking over the buildings. No gravity, no collision, no needs; W A S D fly along where you look, Space up, Ctrl down, Shift fast (Alt very fast).
+var survey := false
+var _survey_mask := 0
+var _survey_layer := 0
+
+func set_survey(on: bool) -> void:
+	if on == survey:
+		return
+	survey = on
+	if on:
+		_survey_mask = collision_mask
+		_survey_layer = collision_layer
+		collision_mask = 0
+		collision_layer = 0
+	else:
+		collision_mask = _survey_mask
+		collision_layer = _survey_layer
+		velocity = Vector3.ZERO
+
+func _survey_move(delta: float) -> void:
+	var dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var fwd := -cam.global_transform.basis.z
+	var right := global_transform.basis.x
+	var wish := fwd * -dir.y + right * dir.x
+	if Input.is_physical_key_pressed(KEY_SPACE):
+		wish.y += 1.0
+	if Input.is_physical_key_pressed(KEY_CTRL):
+		wish.y -= 1.0
+	var spd := 9.0
+	if Input.is_physical_key_pressed(KEY_SHIFT):
+		spd = 28.0
+	if Input.is_physical_key_pressed(KEY_ALT):
+		spd = 90.0
+	velocity = Vector3.ZERO
+	global_position += wish.limit_length(1.0) * spd * delta
+	cam.position.y = 1.62
+	cam.rotation.z = 0.0
+
 func _physics_process(delta: float) -> void:
 	swing_cd = maxf(0.0, swing_cd - delta)
 	if frozen:
+		return
+	if survey:
+		_survey_move(delta)
 		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
