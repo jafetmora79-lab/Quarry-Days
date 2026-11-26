@@ -604,7 +604,10 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		log_wall(root, Vector3(-(door * 0.5 + seg * 0.5), 0, hz), seg, true, h, 0.0, true, wall_tint)
 		log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, hz), seg, true, h, 0.0, true, wall_tint)
 		log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
-	roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
+	if kit_style != "":
+		HouseKit.roof(root, h, size, kit_style)
+	else:
+		roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
 	var gz := hz + (0.24 if kit_style != "" else 0.12)
 	glow(root, Vector3(-hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
 	glow(root, Vector3(hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
@@ -612,7 +615,9 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		sign_text(root, title, Vector3(0, h + 1.35, hz + 0.3))
 	if opts.has("hours"):
 		sign_text(root, "OPEN " + String(opts["hours"]), Vector3(0, 2.55, hz + 0.2), 30)
-	if opts.get("chimney", true):
+	if opts.get("chimney", true) and kit_style != "":
+		HouseKit.place(root, "chimney_brick", Vector3(-hx * 0.6, h - 1.0, -hz * 0.35), 0.0, Vector3(0.8, 3.4, 0.8))
+	elif opts.get("chimney", true):
 		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.5, 0.25, 0.2), false)
 		for k in 4:
 			box(root, Vector3(-hx * 0.6, h + 0.45 + k * 0.5, -hz * 0.3), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)

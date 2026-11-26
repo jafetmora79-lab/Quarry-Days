@@ -43,7 +43,10 @@ static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Ve
 	model.position = Vector3(-centre.x * k.x, -lo.y * k.y, -centre.z * k.z)
 	holder.add_child(model)
 	Kit.pixelate_node(model, 256)
-	Kit.grade_node(model, 0.8, 0.88)                  ## the painted reds and oranges sit in the game's muted palette
+	if name.begins_with("barn"):
+		Kit.grade_node(model, 0.55, 0.82)             ## the barn reds are the loudest colour in the kit; pull them into the muted palette
+	else:
+		Kit.grade_node(model, 0.8, 0.88)                  ## the painted reds and oranges sit in the game's muted palette
 	return holder
 
 ## `enterable`: a real doorway you can walk through into a furnished room; false gives the closed shell with the kit's panelled door on the front.
@@ -294,3 +297,22 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	Kit.box(parent, Vector3(-(door_w * 0.5 + seg * 0.5), h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(door_w * 0.5 + seg * 0.5, h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(0, 2.2 + (h - 2.2) * 0.5, hz), Vector3(door_w, h - 2.2, 0.35), Color.WHITE, true, false)
+
+## A kit roof over a walk-in building: roof sections tiled along the ridge (which runs along x), and a kit gable closing each end (`style` picks the gable: log, clapboard or barn).
+static func roof(parent: Node, base_y: float, size: Vector2, style: String) -> void:
+	var span := size.y + 1.0
+	var rise := span * 0.38
+	var length := size.x + 0.8
+	var n := maxi(1, int(ceil(length / 4.2)))
+	var seg := length / float(n)
+	for i in n:
+		var x := -length * 0.5 + seg * (float(i) + 0.5)
+		place(parent, "roof_section", Vector3(x, base_y - 0.4, 0.0), PI * 0.5, Vector3(span, rise, seg + 0.06))
+	var gable_piece := "gable"
+	match style:
+		"clap":
+			gable_piece = "cl_gable"
+		"barn":
+			gable_piece = "barn_gable"
+	for gs: float in [-1.0, 1.0]:
+		place(parent, gable_piece, Vector3(gs * (size.x * 0.5 + 0.02), base_y - 0.05, 0.0), gs * PI * 0.5, Vector3(size.y + 0.3, rise * 0.9, 0.35))
