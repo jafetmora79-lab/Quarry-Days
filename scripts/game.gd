@@ -581,14 +581,14 @@ func _build_cabin() -> void:
 	chinked.visible = false
 	chinked.add_to_group("walls_chinked")
 	r.add_child(chinked)
-	HouseKit.place(r, "wall_door", Vector3(0, 0, cz), 0.0, Vector3(cx * 2 + 0.5, CABIN_H, 0.4))
+	HouseKit.place(r, "wall_door", Vector3(0, -0.12, cz), 0.0, Vector3(cx * 2 + 0.5, CABIN_H + 0.12, 0.4))
 	for bx: float in [-1.6, 1.6]:
-		HouseKit.place(plain, "wall_plain", Vector3(bx, 0, -cz), PI, Vector3(3.3, CABIN_H, 0.4))
-		HouseKit.place(chinked, "wall_chinked", Vector3(bx, 0, -cz), PI, Vector3(3.3, CABIN_H, 0.4))
+		HouseKit.place(plain, "wall_plain", Vector3(bx, -0.12, -cz), PI, Vector3(3.3, CABIN_H + 0.12, 0.4))
+		HouseKit.place(chinked, "wall_chinked", Vector3(bx, -0.12, -cz), PI, Vector3(3.3, CABIN_H + 0.12, 0.4))
 	for sx: float in [-1.0, 1.0]:
-		HouseKit.place(r, "wall_shop", Vector3(sx * cx, 0, WIN_SIDE_Z), sx * PI * 0.5, Vector3(2.5, CABIN_H, 0.4))
-		HouseKit.place(plain, "wall_plain", Vector3(sx * cx, 0, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H, 0.4))
-		HouseKit.place(chinked, "wall_chinked", Vector3(sx * cx, 0, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H, 0.4))
+		HouseKit.place(r, "wall_shop", Vector3(sx * cx, -0.12, WIN_SIDE_Z), sx * PI * 0.5, Vector3(2.5, CABIN_H + 0.12, 0.4))
+		HouseKit.place(plain, "wall_plain", Vector3(sx * cx, -0.12, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H + 0.12, 0.4))
+		HouseKit.place(chinked, "wall_chinked", Vector3(sx * cx, -0.12, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H + 0.12, 0.4))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * (cx + 0.08), 0.8, WIN_SIDE_Z), sx * PI * 0.5, Vector3(1.45, 1.1, 0.3))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * WIN_FRONT_X, 0.8, cz + 0.12), 0.0, Vector3(1.15, 1.0, 0.25))      ## the front windows are mounted on the door wall's logs
 	# collision: boxes behind the panels (the door gap stays open)
@@ -601,13 +601,14 @@ func _build_cabin() -> void:
 	for rx: float in [-1.65, 1.65]:
 		HouseKit.place(r, "roof_section", Vector3(rx, CABIN_H - 0.4, 0.0), PI * 0.5, Vector3(cz * 2 + 1.0, 2.1, 3.4))
 	for gs: float in [-1.0, 1.0]:
-		var ge := Kit.gable(r, CABIN_H - 0.05, 0.0, cz + 0.05, 1.75, Color(0.8, 0.7, 0.58))
-		ge.position = Vector3(gs * (cx + 0.02), CABIN_H - 0.05, 0.0)
+		var ge := Kit.gable(r, CABIN_H - 0.4, 0.0, cz + 0.42, 2.1, Color(0.8, 0.7, 0.58))
+		ge.position = Vector3(gs * (cx + 0.02), CABIN_H - 0.4, 0.0)
 		ge.rotation.y = gs * PI * 0.5
 		var gmat := Kit._tex_mat("res://assets/textures/T_log_weathered_pixel.png", Color(0.9, 0.8, 0.7), 0.7)
 		gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		ge.material_override = gmat
-	HouseKit.place(brick, "chimney_brick", Vector3(-2.2, 1.2, -1.7), 0.0, Vector3(0.75, 3.9, 0.75))      ## the old brick chimney (a kit piece)
+	HouseKit.place(brick, "chimney_brick", Vector3(-2.2, CABIN_H - 0.35, -1.7), 0.0, Vector3(0.8, 2.3, 0.8))      ## the brick stack: starts under the roof boards and rises through them
+	Kit.cyl(r, Vector3(-2.2, 1.2 + (CABIN_H - 1.2) * 0.5, -1.7), 0.09, CABIN_H - 1.2, Color(0.16, 0.13, 0.15), Vector3.ZERO, -1.0, 10).set_meta("no_batch", true)      ## the stovepipe from the stove up to it
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
 	smoke.amount = 40
@@ -3149,7 +3150,7 @@ func _apply_furniture() -> void:
 				Kit.sign_text(n, "TIMBERLINE LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
 				for bk in get_tree().get_nodes_in_group("brick_chimney"):
 					(bk as Node3D).visible = false
-				HouseKit.place(n, "chimney", Vector3(-2.2, 1.2, -1.7), 0.0, Vector3(0.95, 3.95, 0.95))       ## the fieldstone chimney replaces the brick one
+				HouseKit.place(n, "chimney", Vector3(-2.2, CABIN_H - 0.35, -1.7), 0.0, Vector3(1.0, 2.4, 1.0))       ## the fieldstone chimney replaces the brick one
 				for li in 9:
 					Kit.glow(n, Vector3(-3.6 + li * 0.9, 2.6, CABIN_HALF.y + 3.05), Vector2(0.16, 0.16))
 

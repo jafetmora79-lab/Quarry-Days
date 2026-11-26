@@ -616,7 +616,7 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	if opts.has("hours"):
 		sign_text(root, "OPEN " + String(opts["hours"]), Vector3(0, 2.55, hz + 0.2), 30)
 	if opts.get("chimney", true) and kit_style != "":
-		HouseKit.place(root, "chimney_brick", Vector3(-hx * 0.6, h - 1.0, -hz * 0.35), 0.0, Vector3(0.8, 3.4, 0.8))
+		HouseKit.chimney(root, size, h)
 	elif opts.get("chimney", true):
 		box(root, Vector3(-hx * 0.6, h + 1.3, -hz * 0.3), Vector3(0.6, 2.4, 0.6), Color(0.5, 0.25, 0.2), false)
 		for k in 4:

@@ -52,7 +52,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	shop.call(42, 52, Vector2(7, 6), 1, "", Color(0.4, 0.45, 0.35), {"wall": "clap"}, Vector2(14, 14), 2)
 	# --- west and east edges
 	shop.call(-86, 0, Vector2(12, 10), 2, "TOOLS & SAWS", Color(0.3, 0.38, 0.5), {"pumps": true, "h": 3.4, "tint": Color(0.42, 0.34, 0.26), "wall": "clap"}, Vector2.ZERO, 0)
-	shop.call(86, 0, Vector2(8, 10), 3, "", Color(0.35, 0.35, 0.4), {"chapel": true, "h": 3.4, "wall": "clap", "door": 2.2}, Vector2(20, 22), 3)
+	shop.call(86, 0, Vector2(8, 10), 3, "", Color(0.35, 0.35, 0.4), {"chapel": true, "h": 3.4, "wall": "chapel", "door": 2.2, "chimney": false}, Vector2(20, 22), 3)
 	# --- homes inside the loop, facing the plaza
 	shop.call(-47, 0, Vector2(8, 8), 2, "", Color(0.45, 0.35, 0.3), {"wall": "log"}, Vector2(14, 16), 2)
 	shop.call(47, 0, Vector2(8, 8), 3, "", Color(0.35, 0.4, 0.5), {"wall": "clap"}, Vector2(14, 16), 3)

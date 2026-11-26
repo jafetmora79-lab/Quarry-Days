@@ -258,6 +258,9 @@ static func build_a_cabin(parent: Node, pos: Vector3, yaw: float = 0.0) -> Node3
 static func wall_run(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, y0: float, height: float, yaw: float) -> void:
 	if length < 0.2 or height < 0.1:
 		return
+	if y0 <= 0.0:                                         ## the bottom row sinks a little into the floor, so no light shows under a wall
+		y0 = -0.12
+		height += 0.12
 	var n := maxi(1, int(ceil(length / 4.5)))
 	var seg := length / float(n)
 	for i in n:
@@ -274,7 +277,7 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	var back_piece := "wall_plain"
 	var front_piece := "wall_plain"
 	match style:
-		"clap":
+		"clap", "chapel":
 			side_piece = "cl_wall_window"
 			back_piece = "cl_wall"
 			front_piece = "cl_wall"
@@ -288,17 +291,21 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	var glazed := style != "barn"
 	if shopfront:
 		front_piece = "wall_plain" if style == "log" else front_piece
-	if style == "clap":
+	if style == "clap" or style == "chapel":
 		side_piece = "cl_wall"
 	var side_wins: Array = [0.0] if (glazed and size.y >= 5.0) else []
+	var side_win: Dictionary = {}
+	if style == "chapel":
+		side_wins = [-2.6, 0.0, 2.6]
+		side_win = {"piece": "chapel_window", "w": 1.1, "y0": 0.6, "y1": 2.7, "size": Vector3(1.3, 2.3, 0.5), "py": 0.5}
 	var front_wins: Array = []
 	if glazed and seg >= 2.4:
 		front_wins = [-seg * 0.25, seg * 0.25] if seg >= 5.5 else [0.0]
-	wall_run(parent, back_piece, Vector3(0, 0, -hz), true, size.x, 0.0, h, PI)
-	wall_open(parent, side_piece, Vector3(-hx, 0, 0), false, size.y, h, -PI * 0.5, side_wins)
-	wall_open(parent, side_piece, Vector3(hx, 0, 0), false, size.y, h, PI * 0.5, side_wins)
-	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5), 0, hz), true, seg, h, 0.0, front_wins)
-	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5, 0, hz), true, seg, h, 0.0, front_wins)
+	wall_run(parent, back_piece, Vector3(0, 0, -hz), true, size.x + 0.4, 0.0, h, PI)
+	wall_open(parent, side_piece, Vector3(-hx, 0, 0), false, size.y, h, -PI * 0.5, side_wins, side_win)
+	wall_open(parent, side_piece, Vector3(hx, 0, 0), false, size.y, h, PI * 0.5, side_wins, side_win)
+	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5 + 0.1), 0, hz), true, seg + 0.2, h, 0.0, front_wins)
+	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5 + 0.1, 0, hz), true, seg + 0.2, h, 0.0, front_wins)
 	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, 2.2, h - 2.2, 0.0)
 	Kit.box(parent, Vector3(0, h * 0.5, -hz), Vector3(size.x, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(-hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
@@ -329,22 +336,30 @@ static func roof(parent: Node, base_y: float, size: Vector2, style: String, fron
 			gable_piece = "cl_gable"
 		"barn":
 			gable_piece = "barn_gable"
+		"chapel":
+			gable_piece = "cl_gable"
 	for gs: float in [-1.0, 1.0]:
-		place(parent, gable_piece, Vector3(gs * (size.x * 0.5 + 0.02), base_y - 0.05, 0.0), gs * PI * 0.5, Vector3(size.y + 0.3, rise * 0.9, 0.35))
+		place(parent, gable_piece, Vector3(gs * (size.x * 0.5 + 0.02), base_y - 0.38, 0.0), gs * PI * 0.5, Vector3(span - 0.12, rise - 0.02, 0.4))
 
 ## A wall run with real window openings (1 m wide, 0.95 to 1.9 m up) at the given offsets along it; each opening holds a kit window with its shutters.
-static func wall_open(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, h: float, yaw: float, wins: Array) -> void:
+static func wall_open(parent: Node, piece: String, pos: Vector3, along_x: bool, length: float, h: float, yaw: float, wins: Array, win: Dictionary = {}) -> void:
 	var dir := Vector3(1, 0, 0) if along_x else Vector3(0, 0, 1)
+	var ow: float = win.get("w", 1.0)
+	var y0: float = win.get("y0", 0.95)
+	var y1: float = win.get("y1", 1.9)
+	var wpiece: String = win.get("piece", "window")
+	var wsize: Vector3 = win.get("size", Vector3(1.9, 1.35, 0.4))
+	var py: float = win.get("py", 0.85)
 	var sorted := wins.duplicate()
 	sorted.sort()
 	var cursor := -length * 0.5
 	for w: float in sorted:
-		var lo := w - 0.5
-		var hi := w + 0.5
+		var lo := w - ow * 0.5
+		var hi := w + ow * 0.5
 		wall_run(parent, piece, pos + dir * ((cursor + lo) * 0.5), along_x, lo - cursor, 0.0, h, yaw)
-		wall_run(parent, piece, pos + dir * w, along_x, 1.0, 0.0, 0.95, yaw)
-		wall_run(parent, piece, pos + dir * w, along_x, 1.0, 1.9, h - 1.9, yaw)
-		place(parent, "window", pos + dir * w + Vector3(0, 0.85, 0), yaw, Vector3(1.9, 1.35, 0.4))
+		wall_run(parent, piece, pos + dir * w, along_x, ow, 0.0, y0, yaw)
+		wall_run(parent, piece, pos + dir * w, along_x, ow, y1, h - y1, yaw)
+		place(parent, wpiece, pos + dir * w + Vector3(0, py, 0), yaw, wsize)
 		cursor = hi
 	wall_run(parent, piece, pos + dir * ((cursor + length * 0.5) * 0.5), along_x, length * 0.5 - cursor, 0.0, h, yaw)
 
@@ -354,11 +369,15 @@ static func chapel_extras(parent: Node, size: Vector2, h: float) -> void:
 	var hz := size.y * 0.5
 	var rise := (size.x + 1.0) * 0.38
 	place(parent, "chapel_steeple", Vector3(0, h + rise - 0.9, hz - 1.6), 0.0, Vector3(0, 4.2, 0))
-	for sx: float in [-1.0, 1.0]:
-		for zz: float in [-2.6, 0.2]:
-			place(parent, "chapel_window", Vector3(sx * (hx + 0.12), 0.6, zz), sx * PI * 0.5, Vector3(1.2, 2.1, 0.4))
 	for row in 4:
 		var z := -hz + 2.0 + float(row) * 1.6
 		for sx: float in [-1.0, 1.0]:
 			place(parent, "pew", Vector3(sx * 1.9, 0.1, z), 0.0, Vector3(2.4, 1.0, 0.7))
 			Kit.box(parent, Vector3(sx * 1.9, 0.5, z), Vector3(2.4, 1.0, 0.6), Color.WHITE, true, false)
+
+## A chimney that makes sense: a brick stack built up against the end wall from the ground, rising past the ridge, with its base sunk into the plinth.
+static func chimney(parent: Node, size: Vector2, h: float, side: float = -1.0) -> void:
+	var rise := (size.y + 1.0) * 0.38
+	var top := h + rise + 0.7
+	place(parent, "chimney_brick", Vector3(side * (size.x * 0.5 + 0.55), -0.1, 0.0), 0.0, Vector3(1.1, top + 0.1, 1.1))
+	Kit.box(parent, Vector3(side * (size.x * 0.5 + 0.55), 0.8, 0.0), Vector3(1.1, 1.6, 1.1), Color.WHITE, true, false)
