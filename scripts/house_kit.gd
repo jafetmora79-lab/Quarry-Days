@@ -132,3 +132,121 @@ static func _furnish(root: Node3D, hx: float, hz: float) -> void:
 		Kit.model_on(root, "res://assets/furniture/FURN_bed.glb", Vector2(hx - 1.2, -hz + 1.6), 0.1, 0.0, 1.95)
 		Kit.model_on(root, "res://assets/furniture/FURN_armchair.glb", Vector2(-0.4, -hz + 1.3), 0.1, 0.35, 1.25)
 
+
+## A shop front from the kit (batch 4 and the shop wall): a storefront-window wall and a door wall side by side, the shop door, a striped awning over the window, a hanging sign, steps and a
+## brick chimney, with plain log walls round the other three sides and a snowy roof. Faces +z. 8 m wide and 6 m deep.
+static func build_shop(parent: Node, pos: Vector3, yaw: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "KitShop"
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var width := 8.0
+	var depth := 6.0
+	var hx := width * 0.5
+	var hz := depth * 0.5
+	var wt := Color(0.46, 0.3, 0.17)
+	Kit.plinth_ring(root, hx, hz)
+	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true)
+	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)
+	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)
+	# the front: two kit wall pieces side by side (collision is one box behind them)
+	place(root, "wall_shop", Vector3(-2.0, 0.0, hz), 0.0, Vector3(4.0, 2.5, 0.4))
+	place(root, "wall_door", Vector3(2.0, 0.0, hz), 0.0, Vector3(4.0, 2.5, 0.4))
+	Kit.box(root, Vector3(-2.0, 1.25, hz), Vector3(4.0, 2.5, 0.3), Color.WHITE, true, false)
+	Kit.box(root, Vector3(2.0 - 1.6, 1.25, hz), Vector3(0.8, 2.5, 0.3), Color.WHITE, true, false)
+	Kit.box(root, Vector3(2.0 + 1.6, 1.25, hz), Vector3(0.8, 2.5, 0.3), Color.WHITE, true, false)
+	place(root, "door_shop", Vector3(2.04, 0.1, hz + 0.1), 0.0, Vector3(0.95, 2.1, 0.25))
+	# the shop window's glass: a pale blue pane
+	var glass := MeshInstance3D.new()
+	var gq := QuadMesh.new()
+	gq.size = Vector2(2.3, 1.15)
+	glass.mesh = gq
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.62, 0.74, 0.82, 0.45)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.roughness = 0.2
+	glass.material_override = gm
+	glass.position = Vector3(-2.0, 1.2, hz + 0.02)
+	root.add_child(glass)
+	place(root, "awning", Vector3(-2.0, 2.0, hz + 0.75), 0.0, Vector3(3.8, 1.0, 1.6))
+	place(root, "sign_board", Vector3(3.85, 2.05, hz + 0.65), PI * 0.5, Vector3(1.3, 0.85, 0.2))
+	place(root, "steps", Vector3(2.04, 0.0, hz + 1.0), 0.0, Vector3(1.8, 0.5, 1.4))
+	place(root, "chimney_brick", Vector3(-hx + 0.8, 2.0, -hz + 0.9), 0.0, Vector3(0.75, 3.4, 0.75))
+	Kit.roof(root, WALL_H, width, depth, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
+	Kit.box(root, Vector3(0, 0.05, 0), Vector3(width - 0.3, 0.1, depth - 0.3), Color(0.58, 0.4, 0.24), true)
+	return root
+
+## The core kit (set A) built into one house, every visible piece a Meshy model: door wall and storefront-window wall in front, chinked log walls round the other sides, roof sections,
+## the kit door, steps, lantern, fence, finished plank floor, furnace and workbench inside. 8 m x 6 m, faces +z.
+static func build_a_cabin(parent: Node, pos: Vector3, yaw: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "KitCabinA"
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var width := 8.0
+	var depth := 6.0
+	var hx := width * 0.5
+	var hz := depth * 0.5
+	Kit.plinth_ring(root, hx, hz)
+	# floor: four finished plank slabs
+	for fx: float in [-2.0, 2.0]:
+		for fz: float in [-1.5, 1.5]:
+			place(root, "floor_finished", Vector3(fx, 0.0, fz), 0.0, Vector3(4.05, 0.2, 3.05))
+	Kit.box(root, Vector3(0, 0.05, 0), Vector3(width - 0.3, 0.1, depth - 0.3), Color(0.5, 0.35, 0.2), true, false)
+	# walls: front = door wall + storefront window wall; back and sides = chinked log walls
+	place(root, "wall_door", Vector3(-2.0, 0.0, hz), 0.0, Vector3(4.0, 2.5, 0.4))
+	place(root, "wall_shop", Vector3(2.0, 0.0, hz), 0.0, Vector3(4.0, 2.5, 0.4))
+	place(root, "wall_chinked", Vector3(-2.0, 0.0, -hz), PI, Vector3(4.0, 2.5, 0.4))
+	place(root, "wall_chinked", Vector3(2.0, 0.0, -hz), PI, Vector3(4.0, 2.5, 0.4))
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.5, 1.5]:
+			place(root, "wall_chinked", Vector3(sx * hx, 0.0, sz), sx * PI * 0.5, Vector3(3.0, 2.5, 0.4))
+	# collision: solid boxes behind the front pieces and the other walls
+	Kit.box(root, Vector3(0, 1.25, -hz), Vector3(width, 2.5, 0.35), Color.WHITE, true, false)
+	Kit.box(root, Vector3(-hx, 1.25, 0), Vector3(0.35, 2.5, depth), Color.WHITE, true, false)
+	Kit.box(root, Vector3(hx, 1.25, 0), Vector3(0.35, 2.5, depth), Color.WHITE, true, false)
+	Kit.box(root, Vector3(2.0, 1.25, hz), Vector3(4.0, 2.5, 0.3), Color.WHITE, true, false)
+	Kit.box(root, Vector3(-3.6, 1.25, hz), Vector3(0.8, 2.5, 0.3), Color.WHITE, true, false)
+	Kit.box(root, Vector3(-0.4, 1.25, hz), Vector3(0.8, 2.5, 0.3), Color.WHITE, true, false)
+	place(root, "door", Vector3(-1.96, 0.1, hz + 0.08), 0.0, Vector3(0.95, 2.1, 0.25))
+	var glass := MeshInstance3D.new()
+	var gq := QuadMesh.new()
+	gq.size = Vector2(2.3, 1.15)
+	glass.mesh = gq
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(1.0, 0.8, 0.5, 0.5)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.roughness = 0.4
+	glass.material_override = gm
+	glass.position = Vector3(2.0, 1.25, hz + 0.02)
+	root.add_child(glass)
+	# roof: two kit roof sections along the ridge
+	for rx: float in [-2.0, 2.0]:
+		place(root, "roof_section", Vector3(rx, WALL_H - 0.45, 0.0), PI * 0.5, Vector3(6.9, 2.6, 4.0))
+	# the gable ends: plank-clad triangles closing the roof
+	for gs: float in [-1.0, 1.0]:
+		var ge := Kit.gable(root, WALL_H - 0.05, 0.0, hz + 0.1, 2.05, Color(0.8, 0.7, 0.58))
+		ge.position = Vector3(gs * (hx + 0.02), WALL_H - 0.05, 0.0)
+		ge.rotation.y = gs * PI * 0.5
+		var gmat := Kit._tex_mat("res://assets/textures/T_log_weathered_pixel.png", Color(0.9, 0.8, 0.7), 0.7)
+		gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		ge.material_override = gmat
+	# exterior bits
+	place(root, "steps", Vector3(-1.96, 0.0, hz + 0.95), 0.0, Vector3(1.9, 0.6, 1.5))
+	place(root, "lantern", Vector3(-0.75, 1.9, hz + 0.25), 0.0, Vector3(0.45, 0.5, 0.5))
+	place(root, "fence", Vector3(-3.4, 0.0, hz + 2.2), 0.0, Vector3(2.4, 1.1, 0.25))
+	place(root, "fence", Vector3(-1.0, 0.0, hz + 2.2), 0.0, Vector3(2.4, 1.1, 0.25))
+	place(root, "string_lights", Vector3(2.0, 2.35, hz + 0.3), 0.0, Vector3(3.6, 0.7, 0.4))
+	# inside: the furnace and the workbench
+	place(root, "furnace", Vector3(-3.0, 0.1, -2.1), 0.0, Vector3(1.5, 1.6, 1.0))
+	place(root, "workbench", Vector3(2.9, 0.1, -2.2), PI, Vector3(1.8, 1.0, 0.8))
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 2.1, 0.3)
+	lamp.light_color = Color(1.0, 0.72, 0.42)
+	lamp.light_energy = 0.8
+	lamp.omni_range = 7.0
+	lamp.shadow_enabled = false
+	root.add_child(lamp)
+	return root
