@@ -30,7 +30,7 @@ def hsv_to_rgb(hsv):
         out[..., 0][m] = r[m]; out[..., 1][m] = g[m]; out[..., 2][m] = b[m]
     return out
 
-for path in sorted(glob.glob(os.path.join(folder, "HK_*_0.png"))):
+for path in sorted(glob.glob(os.path.join(folder, "HK_*_0.png")) + glob.glob(os.path.join(folder, "HK_*_0.jpg"))):
     im = Image.open(path).convert("RGBA")
     a = np.array(im).astype(float) / 255.0
     hsv = rgb_to_hsv(a[..., :3])
@@ -46,5 +46,9 @@ for path in sorted(glob.glob(os.path.join(folder, "HK_*_0.png"))):
     # hue towards 20 degrees, a little
     hsv[..., 0][wood] = hsv[..., 0][wood] * 0.75 + (20.0 / 360.0) * 0.25
     a[..., :3] = np.clip(hsv_to_rgb(hsv), 0, 1)
-    Image.fromarray((a * 255).astype(np.uint8), "RGBA").save(path)
+    out = Image.fromarray((a * 255).astype(np.uint8), "RGBA")
+    if path.lower().endswith(".jpg"):
+        out.convert("RGB").save(path, quality=95)
+    else:
+        out.save(path)
     print("fix ", os.path.basename(path), "sat %.2f -> %.2f" % (mean_s, mean_s * k))
