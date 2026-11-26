@@ -306,13 +306,18 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	wall_open(parent, side_piece, Vector3(hx, 0, 0), false, size.y, h, PI * 0.5, side_wins, side_win)
 	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5 + 0.1), 0, hz), true, seg + 0.2, h, 0.0, front_wins)
 	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5 + 0.1, 0, hz), true, seg + 0.2, h, 0.0, front_wins)
-	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, 2.2, h - 2.2, 0.0)
+	var lintel := 3.5 if style == "barn" else 2.2                     ## a barn's doorway is tall enough for the hay wagon
+	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, lintel, h - lintel, 0.0)
+	if style == "barn":                                     ## the two big sliding doors, pushed open and parked against the front wall either side of the doorway
+		for ds: float in [-1.0, 1.0]:
+			place(parent, "barn_wall", Vector3(ds * (door_w * 0.5 + 0.95), 0.0, hz + 0.3), 0.0, Vector3(1.9, 3.45, 0.2))
+			Kit.box(parent, Vector3(ds * (door_w * 0.5 + 0.95), 3.58, hz + 0.45), Vector3(2.0, 0.1, 0.1), Color(0.18, 0.16, 0.16), false)     ## the track they slide on
 	Kit.box(parent, Vector3(0, h * 0.5, -hz), Vector3(size.x, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(-hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(-(door_w * 0.5 + seg * 0.5), h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(door_w * 0.5 + seg * 0.5, h * 0.5, hz), Vector3(seg, h, 0.35), Color.WHITE, true, false)
-	Kit.box(parent, Vector3(0, 2.2 + (h - 2.2) * 0.5, hz), Vector3(door_w, h - 2.2, 0.35), Color.WHITE, true, false)
+	Kit.box(parent, Vector3(0, lintel + (h - lintel) * 0.5, hz), Vector3(door_w, h - lintel, 0.35), Color.WHITE, true, false)
 
 ## A kit roof over a walk-in building: roof sections tiled along the ridge (which runs along x), and a kit gable closing each end (`style` picks the gable: log, clapboard or barn).
 static func roof(parent: Node, base_y: float, size: Vector2, style: String, front_gable: bool = false) -> void:
@@ -325,6 +330,20 @@ static func roof(parent: Node, base_y: float, size: Vector2, style: String, fron
 	var span := size.y + 1.0
 	var rise := span * 0.38
 	var length := size.x + 0.8
+	if style == "barn":
+		var hs := span * 0.5
+		var th := atan2(rise, hs)
+		var slope := sqrt(hs * hs + rise * rise) + 0.1
+		for s: float in [-1.0, 1.0]:
+			var pv := Node3D.new()
+			pv.position = Vector3(0, base_y - 0.4 + rise * 0.5, s * hs * 0.5)
+			pv.rotation.x = s * th
+			parent.add_child(pv)
+			place(pv, "barn_roof", Vector3.ZERO, 0.0, Vector3(length, 0.4, slope))
+		Kit.box(parent, Vector3(0, base_y - 0.4 + rise, 0.0), Vector3(length, 0.18, 0.5), Color(0.3, 0.2, 0.13), false)
+		for gs2: float in [-1.0, 1.0]:
+			place(parent, "barn_gable", Vector3(gs2 * (size.x * 0.5 + 0.02), base_y - 0.38, 0.0), gs2 * PI * 0.5, Vector3(span - 0.12, rise - 0.02, 0.4))
+		return
 	var n := maxi(1, int(ceil(length / 4.2)))
 	var seg := length / float(n)
 	for i in n:
