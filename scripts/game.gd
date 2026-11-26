@@ -1528,10 +1528,12 @@ func _update_near_trees(force: bool = false) -> void:
 ## Small things on the ground: bushes, ferns, grass, stones, old stumps and fallen logs, drawn as MultiMeshes (they fade out with distance).
 func _build_scatter() -> void:
 	var specs := [
-		["res://assets/nature/BUSH_evergreen.glb", 150, 0.9, 1.6],
-		["res://assets/nature/BUSH_berry.glb", 60, 0.9, 1.4],
-		["res://assets/nature/BUSH_twig.glb", 110, 0.9, 1.5],
-		["res://assets/nature/BUSH_juniper.glb", 100, 0.9, 1.6],
+		## the Meshy plants (PL_*): the two numbers are the height in metres, not a scale
+		["res://assets/nature/PL_evergreen.glb", 130, 0.9, 1.4],
+		["res://assets/nature/PL_berry.glb", 45, 1.0, 1.3],                 ## pickable: each one its own node (see _add_berry_bush)
+		["res://assets/nature/PL_twig.glb", 110, 1.0, 1.6],
+		["res://assets/nature/PL_juniper.glb", 100, 0.55, 0.85],
+		["res://assets/nature/PL_snowbush.glb", 90, 0.8, 1.2],
 		["res://assets/world/WLD_QD_fern.glb", 250, 0.9, 1.4],
 		["res://assets/world/WLD_QD_grass.glb", 500, 0.9, 1.5],
 		["res://assets/nature/ROCK_a.glb", 100, 0.7, 2.0],
@@ -1543,9 +1545,13 @@ func _build_scatter() -> void:
 	]
 	var limit := WORLD * 0.5 - 20.0
 	for spec: Array in specs:
-		var mesh := Kit.merged_mesh(spec[0])
-		if mesh == null:
+		var path := String(spec[0])
+		var berry := path.ends_with("PL_berry.glb")
+		var mesh: Mesh = null if berry else Kit.merged_mesh(path)
+		if mesh == null and not berry:
 			continue
+		var plant := path.contains("/PL_")
+		var box := mesh.get_aabb() if mesh != null else AABB()
 		var count: int = spec[1]
 		var xs: Array[Transform3D] = []
 		var tries := 0
@@ -1560,8 +1566,18 @@ func _build_scatter() -> void:
 			if h > 120.0:
 				continue
 			var sc := rng.randf_range(float(spec[2]), float(spec[3]))
-			xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, h - 0.05, z)))
-		_add_tiled_multimesh(mesh, xs, 130.0, _nature_mat() if String(spec[0]).contains("/nature/") else null)
+			if berry:
+				_add_berry_bush(Vector3(x, h - 0.05, z), rng.randf() * TAU, sc)
+				xs.append(Transform3D())
+				continue
+			var lift := 0.0
+			if plant:                                              ## height in metres -> scale, standing on its lowest point
+				sc /= maxf(box.size.y, 0.01)
+				lift = -box.position.y * sc
+			xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, h - 0.05 + lift, z)))
+		if berry:
+			continue
+		_add_tiled_multimesh(mesh, xs, 130.0, _nature_mat() if path.contains("/nature/") and not plant else null)
 
 ## Adds instances of `mesh` as MultiMeshes in tiles of `tile` metres, each visible only within `range_end` metres of its own middle. (One MultiMesh for the whole map has its middle in
 ## the middle of the map, so a visibility range on it would hide everything whenever you are far from the centre.)
@@ -1712,6 +1728,84 @@ func _build_forest_floor() -> void:
 		pmat.metallic_specular = 0.0
 		_add_tiled_multimesh(pm, patches, 60.0, pmat, false)
 		forest_floor_counts["snow_patches"] = patches.size()
+
+## ---- berry bushes: walk up, press E, eat a handful (a little hunger back). The berries are gone until they grow back BERRY_REGROW_DAYS later.
+const BERRY_HUNGER := 6.0
+const BERRY_REGROW_DAYS := 3
+var berry_bushes: Array[StaticBody3D] = []
+var _plant_meshes := {}
+
+## The merged mesh of a plant model, loaded once.
+func _plant_mesh(path: String) -> Mesh:
+	if not _plant_meshes.has(path):
+		_plant_meshes[path] = Kit.merged_mesh(path)
+	return _plant_meshes[path]
+
+func _plant_box(path: String) -> AABB:
+	var m := _plant_mesh(path)
+	return m.get_aabb() if m != null else AABB(Vector3.ZERO, Vector3.ONE)
+
+## One berry bush `height` metres tall: the full bush and the picked one (same model with the berries cut out), and a solid body you aim at.
+func _add_berry_bush(at: Vector3, yaw: float, height: float) -> void:
+	var full := _plant_mesh("res://assets/nature/PL_berry.glb")
+	var bare := _plant_mesh("res://assets/nature/PL_berry_picked.glb")
+	if full == null:
+		return
+	var box := full.get_aabb()
+	var sc := height / maxf(box.size.y, 0.01)
+	var body := StaticBody3D.new()
+	body.position = at
+	body.rotation.y = yaw
+	body.add_to_group("berry_bush")
+	body.add_to_group("decor_solid")
+	body.set_meta("picked_at", -1.0)
+	for pair: Array in [["Full", full], ["Picked", bare]]:
+		if pair[1] == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.name = pair[0]
+		mi.mesh = pair[1]
+		mi.scale = Vector3(sc, sc, sc)
+		mi.position = Vector3(-(box.position.x + box.size.x * 0.5) * sc, -box.position.y * sc, -(box.position.z + box.size.z * 0.5) * sc)
+		mi.visibility_range_end = 140.0
+		mi.visible = pair[0] == "Full"
+		body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = maxf(minf(box.size.x, box.size.z) * 0.5 * sc * 0.7, 0.3)
+	sh.height = height
+	cs.shape = sh
+	cs.position.y = height * 0.5
+	body.add_child(cs)
+	add_child(body)
+	berry_bushes.append(body)
+
+func berries_on(b: Node) -> bool:
+	return float(b.get_meta("picked_at", -1.0)) < 0.0
+
+func _set_berries(b: Node, on: bool, picked_at: float = -1.0) -> void:
+	b.set_meta("picked_at", -1.0 if on else picked_at)
+	var f := b.get_node_or_null("Full")
+	var p := b.get_node_or_null("Picked")
+	if f != null:
+		f.visible = on
+	if p != null:
+		p.visible = not on
+
+## Called with the tree regrowth: picked bushes fruit again after a few days.
+func _check_berries() -> void:
+	for b in berry_bushes:
+		if not berries_on(b) and s.minutes - float(b.get_meta("picked_at")) >= BERRY_REGROW_DAYS * 1440.0:
+			_set_berries(b, true)
+
+func pick_berries(b: Node) -> String:
+	if not berries_on(b):
+		hud.say("Already picked. The berries will come back in a few days.")
+		return "bare"
+	s.eat(BERRY_HUNGER)
+	_set_berries(b, false, s.minutes)
+	hud.say("A handful of winterberries. Tart, but it takes the edge off.")
+	return "berries"
 
 ## An invisible solid cylinder, so a rock, bush or small tree cannot be walked through (the thing itself is drawn by a MultiMesh).
 func _solid_post(at: Vector3, radius: float, height: float) -> void:
@@ -2118,7 +2212,8 @@ func _build_road_details() -> void:
 ## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
 func _build_town_vegetation() -> void:
 	var specs := {
-		"bush": ["res://assets/nature/BUSH_evergreen.glb", 1.0, 1.7],
+		"bush": ["res://assets/nature/PL_evergreen.glb", 0.9, 1.3],        ## PL_ plants: height in metres
+		"snowbush": ["res://assets/nature/PL_snowbush.glb", 0.8, 1.1],
 		"fern": ["res://assets/world/WLD_QD_fern.glb", 1.3, 1.9],
 		"grass": ["res://assets/world/WLD_QD_grass.glb", 1.2, 1.8],
 		"mossy": ["res://assets/nature/ROCK_b.glb", 1.0, 2.2],
@@ -2132,7 +2227,7 @@ func _build_town_vegetation() -> void:
 		lists[k] = []
 	lists["spruce"] = []
 	lists["snag"] = []
-	var kinds := ["bush", "bush", "fern", "grass", "grass", "mossy", "stone", "stump", "stump", "spruce", "spruce", "log", "snag"]
+	var kinds := ["bush", "snowbush", "berry", "fern", "grass", "grass", "mossy", "stone", "stump", "stump", "spruce", "spruce", "log", "snag"]
 	var pts: Array[Vector2] = []
 	for fp in footprints:
 		for k in 14:
@@ -2158,10 +2253,17 @@ func _build_town_vegetation() -> void:
 		elif kind == "snag":
 			var sc2 := rng.randf_range(0.35, 0.6)
 			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc2, sc2, sc2)), Vector3(q.x, y, q.y)))
+		elif kind == "berry":
+			_add_berry_bush(Vector3(q.x, y - 0.03, q.y), yaw, rng.randf_range(1.0, 1.25))
 		else:
 			var sp: Array = specs[kind]
 			var sc3 := rng.randf_range(float(sp[1]), float(sp[2]))
-			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc3, sc3, sc3)), Vector3(q.x, y - 0.03, q.y)))
+			var lift := 0.0
+			if String(sp[0]).contains("/PL_"):
+				var pbox := _plant_box(String(sp[0]))
+				sc3 /= maxf(pbox.size.y, 0.01)
+				lift = -pbox.position.y * sc3
+			(lists[kind] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc3, sc3, sc3)), Vector3(q.x, y - 0.03 + lift, q.y)))
 	for kind: String in lists:
 		var xs: Array = lists[kind]
 		if xs.is_empty():
@@ -2176,14 +2278,14 @@ func _build_town_vegetation() -> void:
 			material = tree_mat
 		else:
 			mesh = Kit.merged_mesh(String((specs[kind] as Array)[0]))
-			if String((specs[kind] as Array)[0]).contains("/nature/"):
+			if String((specs[kind] as Array)[0]).contains("/nature/") and not String((specs[kind] as Array)[0]).contains("/PL_"):
 				material = _nature_mat()
 		if mesh == null:
 			continue
 		if kind in ["spruce", "snag"]:
 			for xf: Transform3D in xs:
 				_solid_post(xf.origin, 0.45, 3.0)                      ## a small tree: you walk round its trunk
-		elif kind in ["bush", "mossy", "stone", "stump", "log"]:
+		elif kind in ["bush", "snowbush", "mossy", "stone", "stump", "log"]:
 			var box_k := mesh.get_aabb()
 			for xf2: Transform3D in xs:
 				var sk := xf2.basis.get_scale().x
@@ -2206,6 +2308,7 @@ func _build_town_vegetation() -> void:
 ## Gives trees close to the player a collider (so the crosshair can hit them) and drops the ones left behind.
 func _refresh_trees() -> void:
 	_check_regrowth()
+	_check_berries()
 	_update_near_trees()
 	var p := player.global_position
 	var p2 := Vector2(p.x, p.z)
@@ -2688,6 +2791,8 @@ func prompt_for(o: Object) -> String:
 		return "E: sleep until morning"
 	if o.is_in_group("food"):
 		return "E: eat canned beans (%d left)" % cans if cans > 0 else "The crate is empty"
+	if o.is_in_group("berry_bush"):
+		return "E: pick berries" if berries_on(o) else "Picked clean. The berries grow back in a few days."
 	return ""
 
 ## Step one of shovelling: the blade bites into the snow and comes up loaded. (The shovel shows a heap; a second swing throws it.)
@@ -2816,6 +2921,8 @@ func apply_interact(o: Object) -> String:
 	if o.is_in_group("counter"):
 		open_shop(String(o.get_meta("shop")))
 		return "shop"
+	if o.is_in_group("berry_bush"):
+		return pick_berries(o)
 	if o.is_in_group("block"):
 		if block_loaded:
 			hud.say("Swing the axe to split it.")
@@ -3307,6 +3414,14 @@ func autosave() -> void:
 	if not fresh:
 		save_game()
 
+## Picked berry bushes: index -> the game minute they were picked.
+func berries_save() -> Dictionary:
+	var out := {}
+	for i in berry_bushes.size():
+		if not berries_on(berry_bushes[i]):
+			out[str(i)] = float(berry_bushes[i].get_meta("picked_at"))
+	return out
+
 func save_game() -> bool:
 	var felled: Array = []
 	for i in tree_alive.size():
@@ -3326,6 +3441,7 @@ func save_game() -> bool:
 		"felled_at": felled_at_save(),
 		"furniture": furn_pos,
 		"bunker": bunker.to_dict(),
+		"berries": berries_save(),
 		"truck": {"x": truck.global_position.x, "y": truck.global_position.y, "z": truck.global_position.z, "yaw": truck.rotation.y, "fuel": truck.fuel, "bed": truck.bed_logs},
 	}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
@@ -3356,6 +3472,10 @@ func load_game() -> bool:
 	cans = int(d.get("cans", cans))
 	logs_carried = int(d.get("logs", 0))
 	firewood = int(d.get("firewood", 0))
+	for k in (d.get("berries", {}) as Dictionary):
+		var bi := int(k)
+		if bi >= 0 and bi < berry_bushes.size():
+			_set_berries(berry_bushes[bi], false, float(d["berries"][k]))
 	for v in d.get("felled", []):
 		var i := int(v)
 		if i >= 0 and i < tree_alive.size() and tree_alive[i] == 1:

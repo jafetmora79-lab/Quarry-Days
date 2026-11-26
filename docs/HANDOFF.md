@@ -30,6 +30,7 @@ godot --headless --import
 TIMBERLINE_FRESH=1 godot --headless --fixed-fps 60 -s tests/test_prototype.gd     # 333 checks, 0 failures at last run (takes ~1.5 min)
 godot --headless --fixed-fps 60 -s tests/test_review_mode.gd                       # F2 review mode
 godot --headless --fixed-fps 60 -s tests/test_doors.gd                             # walks a capsule out of/into every kind of town building
+godot --headless --fixed-fps 60 -s tests/test_berries.gd                           # berry picking, regrowth, save
 ```
 After adding or renaming a `class_name` script, run `godot --headless --import` once so the global class cache refreshes. Ambient light energy must stay 0.4-0.55 (a test checks it).
 
@@ -64,8 +65,12 @@ python -I tools/review_notes.py wontfix 7 "why"
 ```
 To look at a note, view its screenshot and use `mh_shots\note_view.gd` with the note's `player.position` and `target.hit_position` (world coordinates). Always mark notes done only after checking.
 
-## Status (2026-11-26)
-Latest game code commit: `090784e`; the published zip includes it. Tests passed at that commit (333 checks, review mode, doors). Open review notes: **6, 7, 8, 13** (details in "Notes" at the bottom). Next step: get plant concept images from the user, and fix the road snow corners (note 8).
+## Status (2026-11-26, later)
+All 14 batch-1/2 review notes are closed. Tests: test_prototype (333 checks), test_review_mode, test_doors, test_berries all pass.
+- Note 8 (road snowbanks): the bank triangles were wound the wrong way (Godot front faces are clockwise), so every heap was drawn as back faces lit from below = dark slab. Fixed in `_build_road_details` / `_build_town_streets`; banks also taper at run ends and stop before other roads.
+- Notes 6, 7, 13 (plants): new Meshy plants `assets/nature/PL_{evergreen,juniper,berry,twig,snowbush}.glb` (meshy-t2.5, 8000 polys, textures limited to 256 in `tools/import_limits.txt`). In the scatter / town specs the two numbers for PL_ entries are the height in metres. The old BUSH_* models are deleted. The "completely white" things were the WLD_QD_* stump/log/fern/grass/field-stone models: they have no textures or vertex colours, so `Kit.tint_named` colours each part by its material name (Bark, Moss, Fern...).
+- Berry bushes (user request): each one is a `StaticBody3D` in group `berry_bush` with child meshes `Full` and `Picked` (`PL_berry_picked.glb` = berry faces removed by `tools/dev/berries_out.py` in Blender). E eats a handful (+6 hunger, `BERRY_HUNGER`), they regrow after `BERRY_REGROW_DAYS` = 3 days, picked state saved under `"berries"`. 45 in the forest plus some in town.
+Next: more plant variety if wanted (grass, cattails, ferns as Meshy models), then the other open issues below.
 `assets/house_kit/HK_hay_0.jpg` shows as modified in the original worktree: re-runs of the texture normaliser keep nudging it; it is not a code change.
 
 ## Publishing the zip
@@ -82,8 +87,6 @@ copy zip in, git add, commit, git push origin HEAD:game-zip   # plain push, neve
 `build/Timberline/` also holds `Timberline.exe` and `HOW_TO_PLAY.txt`.
 
 ## Open / known issues
-- Plants: the user dislikes the current bushes/shrubs/dead plants and wants new graphics (notes 6, 7, 13). They show as white snow blocks and green polygons (see `_build_town_vegetation`, the forest floor and `assets/nature`). Ask the user for ChatGPT concept images of bushes, shrubs and small plants, then convert with Meshy and replace the procedural ones (search `scripts/game.gd` for bush / vegetation).
-- Road snow corners look bad (note 8): the snowbank wedges along the road are a dark angular slab at corners (`_bank_mat`, road banks in `game.gd`).
 - Painted-on windows remain on `wall_shop`, `wall_door`, `cl_wall_window`, `barn_wall`, `cl_gable` pieces (cannot be made see-through without remodelling); real kit windows are used in all town buildings. Window glass in the cabin is see-through too.
 - Barn walls show a strong vertical stripe pattern up close (texture).
 - Chapel/barn/clapboard door pieces: clapboard door wall has a leftover white wedge and the plain clapboard wall is a block, so `cl_wall_door` is unused.

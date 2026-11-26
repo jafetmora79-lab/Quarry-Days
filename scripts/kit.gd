@@ -115,7 +115,36 @@ static func model(parent: Node, path: String, pos: Vector3, yaw: float = 0.0, sc
 	parent.add_child(n)
 	if path.contains("/furniture/") or path.contains("/tools/"):
 		pixelate_node(n, 256)                         ## the same crisp low-resolution look as everything else
+	if path.contains("/world/WLD_QD_"):
+		for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh != null:
+				for si in mi.mesh.get_surface_count():
+					mi.set_surface_override_material(si, tint_named(mi.mesh.surface_get_material(si)))
 	return n
+
+## The WLD_QD_* models (stump, log, fern, grass, field stone) came without textures or vertex colours: every part was plain white. Their parts are named, so each name
+## gets its colour here.
+const PART_COLOURS := {
+	"Bark": Color(0.36, 0.24, 0.15), "Fur": Color(0.58, 0.42, 0.26), "FurLight": Color(0.74, 0.58, 0.38), "Moss": Color(0.34, 0.42, 0.21),
+	"Fern": Color(0.24, 0.4, 0.18), "Grass": Color(0.66, 0.58, 0.34), "Leaf": Color(0.38, 0.45, 0.22),
+	"FieldStoneA": Color(0.5, 0.5, 0.52), "FieldStoneB": Color(0.42, 0.42, 0.45), "FieldStoneC": Color(0.58, 0.57, 0.55), "FieldStoneMoss": Color(0.37, 0.43, 0.28),
+}
+static var _tint_cache := {}
+
+static func tint_named(mat: Material) -> Material:
+	if not (mat is StandardMaterial3D) or not PART_COLOURS.has(mat.resource_name):
+		return mat
+	var sm := mat as StandardMaterial3D
+	if sm.albedo_texture != null:
+		return mat
+	if not _tint_cache.has(mat.resource_name):
+		var t := sm.duplicate() as StandardMaterial3D
+		t.albedo_color = PART_COLOURS[mat.resource_name]
+		t.vertex_color_use_as_albedo = false
+		t.roughness = 1.0
+		t.metallic_specular = 0.0
+		_tint_cache[mat.resource_name] = t
+	return _tint_cache[mat.resource_name]
 
 ## The game's texture standard: crisp, low-resolution pixels. Returns a matte copy of `mat` whose albedo texture is reduced to `size` x `size` (Lanczos, so the colours are right)
 ## and sampled without smoothing (nearest, with mipmaps so distant surfaces do not shimmer). No gloss, no metal, no specular: everything is matte.
@@ -268,7 +297,7 @@ static func _merge_into(n: Node, parent_xf: Transform3D, out: ArrayMesh) -> void
 				arr[Mesh.ARRAY_NORMAL] = norms
 			arr[Mesh.ARRAY_TANGENT] = null
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-			out.surface_set_material(out.get_surface_count() - 1, m.surface_get_material(si))
+			out.surface_set_material(out.get_surface_count() - 1, tint_named(m.surface_get_material(si)))
 	for c in n.get_children():
 		_merge_into(c, xf, out)
 

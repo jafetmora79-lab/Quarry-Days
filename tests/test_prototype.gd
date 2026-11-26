@@ -889,7 +889,7 @@ func run() -> void:
 			clear_homes = false
 	ok(clear_homes, "no home stands on a road or in the cabin yard")
 	# --- rocks, shrubs and the road's details
-	ok(ResourceLoader.exists("res://assets/nature/ROCK_a.glb") and ResourceLoader.exists("res://assets/nature/BUSH_berry.glb"), "the painted rocks and shrubs are there")
+	ok(ResourceLoader.exists("res://assets/nature/ROCK_a.glb") and ResourceLoader.exists("res://assets/nature/PL_berry.glb"), "the painted rocks and shrubs are there")
 	var banks := g.get_node_or_null("SnowBanks") as MeshInstance3D
 	ok(banks != null and banks.mesh != null and banks.mesh.get_surface_count() > 0, "the cabin road has snow banks along its edges")
 	var tbanks := g.get_node_or_null("TownBanks") as MeshInstance3D
