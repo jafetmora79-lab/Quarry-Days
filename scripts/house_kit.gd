@@ -400,3 +400,42 @@ static func chimney(parent: Node, size: Vector2, h: float, side: float = -1.0) -
 	var top := h + rise + 0.7
 	place(parent, "chimney_brick", Vector3(side * (size.x * 0.5 + 0.55), -0.1, 0.0), 0.0, Vector3(1.1, top + 0.1, 1.1))
 	Kit.box(parent, Vector3(side * (size.x * 0.5 + 0.55), 0.8, 0.0), Vector3(1.1, 1.6, 1.1), Color.WHITE, true, false)
+
+## The floor, foundation and doorway of a walk-in building: kit floor slabs across the whole inside (the worn ones in a barn), a low stone foundation round the walls and under the front, a stone
+## threshold, a timber doorway frame and the door itself swung open against the inside of the front wall (so you can walk straight in, with no hole left round the frame).
+static func floor_and_door(parent: Node, size: Vector2, h: float, door_w: float, style: String, shopfront: bool) -> void:
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var fpiece := "floor_worn" if style == "barn" else "floor_finished"
+	var nx := maxi(1, int(ceil(size.x / 4.0)))
+	var nz := maxi(1, int(ceil(size.y / 4.0)))
+	var sx := size.x / float(nx)
+	var sz := size.y / float(nz)
+	for ix in nx:
+		for iz in nz:
+			place(parent, fpiece, Vector3(-hx + sx * (float(ix) + 0.5), 0.0, -hz + sz * (float(iz) + 0.5)), 0.0, Vector3(sx + 0.04, 0.1, sz + 0.04))
+	# the stone foundation, with the doorway left clear
+	var stone := Color(0.4, 0.39, 0.38)
+	var fseg := (size.x - door_w) * 0.5
+	Kit.plinth(parent, Vector3(0, 0.15, -hz - 0.1), Vector3(size.x + 0.4, 0.3, 0.3))
+	Kit.plinth(parent, Vector3(-hx - 0.1, 0.15, 0), Vector3(0.3, 0.3, size.y + 0.4))
+	Kit.plinth(parent, Vector3(hx + 0.1, 0.15, 0), Vector3(0.3, 0.3, size.y + 0.4))
+	Kit.plinth(parent, Vector3(-(door_w * 0.5 + fseg * 0.5 + 0.1), 0.15, hz + 0.1), Vector3(fseg + 0.2, 0.3, 0.3))
+	Kit.plinth(parent, Vector3(door_w * 0.5 + fseg * 0.5 + 0.1, 0.15, hz + 0.1), Vector3(fseg + 0.2, 0.3, 0.3))
+	Kit.box(parent, Vector3(0, 0.07, hz + 0.45), Vector3(door_w + 0.5, 0.14, 0.9), stone, false)
+	# the doorway frame
+	var trim := Color(0.32, 0.22, 0.14)
+	var top := 2.2 if style != "barn" else 3.5
+	if style == "chapel":
+		top = 2.7
+	for ds: float in [-1.0, 1.0]:
+		Kit.box(parent, Vector3(ds * (door_w * 0.5 + 0.06), top * 0.5, hz), Vector3(0.14, top, 0.5), trim, false)
+	Kit.box(parent, Vector3(0, top - 0.04, hz), Vector3(door_w + 0.34, 0.16, 0.5), trim, false)
+	if style == "barn":
+		return
+	if style == "chapel":
+		for ds2: float in [-1.0, 1.0]:
+			place(parent, "chapel_door", Vector3(ds2 * (door_w * 0.5 - 0.04), 0.0, hz - 0.55), ds2 * PI * 0.5, Vector3(1.1, 2.6, 0.12))
+		return
+	var dp := "door_shop" if shopfront else "door"
+	place(parent, dp, Vector3(-door_w * 0.5 + 0.1, 0.1, hz - 0.62), PI * 0.5, Vector3(1.05, 2.1, 0.12))

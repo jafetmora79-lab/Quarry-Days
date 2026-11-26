@@ -590,10 +590,11 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	var hz := size.y * 0.5
 	var h: float = opts.get("h", 3.0)
 	var wall_tint: Color = opts.get("tint", Color(0.46, 0.3, 0.17))
-	box(root, Vector3(0, 0.05, 0), Vector3(size.x + 0.4, 0.1, size.y + 0.4), Color(0.3, 0.2, 0.12))
 	var kit_style: String = opts.get("wall", "")
+	box(root, Vector3(0, 0.05, 0), Vector3(size.x + 0.4, 0.1, size.y + 0.4), Color(0.3, 0.2, 0.12), true, kit_style == "")
 	if kit_style != "":
-		var door_kit: float = opts.get("door", 1.6)
+		var door_kit: float = opts.get("door", 1.3)
+		HouseKit.floor_and_door(root, size, h, door_kit, kit_style, opts.has("shop") or opts.has("awning"))
 		HouseKit.walls(root, size, h, door_kit, kit_style, opts.has("shop") or opts.has("awning"))
 	else:
 		log_wall(root, Vector3(0, 0, -hz), size.x, true, h, 0.0, true, wall_tint)
