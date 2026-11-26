@@ -46,7 +46,8 @@ static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Ve
 	Kit.grade_node(model, 0.8, 0.88)                  ## the painted reds and oranges sit in the game's muted palette
 	return holder
 
-static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7.0, depth: float = 6.0) -> Node3D:
+## `enterable`: a real doorway you can walk through into a furnished room; false gives the closed shell with the kit's panelled door on the front.
+static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7.0, depth: float = 6.0, enterable: bool = true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "KitHouse"
 	root.position = pos
@@ -59,7 +60,18 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	var stone := Color(0.4, 0.39, 0.38)
 	Kit.box(root, Vector3(0, 0.12, 0), Vector3(width + 0.5, 0.24, depth + 0.5), stone, false)
 	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true)
-	Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true)
+	if enterable:
+		var door_w := 1.3
+		var seg := (width - door_w) * 0.5
+		Kit.log_wall(root, Vector3(-(door_w * 0.5 + seg * 0.5), 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true)
+		Kit.log_wall(root, Vector3(door_w * 0.5 + seg * 0.5, 0.0, hz), seg, true, WALL_H, 0.0, true, wt, true)
+		Kit.log_wall(root, Vector3(0, 0.0, hz), door_w, true, WALL_H, 2.2, false, wt, true)
+		var trim := Color(0.3, 0.2, 0.13)
+		Kit.box(root, Vector3(-door_w * 0.5 - 0.05, 1.1, hz + 0.16), Vector3(0.12, 2.2, 0.14), trim, false)
+		Kit.box(root, Vector3(door_w * 0.5 + 0.05, 1.1, hz + 0.16), Vector3(0.12, 2.2, 0.14), trim, false)
+		Kit.box(root, Vector3(0, 2.26, hz + 0.16), Vector3(door_w + 0.3, 0.14, 0.14), trim, false)
+	else:
+		Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true)
 	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)      ## the side walls' logs sit half a row higher, so at every corner the round ends of the two walls interlock and show on both faces
 	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)
 	# the roof: pitched slabs with shingles under pixel snow, ridge along x
@@ -67,7 +79,8 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	var rise := tan(deg_to_rad(24.0)) * (hz + 0.5)
 	Kit.box(root, Vector3(0, WALL_H + rise + 0.2, 0), Vector3(width + 1.0, 0.14, 0.2), Color(0.24, 0.18, 0.13), false)
 	# front: the door in the middle, a window on each side, all standing proud of the logs
-	place(root, "door", Vector3(0, 0.1, hz + 0.12), 0.0, Vector3(1.25, 2.2, 0.5))
+	if not enterable:
+		place(root, "door", Vector3(0, 0.1, hz + 0.12), 0.0, Vector3(1.25, 2.2, 0.5))
 	for wx: float in [-1.0, 1.0]:
 		place(root, "window", Vector3(wx * (hx * 0.62), 1.0, hz + 0.1), 0.0, Vector3(1.9, 1.35, 0.35))
 	# the sides and the back each get a window
@@ -79,8 +92,27 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	place(root, "porch", Vector3(0, 0.0, hz + 1.7), 0.0, Vector3(porch_w, 2.6, 3.3))
 	var pb := Kit.box(root, Vector3(0, 0.15, hz + 1.7), Vector3(porch_w - 0.4, 0.3, 2.2), Color.WHITE, true, false)
 	pb.name = "PorchDeck"
+	if enterable:
+		_furnish(root, hx, hz)
 	# the chimney on the back slope, through the roof
 	place(root, "chimney", Vector3(-hx + 0.9, 2.0, -hz + 0.7), 0.0, Vector3(0.95, 2.7, 0.95))
 	var cb := Kit.box(root, Vector3(-hx + 0.9, 3.0, -hz + 0.7), Vector3(0.95, 2.0, 0.95), Color.WHITE, true, false)
 	cb.name = "ChimneyCollider"
 	return root
+
+## The room: plank floor, a warm lamp, beams, a stove under the chimney, a bed and an armchair (the same furniture as the starting cabin).
+static func _furnish(root: Node3D, hx: float, hz: float) -> void:
+	Kit.box(root, Vector3(0, 0.05, 0), Vector3(hx * 2.0 - 0.3, 0.1, hz * 2.0 - 0.3), Color(0.34, 0.23, 0.14), true)
+	for bz: float in [-hz * 0.45, hz * 0.45]:
+		Kit.box(root, Vector3(0, WALL_H - 0.12, bz), Vector3(hx * 2.0 - 0.3, 0.2, 0.22), Color(0.26, 0.18, 0.12), false)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 2.1, 0.3)
+	lamp.light_color = Color(1.0, 0.72, 0.42)
+	lamp.light_energy = 0.8
+	lamp.omni_range = 7.0
+	lamp.shadow_enabled = false
+	root.add_child(lamp)
+	if ResourceLoader.exists("res://assets/furniture/FURN_stove.glb"):
+		Kit.model_on(root, "res://assets/furniture/FURN_stove.glb", Vector2(-hx + 1.1, -hz + 1.0), 0.1, 0.0, 1.45)
+		Kit.model_on(root, "res://assets/furniture/FURN_bed.glb", Vector2(hx - 1.2, -hz + 1.6), 0.1, 0.0, 1.95)
+		Kit.model_on(root, "res://assets/furniture/FURN_armchair.glb", Vector2(-0.4, -hz + 1.3), 0.1, 0.35, 1.25)
