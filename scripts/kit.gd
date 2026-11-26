@@ -633,8 +633,8 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 	if opts.get("pumps", false):
 		box(root, Vector3(0, 0.04, hz + 3.2), Vector3(size.x, 0.08, 5.5), Color(0.5, 0.5, 0.52), false)
 		for sx in [-1.2, 1.2]:
-			box(root, Vector3(sx, 0.75, hz + 3.6), Vector3(0.55, 1.5, 0.45), Color(0.7, 0.15, 0.12))
-			box(root, Vector3(sx, 1.55, hz + 3.6), Vector3(0.6, 0.12, 0.5), Color(0.95, 0.9, 0.85), false)
+			HouseKit.place(root, "gas_pump", Vector3(sx, 0.0, hz + 3.6), 0.0, Vector3(1.1, 2.5, 0.65))
+			box(root, Vector3(sx, 0.75, hz + 3.6), Vector3(0.7, 1.5, 0.55), Color.WHITE, true, false)
 	return root
 
 static var _icicle_mesh: CylinderMesh

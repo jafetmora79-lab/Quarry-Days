@@ -61,8 +61,8 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	# --- the farm in the north east
 	var barn := _at(t, 106, -66, h)
 	Kit.building(root, barn, Vector2(14, 10), 0.0, "", Color(0.45, 0.18, 0.14), {"h": 4.6, "tint": Color(0.5, 0.2, 0.15), "chimney": false})
-	Kit.silo(root, _at(t, 120, -66, h))
-	Kit.windmill(root, _at(t, 92, -76, h))
+	_prop(root, "silo", _at(t, 120, -66, h), 0.0, Vector3(0, 9.0, 0), Vector3(3.2, 9.0, 3.2))
+	_prop(root, "windmill", _at(t, 92, -76, h), 0.0, Vector3(6.0, 10.0, 3.9), Vector3(3.6, 5.0, 3.0))
 	Kit.fence_rect(root, _at(t, 108, -62, h), Vector2(52, 36), 1, 5.0)
 	for i in 4:
 		Kit.crate(root, _at(t, 96 + i * 1.1, -50, h), 0.9, 0.2 * i)
@@ -74,7 +74,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var plaza := _at(t, 0, 0, h)
 	Kit.box(root, plaza + Vector3(0, 0.06, 0), Vector3(36, 0.12, 22), Color(0.58, 0.58, 0.6), false)
 	Kit.box(root, plaza + Vector3(0, 0.14, 0), Vector3(34.4, 0.05, 20.4), Color(0.88, 0.9, 0.95), false)
-	Kit.well(root, plaza)
+	_prop(root, "well", plaza, 0.0, Vector3(2.5, 2.7, 2.0), Vector3(1.9, 1.0, 1.9))
 	for sx in [-16.0, 16.0]:
 		for sz in [-9.0, 9.0]:
 			Kit.lamp_post(root, plaza + Vector3(sx, 0.1, sz), sx > 0.0 and sz < 0.0)
@@ -131,10 +131,8 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 		var rp := _at(t, -128 + cos(a) * 31.0, -66 + sin(a) * 31.0, h)
 		Kit.model(root, "res://assets/world/WLD_QD_field_stone.glb", rp, a * 3.0, 1.5 + 0.8 * float(i % 3))
 	var dock := _at(t, -100, -66, h)
-	Kit.box(root, dock + Vector3(-5, 0.35, 0), Vector3(11, 0.15, 2.2), Color(0.42, 0.3, 0.2), false)
-	for i in 4:
-		Kit.box(root, dock + Vector3(-9 + i * 2.6, 0.17, 1.0), Vector3(0.22, 0.4, 0.22), Color(0.3, 0.2, 0.13), false)
-		Kit.box(root, dock + Vector3(-9 + i * 2.6, 0.17, -1.0), Vector3(0.22, 0.4, 0.22), Color(0.3, 0.2, 0.13), false)
+	Kit.box(root, dock + Vector3(-5, 0.35, 0), Vector3(11, 0.15, 2.2), Color.WHITE, true, false)
+	_prop(root, "dock", dock + Vector3(-5.2, 0.0, 0.0), 0.0, Vector3(11.5, 1.5, 3.2))
 	var boat := Kit.box(root, _at(t, -108, -71, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)
 	boat.rotation.y = 0.4
 	Kit.snow_pile(root, _at(t, -108, -71, h) + Vector3(0, 0.4, 0), 1.0, 0.25)
@@ -143,10 +141,9 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.box(root, creek + Vector3(0, 0.05, 0), Vector3(240, 0.1, 7.0), Color(0.15, 0.27, 0.38), false)
 	Kit.box(root, creek + Vector3(0, 0.12, 0), Vector3(240, 0.06, 4.6), Color(0.45, 0.6, 0.72), false)
 	var br := _at(t, 0, 80, h)
-	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 9.0), Color(0.42, 0.3, 0.2))
-	for sx in [-2.5, 2.5]:
-		Kit.box(root, br + Vector3(sx, 0.95, 0), Vector3(0.14, 0.9, 9.0), Color(0.34, 0.23, 0.15), false)
-		Kit.box(root, br + Vector3(sx, 0.6, 0), Vector3(0.1, 0.1, 9.0), Color(0.34, 0.23, 0.15), false)
+	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 9.0), Color.WHITE, true, false)
+	_prop(root, "bridge", br + Vector3(0, 0.1, 0), 0.0, Vector3(5.4, 1.5, 9.4))
+	_kit_props(root, t, h, fps)
 	# --- piles of snow against walls and street corners
 	for p in [Vector2(-30, -45), Vector2(-44, 44), Vector2(8, 44), Vector2(46, 45), Vector2(-52, 4), Vector2(52, -4), Vector2(26, -45), Vector2(60, -45)]:
 		Kit.snow_pile(root, _at(t, p.x, p.y, h), 1.4, 0.7)
@@ -189,3 +186,39 @@ static func _scatter_houses(root: Node3D, game: Node3D, t: Vector2, h: Callable,
 				placed.append(p2)
 				root.set_meta("houses", placed.duplicate())
 				fps.append(Rect2(p.x - 7.0, p.z - 7.0, 14.0, 14.0))
+
+## A Meshy kit piece with an optional invisible collision box (hit = its size) so it can be walked into but not through.
+static func _prop(root: Node3D, name: String, pos: Vector3, yaw: float, size: Vector3, hit: Vector3 = Vector3.ZERO) -> void:
+	HouseKit.place(root, name, pos, yaw, size)
+	if hit != Vector3.ZERO:
+		var b := Kit.box(root, pos + Vector3(0, hit.y * 0.5, 0), hit, Color.WHITE, true, false)
+		b.rotation.y = yaw
+
+## The kit's props, spread over the town and the farm: mailboxes and signposts at the roads, picnic tables, hay, wood piles, barrels and crates, the garage with its tyres and drums.
+static func _kit_props(root: Node3D, t: Vector2, h: Callable, fps: Array) -> void:
+	# the garage building by the old filling station
+	_prop(root, "garage_wall", _at(t, -86, 20, h), PI * 0.5, Vector3(7.0, 4.4, 6.6), Vector3(7.0, 4.4, 6.6))
+	fps.append(Rect2(t.x - 90.0, t.y + 14.0, 9.0, 12.0))
+	_prop(root, "tyres_drums", _at(t, -90, 11, h), 0.4, Vector3(1.9, 1.0, 1.4), Vector3(1.5, 1.0, 1.2))
+	_prop(root, "tyres_drums", _at(t, -80, 27, h), PI, Vector3(1.9, 1.0, 1.4), Vector3(1.5, 1.0, 1.2))
+	# the sawmill yard
+	_prop(root, "plank_stack", _at(t, 38, -44, h), 0.0, Vector3(3.4, 0.95, 1.2), Vector3(3.4, 0.95, 1.2))
+	_prop(root, "plank_stack", _at(t, 66, -60, h), PI * 0.5, Vector3(3.4, 0.95, 1.2), Vector3(1.2, 0.95, 3.4))
+	_prop(root, "barrel_crate", _at(t, 46, -45, h), 0.5, Vector3(1.5, 1.3, 1.3), Vector3(1.4, 1.0, 1.2))
+	# signposts at the road corners, mailboxes at the homes
+	for p in [Vector3(-58, 40, 0.0), Vector3(58, -40, PI)]:
+		_prop(root, "signpost", _at(t, p.x, p.y, h), p.z, Vector3(0, 2.6, 0), Vector3(0.4, 2.0, 0.4))
+	for p in [Vector3(-56, 8, 0.0), Vector3(56, -8, PI), Vector3(-96, -24, 0.0), Vector3(20, 42, 0.0), Vector3(-30, 44, PI)]:
+		_prop(root, "mailbox", _at(t, p.x, p.y, h), p.z, Vector3(0.7, 1.3, 0.4))
+	# picnic tables and wood piles
+	for p in [Vector3(9, -4, 0.3), Vector3(-112, -56, 1.0), Vector3(-44, 16, 0.0)]:
+		_prop(root, "picnic", _at(t, p.x, p.y, h), p.z, Vector3(2.4, 1.1, 1.8), Vector3(2.2, 0.9, 1.6))
+	for p in [Vector3(-51, -9, 0.0), Vector3(-104, -24, 1.57), Vector3(53, 9, 3.14), Vector3(100, -72, 0.0)]:
+		_prop(root, "woodpile", _at(t, p.x, p.y, h), p.z, Vector3(2.4, 1.5, 1.1), Vector3(2.2, 1.3, 1.0))
+	# the farm: hay bales and an outhouse
+	for p in [Vector3(98, -56, 0.2), Vector3(112, -50, 1.2), Vector3(125, -58, 0.0)]:
+		_prop(root, "hay", _at(t, p.x, p.y, h), p.z, Vector3(2.0, 1.2, 1.4), Vector3(1.9, 1.1, 1.3))
+	_prop(root, "outhouse", _at(t, 124, -48, h), PI, Vector3(0, 2.4, 0), Vector3(1.5, 2.3, 1.3))
+	_prop(root, "outhouse", _at(t, -106, -36, h), 0.0, Vector3(0, 2.4, 0), Vector3(1.5, 2.3, 1.3))
+	_prop(root, "barrel_crate", _at(t, -22, -46, h), 2.0, Vector3(1.5, 1.3, 1.3), Vector3(1.4, 1.0, 1.2))
+	_prop(root, "barrel_crate", _at(t, 100, -47, h), 0.3, Vector3(1.5, 1.3, 1.3), Vector3(1.4, 1.0, 1.2))
