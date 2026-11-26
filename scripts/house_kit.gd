@@ -59,10 +59,7 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	var op_y0 := 0.95                                    ## window openings: 0.95 wide, from 0.95 m to 1.9 m up; the window piece fills each one
 	var op_y1 := 1.9
 	# stone plinth, then the log walls (solid), with the window openings cut through the logs
-	_plinth(root, Vector3(0, 0.15, hz + 0.1), Vector3(width + 0.4, 0.3, 0.3))      ## a fieldstone foundation under the logs (a ring: the room has its own floor)
-	_plinth(root, Vector3(0, 0.15, -hz - 0.1), Vector3(width + 0.4, 0.3, 0.3))
-	_plinth(root, Vector3(-hx - 0.1, 0.15, 0), Vector3(0.3, 0.3, depth + 0.4))
-	_plinth(root, Vector3(hx + 0.1, 0.15, 0), Vector3(0.3, 0.3, depth + 0.4))
+	Kit.plinth_ring(root, hx, hz)                      ## a fieldstone foundation under the logs (a ring: the room has its own floor)
 	var wx := hx * 0.62                                  ## the front windows' distance from the middle
 	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true, [[0.0, 0.95, op_y0, op_y1]])
 	if enterable:
@@ -135,15 +132,3 @@ static func _furnish(root: Node3D, hx: float, hz: float) -> void:
 		Kit.model_on(root, "res://assets/furniture/FURN_bed.glb", Vector2(hx - 1.2, -hz + 1.6), 0.1, 0.0, 1.95)
 		Kit.model_on(root, "res://assets/furniture/FURN_armchair.glb", Vector2(-0.4, -hz + 1.3), 0.1, 0.35, 1.25)
 
-static func _plinth(root: Node3D, pos: Vector3, size: Vector3) -> void:
-	var b := Kit.box(root, pos, size, Color(0.5, 0.48, 0.45), false)
-	var tex := load("res://assets/textures/T_stone_pixel.png") as Texture2D
-	if tex != null and b.get_child_count() > 0:
-		var m := Kit.mat(Color(1, 1, 1), 1.0)
-		m.albedo_texture = tex
-		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-		m.uv1_triplanar = true
-		m.uv1_world_triplanar = true
-		m.uv1_scale = Vector3(1.1, 1.1, 1.1)
-		m.metallic_specular = 0.0
-		(b.get_child(0) as MeshInstance3D).material_override = m

@@ -422,6 +422,67 @@ static func _textured_log_wall(parent: Node, centre: Vector3, length: float, alo
 	mi.material_override = wall_log_mat()
 	parent.add_child(mi)
 
+## Many boxes in ONE vertex-coloured mesh (one draw call, no collision). specs: [[centre Vector3, size Vector3, Color], ...]
+static func box_batch(parent: Node, specs: Array, rough: float = 1.0) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sp: Array in specs:
+		var c: Vector3 = sp[0]
+		var h: Vector3 = (sp[1] as Vector3) * 0.5
+		var col: Color = sp[2]
+		for ax in 3:
+			for sgn: float in [-1.0, 1.0]:
+				var nrm := Vector3.ZERO
+				nrm[ax] = sgn
+				var eu := Vector3.ZERO
+				eu[(ax + 1) % 3] = 1.0
+				var ev := Vector3.ZERO
+				ev[(ax + 2) % 3] = 1.0
+				var ctr := c + nrm * h[ax]
+				var hu: float = h[(ax + 1) % 3]
+				var hv: float = h[(ax + 2) % 3]
+				var pts := [ctr - eu * hu - ev * hv, ctr + eu * hu - ev * hv, ctr + eu * hu + ev * hv, ctr - eu * hu + ev * hv]
+				for k: int in [0, 1, 2, 0, 2, 3]:
+					st.set_color(col)
+					st.set_normal(nrm)
+					st.add_vertex(pts[k])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := mat(Color.WHITE, rough)
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	parent.add_child(mi)
+	return mi
+
+## A fieldstone foundation block (pixel stone texture, world-space).
+static func plinth(parent: Node, pos: Vector3, size: Vector3) -> void:
+	var b := box(parent, pos, size, Color(0.5, 0.48, 0.45), false)
+	var m := _tex_mat("res://assets/textures/T_stone_pixel.png", Color(1, 1, 1), 1.1)
+	m.uv1_world_triplanar = true
+	if b.get_child_count() > 0:
+		(b.get_child(0) as MeshInstance3D).material_override = m
+
+## The foundation ring under a house whose wall centrelines are at +-hx and +-hz.
+static func plinth_ring(parent: Node, hx: float, hz: float) -> void:
+	plinth(parent, Vector3(0, 0.15, hz + 0.1), Vector3(hx * 2.0 + 0.4, 0.3, 0.3))
+	plinth(parent, Vector3(0, 0.15, -hz - 0.1), Vector3(hx * 2.0 + 0.4, 0.3, 0.3))
+	plinth(parent, Vector3(-hx - 0.1, 0.15, 0), Vector3(0.3, 0.3, hz * 2.0 + 0.4))
+	plinth(parent, Vector3(hx + 0.1, 0.15, 0), Vector3(0.3, 0.3, hz * 2.0 + 0.4))
+
+## Weathered planks across a window opening (the cabin's bare stage): three boards, each a little crooked, with gaps the light shows through. Centre = the opening's middle on the wall's outer face.
+static func window_boards(parent: Node, pos: Vector3, yaw: float) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	n.rotation.y = yaw
+	var rr := RandomNumberGenerator.new()
+	rr.seed = int(absf(pos.x * 17.0 + pos.z * 29.0)) + 5
+	for k in 3:
+		var b := box(n, Vector3(rr.randf_range(-0.03, 0.03), (k - 1) * 0.31, 0.0), Vector3(1.08, 0.18, 0.05), Color(0.32, 0.25, 0.19) * rr.randf_range(0.85, 1.1), false)
+		b.rotation_degrees.z = rr.randf_range(-3.5, 3.5)
+	parent.add_child(n)
+	return n
+
 static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

@@ -10,6 +10,8 @@ const PLATEAU := 20.0
 const H_TOP := 48.0                      ## the cabin's height above the valley floor
 const CABIN_HALF := Vector2(3.0, 2.5)
 const CABIN_H := 2.6
+const WIN_FRONT_X := 2.0                 ## the front windows' distance from the middle
+const WIN_SIDE_Z := 0.4                  ## where the side windows are along the side walls
 const STOVE_OFFSET := Vector3(0.10, 0.10, 0.0)
 const STOVE_YAW := 0.0
 const BED_YAW := 0.0
@@ -548,18 +550,45 @@ func _build_cabin() -> void:
 	var r := cabin_root
 	var cx := CABIN_HALF.x
 	var cz := CABIN_HALF.y
-	Kit.box(r, Vector3(0, 0.05, 0), Vector3(cx * 2 + 0.6, 0.1, cz * 2 + 0.6), Color(0.3, 0.2, 0.12))
+	var floor_body := Kit.box(r, Vector3(0, 0.05, 0), Vector3(cx * 2 + 0.6, 0.1, cz * 2 + 0.6), Color(0.3, 0.2, 0.12))
+	var floor_tex := load("res://assets/textures/T_floor_pixel.png") as Texture2D          ## the bare stage's floor: old planks, dark with wear
+	if floor_tex != null and floor_body.get_child_count() > 0:
+		var fmat := Kit.mat(Color(0.62, 0.56, 0.5), 1.0)
+		fmat.albedo_texture = floor_tex
+		fmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		fmat.uv1_triplanar = true
+		fmat.uv1_world_triplanar = true
+		fmat.uv1_scale = Vector3(0.8, 0.8, 0.8)
+		fmat.metallic_specular = 0.0
+		(floor_body.get_child(0) as MeshInstance3D).material_override = fmat
 	var wt := Color(0.46, 0.3, 0.17)
+	var brick := Node3D.new()                                ## the old brick chimney: its own group, so the lodge can replace it with the stone one
+	brick.name = "BrickChimney"
+	brick.set_meta("no_batch", true)
+	brick.add_to_group("brick_chimney")
+	r.add_child(brick)
+	var wins := Node3D.new()                                 ## the boards over the window openings: they come off when the windows are installed
+	wins.name = "WindowBoards"
+	wins.set_meta("no_batch", true)
+	wins.add_to_group("window_boards")
+	r.add_child(wins)
+	# four window openings are cut through the logs (two in front, one in each side wall); the bare cabin has boards over them
+	var op_a := 0.95
+	var op_b := 1.9
 	Kit.log_wall(r, Vector3(0, 0, -cz), cx * 2, true, CABIN_H, 0.0, true, wt, true)
-	Kit.log_wall(r, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H, 0.0, true, wt, true)
-	Kit.log_wall(r, Vector3(cx, 0, 0), cz * 2, false, CABIN_H, 0.0, true, wt, true)
+	Kit.log_wall(r, Vector3(-cx, 0, 0), cz * 2, false, CABIN_H, 0.16, true, wt, true, [[WIN_SIDE_Z, 0.95, op_a, op_b]])
+	Kit.log_wall(r, Vector3(cx, 0, 0), cz * 2, false, CABIN_H, 0.16, true, wt, true, [[WIN_SIDE_Z, 0.95, op_a, op_b]])
 	var door := 1.3
 	var seg := (cx * 2 - door) * 0.5
-	Kit.log_wall(r, Vector3(-(door * 0.5 + seg * 0.5), 0, cz), seg, true, CABIN_H, 0.0, true, wt, true)
-	Kit.log_wall(r, Vector3(door * 0.5 + seg * 0.5, 0, cz), seg, true, CABIN_H, 0.0, true, wt, true)
+	var segc := door * 0.5 + seg * 0.5
+	Kit.log_wall(r, Vector3(-segc, 0, cz), seg, true, CABIN_H, 0.0, true, wt, true, [[-WIN_FRONT_X + segc, 0.95, op_a, op_b]])
+	Kit.log_wall(r, Vector3(segc, 0, cz), seg, true, CABIN_H, 0.0, true, wt, true, [[WIN_FRONT_X - segc, 0.95, op_a, op_b]])
 	Kit.log_wall(r, Vector3(0, 0, cz), door, true, CABIN_H, 2.1, false, wt, true)
+	for wsg: float in [-1.0, 1.0]:
+		Kit.window_boards(wins, Vector3(wsg * WIN_FRONT_X, 1.42, cz + 0.2), 0.0)
+		Kit.window_boards(wins, Vector3(wsg * (cx + 0.2), 1.42, WIN_SIDE_Z), wsg * PI * 0.5)
 	Kit.roof(r, CABIN_H, cx * 2, cz * 2, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
-	Kit.box(r, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.5, 0.24, 0.19), false)      ## brick; mortar bands and a snowy cap are added in _build_cabin_details
+	Kit.box(brick, Vector3(-2.2, CABIN_H + 1.1, -1.7), Vector3(0.6, 2.2, 0.6), Color(0.5, 0.24, 0.19), false)      ## brick; mortar bands and a snowy cap are added in _build_cabin_details
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
 	smoke.amount = 40
@@ -605,8 +634,8 @@ func _build_cabin() -> void:
 	sparks.emitting = false
 	sparks.layers = 2
 	r.add_child(sparks)
-	Kit.glow(r, Vector3(-2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
-	Kit.glow(r, Vector3(2.0, 1.5, cz + 0.12), Vector2(0.9, 0.7))
+	Kit.glow(r, Vector3(-WIN_FRONT_X, 1.42, cz - 0.05), Vector2(0.9, 0.9))                ## the room's light shows through the gaps between the boards
+	Kit.glow(r, Vector3(WIN_FRONT_X, 1.42, cz - 0.05), Vector2(0.9, 0.9))
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 2.2, cz + 0.6)
 	lamp.light_color = Color(1.0, 0.75, 0.45)
@@ -628,7 +657,7 @@ func _build_cabin() -> void:
 			for mi_ in sm_.find_children("*", "MeshInstance3D", true, false):
 				(mi_ as MeshInstance3D).set_meta("no_batch", true)
 		# the brick chimney comes down from the roof to meet the stove's own pipe, with a dark collar where they join
-		var breast := Kit.box(r, Vector3(-2.2, 0.0, -1.7), Vector3(0.6, 1.0, 0.6), Color(0.5, 0.24, 0.19), false)
+		var breast := Kit.box(brick, Vector3(-2.2, 0.0, -1.7), Vector3(0.6, 1.0, 0.6), Color(0.5, 0.24, 0.19), false)
 		var top_y := CABIN_H + 2.2
 		var bot_y := 1.2
 		breast.position.y = (top_y + bot_y) * 0.5
@@ -669,10 +698,11 @@ func _build_cabin_details() -> void:
 	var r := cabin_root
 	var cz := CABIN_HALF.y
 	# the chimney: brick with pale mortar courses, a stone cap, a cap of snow
+	var brick_g := cabin_root.get_node("BrickChimney") as Node3D
 	for k in 6:
-		Kit.box(r, Vector3(-2.2, CABIN_H + 0.3 + k * 0.36, -1.7), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
-	Kit.box(r, Vector3(-2.2, CABIN_H + 2.24, -1.7), Vector3(0.78, 0.1, 0.78), Color(0.36, 0.33, 0.32), false)
-	Kit.box(r, Vector3(-2.2, CABIN_H + 2.34, -1.7), Vector3(0.72, 0.1, 0.72), Color(0.6, 0.62, 0.66), false)
+		Kit.box(brick_g, Vector3(-2.2, CABIN_H + 0.3 + k * 0.36, -1.7), Vector3(0.63, 0.035, 0.63), Color(0.66, 0.6, 0.54), false)
+	Kit.box(brick_g, Vector3(-2.2, CABIN_H + 2.24, -1.7), Vector3(0.78, 0.1, 0.78), Color(0.36, 0.33, 0.32), false)
+	Kit.box(brick_g, Vector3(-2.2, CABIN_H + 2.34, -1.7), Vector3(0.72, 0.1, 0.72), Color(0.6, 0.62, 0.66), false)
 	# icicles along the front and the back eaves, uneven
 	var rng2 := RandomNumberGenerator.new()
 	rng2.seed = 11
@@ -683,37 +713,19 @@ func _build_cabin_details() -> void:
 			var ic := Kit.cyl(r, Vector3(x, 2.54 - ln * 0.5, ez - 0.01 * signf(ez)), 0.012, ln, Color(0.78, 0.88, 1.0), Vector3.ZERO, 0.05, 5)
 			(ic.material_override as StandardMaterial3D).roughness = 0.25
 			x += rng2.randf_range(0.13, 0.27)
-	# the two front windows: dark frames, mullions, a snowy sill, and warm light falling out onto the snow
+	# the two front windows: a snowy sill each, and warm light falling out onto the snow
 	var frame := Color(0.2, 0.13, 0.09)
-	for wx in [-2.0, 2.0]:
-		var fz := cz + 0.15
-		Kit.box(r, Vector3(wx, 1.5 + 0.39, fz), Vector3(1.06, 0.07, 0.08), frame, false)
-		Kit.box(r, Vector3(wx, 1.5 - 0.39, fz), Vector3(1.06, 0.07, 0.08), frame, false)
-		for sx in [-0.49, 0.49]:
-			Kit.box(r, Vector3(wx + sx, 1.5, fz), Vector3(0.07, 0.78, 0.08), frame, false)
-		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.035, 0.72, 0.06), frame, false)
-		Kit.box(r, Vector3(wx, 1.5, fz + 0.01), Vector3(0.92, 0.035, 0.06), frame, false)
-		Kit.box(r, Vector3(wx, 1.5 - 0.45, fz + 0.04), Vector3(1.24, 0.06, 0.2), Color(0.3, 0.2, 0.12), false)
-		Kit.box(r, Vector3(wx, 1.5 - 0.41, fz + 0.04), Vector3(1.2, 0.05, 0.18), Color(0.6, 0.62, 0.66), false)
+	for wx0: float in [-WIN_FRONT_X, WIN_FRONT_X]:
 		var spill := OmniLight3D.new()
-		spill.position = Vector3(wx, 1.3, cz + 1.4)
+		spill.position = Vector3(wx0, 1.3, cz + 1.4)
 		spill.light_color = Color(1.0, 0.68, 0.38)
 		spill.light_energy = 0.55
 		spill.omni_range = 5.5
 		spill.shadow_enabled = false
 		r.add_child(spill)
-	# window shutters in a muted weathered green, and a lintel board over each window
-	for wx2: float in [-2.0, 2.0]:
-		for sx2: float in [-0.78, 0.78]:
-			Kit.box(r, Vector3(wx2 + sx2, 1.5, cz + 0.13), Vector3(0.36, 0.82, 0.05), Color(0.22, 0.3, 0.27), false)
-		Kit.box(r, Vector3(wx2, 1.5 + 0.5, cz + 0.12), Vector3(1.4, 0.1, 0.1), Color(0.27, 0.2, 0.15), false)
 	# a stone plinth under the logs, a ridge board and the eave fascia boards: the roof and the foundation read as built, not stacked
-	var stone := Color(0.34, 0.34, 0.35)
 	var cxh := CABIN_HALF.x
-	Kit.box(r, Vector3(0, 0.12, cz + 0.2), Vector3(cxh * 2 + 0.7, 0.24, 0.3), stone, false)
-	Kit.box(r, Vector3(0, 0.12, -cz - 0.2), Vector3(cxh * 2 + 0.7, 0.24, 0.3), stone, false)
-	Kit.box(r, Vector3(-cxh - 0.2, 0.12, 0), Vector3(0.3, 0.24, cz * 2 + 0.7), stone, false)
-	Kit.box(r, Vector3(cxh + 0.2, 0.12, 0), Vector3(0.3, 0.24, cz * 2 + 0.7), stone, false)
+	Kit.plinth_ring(r, cxh, cz)
 	var rise := tan(deg_to_rad(24.0)) * (cz + 0.5)
 	Kit.box(r, Vector3(0, CABIN_H + rise + 0.2, 0), Vector3(cxh * 2 + 1.0, 0.14, 0.2), Color(0.24, 0.18, 0.13), false)
 	for fz2: float in [cz + 0.54, -cz - 0.54]:
@@ -3049,13 +3061,63 @@ func _apply_furniture() -> void:
 				bll.omni_range = 4.0
 				n.add_child(bll)
 				Kit.box(n, Vector3(1.45, 0.125, -1.0), Vector3(1.0, 0.02, 1.5), Color(0.32, 0.4, 0.3), false)
+			"seal":
+				# chinking: pale mortar packed into the grooves between the logs, inside and out (one mesh)
+				var chink := Color(0.52, 0.45, 0.34)
+				var specs: Array = []
+				var half_c := CABIN_HALF
+				for ri in 8:
+					var gy := 0.33 + ri * 0.323 + 0.16
+					if gy > CABIN_H - 0.1:
+						break
+					for zs: float in [-1.0, 1.0]:
+						for off: float in [-0.13, 0.13]:
+							var zz := zs * half_c.y + off
+							if zs > 0.0:
+								# the front wall: either side of the door (not across the window openings)
+								if gy > WIN_OPEN_LO and gy < WIN_OPEN_HI:
+									continue
+								for xs: float in [-1.0, 1.0]:
+									specs.append([Vector3(xs * (0.65 + 1.175), gy, zz), Vector3(2.35, 0.04, 0.03), chink])
+							else:
+								specs.append([Vector3(0.0, gy, zz), Vector3(half_c.x * 2.0, 0.04, 0.03), chink])
+					for xs2: float in [-1.0, 1.0]:
+						for off2: float in [-0.13, 0.13]:
+							var xx := xs2 * half_c.x + off2
+							if gy > WIN_OPEN_LO and gy < WIN_OPEN_HI:
+								specs.append([Vector3(xx, gy, -1.45), Vector3(0.03, 0.04, 2.1), chink])
+								specs.append([Vector3(xx, gy, 1.7), Vector3(0.03, 0.04, 1.6), chink])
+							else:
+								specs.append([Vector3(xx, gy, 0.0), Vector3(0.03, 0.04, half_c.y * 2.0), chink])
+				var chm := Kit.box_batch(n, specs)
+				chm.name = "Chinking"
+			"insul":
+				# real insulation shows as warm wainscot panelling on the inside of the walls, with a rail
+				var pm := Kit.mat(Color(0.9, 0.78, 0.66), 1.0)
+				var ptex := load("res://assets/textures/T_log_weathered_pixel.png") as Texture2D
+				if ptex != null:
+					pm.albedo_texture = ptex
+					pm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+					pm.uv1_triplanar = true
+					pm.uv1_scale = Vector3(0.9, 0.9, 0.9)
+				var cxp := CABIN_HALF.x - 0.2
+				var czp := CABIN_HALF.y - 0.2
+				var panels: Array = [[Vector3(0, 0.45, -czp), Vector3(cxp * 2.0, 0.9, 0.06)], [Vector3(-cxp, 0.45, 0), Vector3(0.06, 0.9, czp * 2.0)], [Vector3(cxp, 0.45, 0), Vector3(0.06, 0.9, czp * 2.0)], [Vector3(-1.75, 0.45, czp), Vector3(2.1, 0.9, 0.06)], [Vector3(1.75, 0.45, czp), Vector3(2.1, 0.9, 0.06)]]
+				for pn: Array in panels:
+					var pb := MeshInstance3D.new()
+					var pbm := BoxMesh.new()
+					pbm.size = pn[1]
+					pb.mesh = pbm
+					pb.material_override = pm
+					pb.position = pn[0]
+					n.add_child(pb)
+				var rail := Color(0.28, 0.19, 0.12)
+				Kit.box(n, Vector3(0, 0.92, -czp), Vector3(cxp * 2.0 + 0.1, 0.06, 0.1), rail, false)
+				Kit.box(n, Vector3(-cxp, 0.92, 0), Vector3(0.1, 0.06, czp * 2.0 + 0.1), rail, false)
+				Kit.box(n, Vector3(cxp, 0.92, 0), Vector3(0.1, 0.06, czp * 2.0 + 0.1), rail, false)
 			"porch":
-				var px := CABIN_HALF.x
-				Kit.box(n, Vector3(0, 0.16, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.0, 0.14, 2.6), Color(0.42, 0.29, 0.18), false)
-				for sx in [-px - 0.4, px + 0.4]:
-					Kit.box(n, Vector3(sx, 1.4, CABIN_HALF.y + 2.7), Vector3(0.2, 2.6, 0.2), Color(0.35, 0.24, 0.15), false)
-				Kit.box(n, Vector3(0, 2.75, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.15, 3.0), Color(0.3, 0.2, 0.12), false)
-				Kit.box(n, Vector3(0, 2.92, CABIN_HALF.y + 1.5), Vector3(px * 2.0 + 1.4, 0.18, 3.0), Color(0.6, 0.62, 0.66), false)
+				# the kit porch: deck, steps, posts with braces, railing and its own snowy roof
+				HouseKit.place(n, "porch", Vector3(0, 0.0, CABIN_HALF.y + 1.75), 0.0, Vector3(4.6, 2.6, 3.3))
 				Kit.log_stack(n, Vector3(-5.3, 0, -0.4), 0.0, 3.0, 4, 5)
 				for cx2 in [-6.4, -4.2]:
 					for cz2 in [-1.9, 1.1]:
@@ -3063,12 +3125,12 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(-5.3, 2.28, -0.4), Vector3(2.7, 0.12, 3.6), Color(0.3, 0.2, 0.12), false)
 				Kit.box(n, Vector3(-5.3, 2.42, -0.4), Vector3(2.8, 0.16, 3.7), Color(0.6, 0.62, 0.66), false)
 			"windows":
-				for wx in [CABIN_HALF.x + 0.12, -CABIN_HALF.x - 0.12]:
-					var w := Node3D.new()
-					w.position = Vector3(wx, 1.5, 0.4)
-					w.rotation_degrees.y = 90.0
-					n.add_child(w)
-					Kit.glow(w, Vector3.ZERO, Vector2(0.9, 0.7))
+				# the boards come off and glazed windows with shutters go into all four openings
+				for bd in get_tree().get_nodes_in_group("window_boards"):
+					(bd as Node).queue_free()
+				for wsg: float in [-1.0, 1.0]:
+					HouseKit.place(n, "window", Vector3(wsg * WIN_FRONT_X, 0.85, CABIN_HALF.y + 0.15), 0.0, Vector3(1.9, 1.35, 0.3))
+					HouseKit.place(n, "window", Vector3(wsg * (CABIN_HALF.x + 0.15), 0.85, WIN_SIDE_Z), wsg * PI * 0.5, Vector3(1.9, 1.35, 0.3))
 			"workshop":
 				Kit.box(n, Vector3(-4.4, 0.9, 6.5), Vector3(1.8, 0.12, 0.8), Color(0.45, 0.3, 0.18))
 				for lx in [-5.2, -3.6]:
@@ -3083,13 +3145,17 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(9.5, 0.2, -3.2), Vector3(0.5, 0.06, 0.08), Color(0.2, 0.2, 0.22), false)
 			"lodge":
 				Kit.sign_text(n, "TIMBERLINE LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
-				Kit.box(n, Vector3(-2.2, CABIN_H + 0.7, -1.7), Vector3(0.95, 1.5, 0.95), Color(0.5, 0.5, 0.52), false)
+				for bk in get_tree().get_nodes_in_group("brick_chimney"):
+					(bk as Node3D).visible = false
+				HouseKit.place(n, "chimney", Vector3(-2.2, 1.2, -1.7), 0.0, Vector3(0.95, 3.95, 0.95))       ## the fieldstone chimney replaces the brick one
 				for li in 9:
 					Kit.glow(n, Vector3(-3.6 + li * 0.9, 2.6, CABIN_HALF.y + 3.05), Vector2(0.16, 0.16))
 
 # ---- saving and pausing ------------------------------------------------------------------------------------------------
 
 ## The floor spot each movable piece is built around (cabin coordinates); you can pick them up and set them elsewhere inside the cabin.
+const WIN_OPEN_LO := 0.95
+const WIN_OPEN_HI := 1.9
 const MOVABLE := {"rug": Vector2(0.0, 0.3), "lamp": Vector2(-1.9, 1.3), "shelf": Vector2(-2.78, -0.2), "radio": Vector2(-1.55, 1.15), "armchair": Vector2(-0.9, -1.4)}
 
 func _furn_apply(id: String) -> void:
