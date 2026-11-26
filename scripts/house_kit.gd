@@ -60,13 +60,8 @@ static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7
 	Kit.box(root, Vector3(0, 0.12, 0), Vector3(width + 0.5, 0.24, depth + 0.5), stone, false)
 	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true)
 	Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true)
-	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.0, true, wt, true)
-	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.0, true, wt, true)
-	# the four corner posts: the kit's own notched log joint
-	for ci in 4:
-		var sx := -1.0 if (ci == 0 or ci == 3) else 1.0
-		var sz := -1.0 if ci < 2 else 1.0
-		place(root, "corner", Vector3(sx * hx, 0.0, sz * hz), [0.0, PI * 0.5, PI, -PI * 0.5][ci], Vector3(0.7, WALL_H + 0.1, 0.7))
+	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)      ## the side walls' logs sit half a row higher, so at every corner the round ends of the two walls interlock and show on both faces
+	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.16, true, wt, true)
 	# the roof: pitched slabs with shingles under pixel snow, ridge along x
 	Kit.roof(root, WALL_H, width, depth, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
 	var rise := tan(deg_to_rad(24.0)) * (hz + 0.5)
