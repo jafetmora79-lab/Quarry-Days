@@ -1887,7 +1887,20 @@ func _build_town_streets() -> void:
 						prev = []
 						d += 1.8
 						continue
-					var hgt := 0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)
+					## At a corner each segment's banks used to stop dead (a dark angular slab) and overlap on the inside of the turn: fade the heap out toward the ends
+					var fade := 1.0
+					if i > 0:
+						fade = minf(fade, d / 3.0)
+					if i < pts.size() - 2:
+						fade = minf(fade, (seg - d) / 3.0)
+						var tg2 := (pts[i + 2] - pts[i + 1]).normalized()
+						if nr.dot(tg2) > 0.2:                      ## inside of the turn: the neighbour's bank already covers it
+							fade = minf(fade, (seg - d) / 6.0 - 0.3)
+					if fade < 0.12:
+						prev = []
+						d += 1.8
+						continue
+					var hgt := (0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)) * smoothstep(0.0, 1.0, fade)
 					var c0 := pos + nr * (half + 0.15)
 					var c2 := pos + nr * (half + 1.6)
 					var jit := nr * (0.3 * gn.get_noise_1d((travelled + d) * 4.0 + sgn * 31.0))
