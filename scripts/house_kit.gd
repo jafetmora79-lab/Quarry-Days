@@ -1,0 +1,91 @@
+class_name HouseKit
+## Builds a log house from the Meshy house kit (assets/house_kit): textured log walls with the real corner posts, a panelled door, framed windows with shutters, a porch with its own snowy
+## roof and a stone chimney. The house faces +z (the porch side) and is turned by `yaw`. The walls, the porch deck and the chimney are solid; the house is a closed shell (no interior).
+
+const DIR := "res://assets/house_kit/HK_%s.glb"
+const WALL_H := 2.6
+
+static var _scenes := {}
+
+## Places a kit model: scaled to `size` metres (each axis; pass 0 on an axis to keep the proportion of the first non-zero one), its horizontal centre at `pos`'s x and z, its lowest point at `pos`.y.
+static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Vector3) -> Node3D:
+	if not _scenes.has(name):
+		_scenes[name] = load(DIR % name)
+	var ps := _scenes[name] as PackedScene
+	if ps == null:
+		return null
+	var model := ps.instantiate() as Node3D
+	var lo := Vector3(1e9, 1e9, 1e9)
+	var hi := Vector3(-1e9, -1e9, -1e9)
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		var bb: AABB = m.transform * m.mesh.get_aabb()
+		var n: Node = m.get_parent()
+		while n != null and n != model:
+			bb = (n as Node3D).transform * bb
+			n = n.get_parent()
+		lo = lo.min(bb.position)
+		hi = hi.max(bb.end)
+	var ext := hi - lo
+	var k := Vector3(size.x / ext.x if size.x > 0.0 else 0.0, size.y / ext.y if size.y > 0.0 else 0.0, size.z / ext.z if size.z > 0.0 else 0.0)
+	var first := maxf(k.x, maxf(k.y, k.z))
+	for a in 3:
+		if k[a] <= 0.0:
+			k[a] = first
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = yaw
+	parent.add_child(holder)
+	model.scale = k
+	var centre := (lo + hi) * 0.5
+	model.position = Vector3(-centre.x * k.x, -lo.y * k.y, -centre.z * k.z)
+	holder.add_child(model)
+	Kit.pixelate_node(model, 256)
+	Kit.grade_node(model, 0.8, 0.88)                  ## the painted reds and oranges sit in the game's muted palette
+	return holder
+
+static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7.0, depth: float = 6.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "KitHouse"
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	var hx := width * 0.5
+	var hz := depth * 0.5
+	var wt := Color(0.46, 0.3, 0.17)
+	# stone plinth, then the log walls (solid)
+	var stone := Color(0.4, 0.39, 0.38)
+	Kit.box(root, Vector3(0, 0.12, 0), Vector3(width + 0.5, 0.24, depth + 0.5), stone, false)
+	Kit.log_wall(root, Vector3(0, 0.0, -hz), width, true, WALL_H, 0.0, true, wt, true)
+	Kit.log_wall(root, Vector3(0, 0.0, hz), width, true, WALL_H, 0.0, true, wt, true)
+	Kit.log_wall(root, Vector3(-hx, 0.0, 0), depth, false, WALL_H, 0.0, true, wt, true)
+	Kit.log_wall(root, Vector3(hx, 0.0, 0), depth, false, WALL_H, 0.0, true, wt, true)
+	# the four corner posts: the kit's own notched log joint
+	for ci in 4:
+		var sx := -1.0 if (ci == 0 or ci == 3) else 1.0
+		var sz := -1.0 if ci < 2 else 1.0
+		place(root, "corner", Vector3(sx * hx, 0.0, sz * hz), [0.0, PI * 0.5, PI, -PI * 0.5][ci], Vector3(0.7, WALL_H + 0.1, 0.7))
+	# the roof: pitched slabs with shingles under pixel snow, ridge along x
+	Kit.roof(root, WALL_H, width, depth, Color(0.28, 0.18, 0.11), Color(0.36, 0.27, 0.19), 24.0, true)
+	var rise := tan(deg_to_rad(24.0)) * (hz + 0.5)
+	Kit.box(root, Vector3(0, WALL_H + rise + 0.2, 0), Vector3(width + 1.0, 0.14, 0.2), Color(0.24, 0.18, 0.13), false)
+	# front: the door in the middle, a window on each side, all standing proud of the logs
+	place(root, "door", Vector3(0, 0.1, hz + 0.12), 0.0, Vector3(1.25, 2.2, 0.5))
+	for wx: float in [-1.0, 1.0]:
+		place(root, "window", Vector3(wx * (hx * 0.62), 1.0, hz + 0.1), 0.0, Vector3(1.9, 1.35, 0.35))
+	# the sides and the back each get a window
+	for sx2: float in [-1.0, 1.0]:
+		place(root, "window", Vector3(sx2 * (hx + 0.08), 1.0, 0.0), sx2 * PI * 0.5, Vector3(1.9, 1.35, 0.35))
+	place(root, "window", Vector3(0, 1.0, -hz - 0.08), PI, Vector3(1.9, 1.35, 0.35))
+	# the porch in front of the door, with its deck and steps (the deck is walkable)
+	var porch_w := minf(width - 1.0, 4.6)
+	place(root, "porch", Vector3(0, 0.0, hz + 1.7), 0.0, Vector3(porch_w, 2.6, 3.3))
+	var pb := Kit.box(root, Vector3(0, 0.15, hz + 1.7), Vector3(porch_w - 0.4, 0.3, 2.2), Color.WHITE, true, false)
+	pb.name = "PorchDeck"
+	# the chimney on the back slope, through the roof
+	place(root, "chimney", Vector3(-hx + 0.9, 2.0, -hz + 0.7), 0.0, Vector3(0.95, 2.7, 0.95))
+	var cb := Kit.box(root, Vector3(-hx + 0.9, 3.0, -hz + 0.7), Vector3(0.95, 2.0, 0.95), Color.WHITE, true, false)
+	cb.name = "ChimneyCollider"
+	return root

@@ -376,7 +376,7 @@ static func _textured_log_wall(parent: Node, centre: Vector3, length: float, alo
 	mi.material_override = weathered_log_mat()
 	parent.add_child(mi)
 
-static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> void:
+static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col: Color) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3(0, 0, 1))
@@ -389,6 +389,7 @@ static func gable(parent: Node, y: float, z: float, hw: float, rise: float, col:
 	mi.material_override = m
 	mi.position = Vector3(0, y, z)
 	parent.add_child(mi)
+	return mi
 
 ## A pitched roof with its ridge along x: two slabs with snow on top, and gable walls at both ends.
 static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wood: Color, wall_col: Color, deg: float = 24.0, textured: bool = false) -> void:
@@ -414,8 +415,11 @@ static func roof(parent: Node, base_y: float, width_x: float, depth_z: float, wo
 		snow_mi.position.y = 0.17
 		snow_mi.material_override = mat(Color(0.6, 0.62, 0.66), 0.8) if not textured else _tex_mat("res://assets/textures/T_snow_pixel.png", Color(0.7, 0.71, 0.74), 0.09)
 		slab.add_child(snow_mi)
-	gable(parent, base_y - 0.02, depth_z * 0.5 - 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
-	gable(parent, base_y - 0.02, -depth_z * 0.5 + 0.02, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
+	# the triangular ends close the roof above the end walls (the ridge runs along x, so they stand at the x ends, facing outward)
+	for sgn2: float in [-1.0, 1.0]:
+		var ge := gable(parent, base_y - 0.02, 0.0, depth_z * 0.5 + 0.25, rise * 0.95, wall_col)
+		ge.position = Vector3(sgn2 * (width_x * 0.5 - 0.02), base_y - 0.02, 0.0)
+		ge.rotation.y = sgn2 * PI * 0.5
 
 ## A matte pixel-textured material mapped in object space (triplanar), `scale` tiles per metre.
 static func _tex_mat(path: String, col: Color, scale: float) -> StandardMaterial3D:
