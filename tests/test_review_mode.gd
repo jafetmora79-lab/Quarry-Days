@@ -9,6 +9,8 @@ func run() -> void:
 	for i in 30: await process_frame
 	var r: TimberlineReviewMode = g.get_node("ReviewMode")
 	r.notes_path = "user://tl_notes_test.json"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(r.notes_path))
+	r.notes.clear()          ## review mode already loaded the player's real notes on _ready; the test must start from an empty list so its first note is id 1
 	r.shot_dir = "user://review_test"
 	r.capture_screenshots = false
 	var fails := 0

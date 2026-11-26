@@ -1876,7 +1876,7 @@ func _build_town_streets() -> void:
 				while d <= seg:
 					var pos := a + tg * d
 					var amp := gn.get_noise_1d((travelled + d) * 1.0 + sgn * 70.0)
-					var c1 := pos + nr * (half + 0.85)
+					var c1 := pos + nr * (half + 1.2)
 					var blocked := amp < -0.35 or road_distance(c1) < 3.0 or tree_near(c1, 1.0)
 					if not blocked:
 						for fp in footprints:
@@ -1902,7 +1902,7 @@ func _build_town_streets() -> void:
 						continue
 					var hgt := (0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)) * smoothstep(0.0, 1.0, fade)
 					var c0 := pos + nr * (half + 0.15)
-					var c2 := pos + nr * (half + 1.6)
+					var c2 := pos + nr * (half + 2.3)
 					var jit := nr * (0.3 * gn.get_noise_1d((travelled + d) * 4.0 + sgn * 31.0))
 					c1 += jit
 					c2 += jit * 0.6
@@ -1926,8 +1926,8 @@ func _build_town_streets() -> void:
 									var t2: Color = tri[4]
 									tri[4] = tri[5]
 									tri[5] = t2
-								for j in 3:
-									st.set_normal(n)
+								for j: int in [0, 2, 1]:             ## Godot front faces are clockwise seen from outside: the old order drew the heap as back faces lit from below (a dark slab)
+									st.set_normal((n + Vector3.UP * 1.5).normalized())             ## leaned toward up: the bank shades like the snow around it, not as a dark wall
 									st.set_color(tri[3 + j])
 									st.add_vertex(tri[j])
 					prev = row
@@ -1950,6 +1950,7 @@ func _build_town_streets() -> void:
 	bank.name = "TownBanks"
 	bank.mesh = st.commit()
 	bank.material_override = _bank_mat()
+	bank.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF          ## a long low heap threw a hard dark band across its own road-side slope
 	bank.set_meta("lamps", lamps)
 	add_child(bank)
 
@@ -1965,36 +1966,56 @@ func _build_road_details() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var white := Color(0.82, 0.83, 0.87)
 	var blue := Color(0.64, 0.7, 0.8)
+	var step := 2.0
+	var count := int(ceilf(len_total / step))
 	for sgn: float in [-1.0, 1.0]:
+		## first pass: where a heap may stand. Gaps where the plough left the verge bare, and wherever the heap would land on another road (the junction with the
+		## town streets, the inside of a sharp bend), so it never runs across a road or stops dead as a dark slab there.
+		var ok: Array[bool] = []
+		for k in count:
+			var s := k * step
+			var rp0 := road_point(s)
+			var nr0 := Vector2(-(rp0["tan"] as Vector2).y, (rp0["tan"] as Vector2).x) * sgn
+			var heap: Vector2 = (rp0["pos"] as Vector2) + nr0 * (half + 1.25)
+			ok.append(gn.get_noise_1d(s * 1.0 + sgn * 100.0) >= -0.45 and road_distance(heap) > half + 0.6 and road_distance(heap + nr0 * 0.85) > half + 0.6)
 		var prev: Array = []
-		var s_d := 0.0
-		while s_d < len_total:
+		for k in count:
+			var s_d := k * step
+			if not ok[k]:
+				prev = []
+				continue
+			## fade the heap down toward both ends of each run (~5 m), so it tapers into the snow instead of ending in a wall
+			var run_end := 0
+			while run_end < 3 and k - run_end - 1 >= 0 and ok[k - run_end - 1]:
+				run_end += 1
+			var run_end2 := 0
+			while run_end2 < 3 and k + run_end2 + 1 < count and ok[k + run_end2 + 1]:
+				run_end2 += 1
+			var fade := smoothstep(0.0, 3.0, float(mini(run_end, run_end2)))
+			if fade < 0.05:
+				fade = 0.05
 			var rp := road_point(s_d)
 			var pos: Vector2 = rp["pos"]
 			var tg: Vector2 = rp["tan"]
 			var nr := Vector2(-tg.y, tg.x) * sgn
 			var amp := gn.get_noise_1d(s_d * 1.0 + sgn * 100.0)
-			if amp < -0.45 or road_distance(pos) > 3.0:         ## gaps where the plough left the verge bare
-				prev = []
-				s_d += 2.0
-				continue
-			var hgt := 0.35 + 0.32 * (amp + 1.0) * 0.5 + 0.12 * gn.get_noise_1d(s_d * 3.0)
+			var hgt := (0.35 + 0.32 * (amp + 1.0) * 0.5 + 0.12 * gn.get_noise_1d(s_d * 3.0)) * fade
 			var c0 := pos + nr * (half + 0.15)
-			var c1 := pos + nr * (half + 0.85)
-			var c2 := pos + nr * (half + 1.7)
+			var c1 := pos + nr * (half + 1.25)
+			var c2 := pos + nr * (half + 2.4)
 			var jit := nr * (0.3 * gn.get_noise_1d(s_d * 4.0 + sgn * 31.0))             ## the heap wanders sideways and in height: irregular, not an extruded strip
 			c1 += jit
 			c2 += jit * 0.6
 			hgt *= 0.75 + 0.5 * (gn.get_noise_1d(s_d * 6.0 + sgn * 9.0) * 0.5 + 0.5)
 			var row := [Vector3(c0.x, ground_at(c0.x, c0.y) + 0.02, c0.y), Vector3(c1.x, ground_at(c1.x, c1.y) + hgt, c1.y), Vector3(c2.x, ground_at(c2.x, c2.y) - 0.05, c2.y)]
 			if prev.size() == 3:
-				for k in 2:
-					var a: Vector3 = prev[k]
-					var b: Vector3 = prev[k + 1]
-					var c: Vector3 = row[k]
-					var d: Vector3 = row[k + 1]
-					var col_a := blue if k == 0 else white
-					var col_b := white if k == 0 else blue
+				for e in 2:
+					var a: Vector3 = prev[e]
+					var b: Vector3 = prev[e + 1]
+					var c: Vector3 = row[e]
+					var d: Vector3 = row[e + 1]
+					var col_a := blue if e == 0 else white
+					var col_b := white if e == 0 else blue
 					for tri: Array in [[a, c, b, col_a, col_a, col_b], [b, c, d, col_b, col_a, col_b]]:
 						var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
 						if n.y < 0.0:
@@ -2005,16 +2026,16 @@ func _build_road_details() -> void:
 							var t2: Color = tri[4]
 							tri[4] = tri[5]
 							tri[5] = t2
-						for j in 3:
-							st.set_normal(n)
+						for j: int in [0, 2, 1]:
+							st.set_normal((n + Vector3.UP * 1.5).normalized())
 							st.set_color(tri[3 + j])
 							st.add_vertex(tri[j])
 			prev = row
-			s_d += 2.0
 	var bank := MeshInstance3D.new()
 	bank.name = "SnowBanks"
 	bank.mesh = st.commit()
 	bank.material_override = _bank_mat()
+	bank.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF          ## a long low heap threw a hard dark band across its own road-side slope
 	add_child(bank)
 	# reflector posts
 	var wood := Color(0.36, 0.25, 0.16)
