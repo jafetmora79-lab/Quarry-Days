@@ -122,6 +122,37 @@ def floor_planks(n=64):
     img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.06)
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
+def fieldstone(n=64):
+    """Mortared fieldstone: rows of rounded stones of different widths in warm greys, dark joints, a lit top edge on each stone. Seamless."""
+    img = np.ones((n, n, 3)) * np.array([0.2, 0.19, 0.18])
+    y = 0
+    while y < n:
+        h = int(rng.integers(9, 14))
+        h = min(h, n - y) if n - y < 14 else h
+        x = int(rng.integers(0, 8))
+        start = x
+        while x < start + n:
+            w = int(rng.integers(12, 22))
+            if start + n - x < w + 6:
+                w = start + n - x
+            tone = rng.uniform(0.85, 1.15)
+            warm = rng.uniform(-0.03, 0.04)
+            col = np.array([0.50 + warm, 0.48, 0.45 - warm]) * tone
+            for yy in range(y + 1, y + h):
+                for xx in range(x + 1, x + w):
+                    c = col.copy()
+                    if yy == y + 1:
+                        c = c * 1.15
+                    if yy >= y + h - 2:
+                        c = c * 0.8
+                    if xx in (x + 1, x + w - 1) and (yy in (y + 1, y + h - 1)):
+                        c = np.array([0.2, 0.19, 0.18])
+                    img[yy % n, xx % n] = c
+            x += w
+        y += h
+    img *= (1.0 + (rng.random((n, n, 1)) - 0.5) * 0.08)
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+
 def bark(n=64, base=(0.50, 0.35, 0.22), dark=(0.30, 0.20, 0.13), light=(0.66, 0.50, 0.34)):
     """Pixel-art pine bark: long vertical furrows (dark), flat plates between them (mid brown) and a few lighter ridges, wrapping seamlessly."""
     cols = n // 4
@@ -181,4 +212,5 @@ Image.fromarray(road(128), "RGB").save(os.path.join(OUT, "T_road_pixel.png"))
 Image.fromarray(log_wood(32), "RGB").save(os.path.join(OUT, "T_log_weathered_pixel.png"))
 Image.fromarray(shingles(64), "RGB").save(os.path.join(OUT, "T_shingle_pixel.png"))
 Image.fromarray(floor_planks(64), "RGB").save(os.path.join(OUT, "T_floor_pixel.png"))
+Image.fromarray(fieldstone(64), "RGB").save(os.path.join(OUT, "T_stone_pixel.png"))
 print("ok")
