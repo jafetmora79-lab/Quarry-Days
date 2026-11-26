@@ -605,12 +605,12 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		log_wall(root, Vector3(door * 0.5 + seg * 0.5, 0, hz), seg, true, h, 0.0, true, wall_tint)
 		log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
 	if kit_style != "":
-		HouseKit.roof(root, h, size, kit_style)
+		HouseKit.roof(root, h, size, kit_style, opts.get("chapel", false))
 	else:
 		roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
-	var gz := hz + (0.24 if kit_style != "" else 0.12)
-	glow(root, Vector3(-hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
-	glow(root, Vector3(hx * 0.55, 1.6, gz), Vector2(1.0, 0.8))
+	if kit_style == "":
+		glow(root, Vector3(-hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
+		glow(root, Vector3(hx * 0.55, 1.6, hz + 0.12), Vector2(1.0, 0.8))
 	if title != "":
 		sign_text(root, title, Vector3(0, h + 1.35, hz + 0.3))
 	if opts.has("hours"):
@@ -635,6 +635,10 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 			var c := ac if i % 2 == 0 else Color(0.95, 0.93, 0.88)
 			var st := box(root, Vector3(-hx * 0.7 + (i + 0.5) * (size.x * 1.4 / 8.0) * 0.5, 2.55 - 0.04, hz + 0.75), Vector3(size.x * 1.4 / 8.0 * 0.5, 0.08, 1.5), c, false)
 			st.rotation_degrees.x = 12.0
+	if opts.get("chapel", false):
+		HouseKit.chapel_extras(root, size, h)
+	if opts.get("open_sign", false):
+		HouseKit.place(root, "open_sign", Vector3(-(opts.get("door", 1.6) * 0.5 + 1.0), 2.45, hz + 0.25), 0.0, Vector3(1.2, 0.75, 0.15))
 	if opts.get("steeple", false):
 		box(root, Vector3(0, h + 2.4, -hz * 0.4), Vector3(1.6, 2.4, 1.6), Color(0.42, 0.3, 0.2), false)
 		cyl(root, Vector3(0, h + 4.9, -hz * 0.4), 1.25, 2.6, Color(0.3, 0.3, 0.34), Vector3.ZERO, 0.0, 4)
@@ -725,10 +729,10 @@ static func _building_details(root: Node3D, size: Vector2, h: float, roof_col: C
 static func counter(parent: Node, size: Vector2, shop_id: String) -> void:
 	var hz := size.y * 0.5
 	var w := minf(size.x * 0.6, 5.0)
-	var c := box(parent, Vector3(0, 0.55, -hz + 2.2), Vector3(w, 1.1, 0.8), Color(0.38, 0.25, 0.15))
+	var c := box(parent, Vector3(0, 0.55, -hz + 2.2), Vector3(w, 1.1, 0.8), Color(0.38, 0.25, 0.15), true, false)
+	HouseKit.place(parent, "diner_counter" if shop_id == "diner" else "counter", Vector3(0, 0.0, -hz + 2.35), 0.0, Vector3(w, 1.2, 1.5 if shop_id == "diner" else 1.0))
 	c.add_to_group("counter")
 	c.set_meta("shop", shop_id)
-	box(parent, Vector3(0, 1.12, -hz + 2.2), Vector3(w + 0.1, 0.07, 0.95), Color(0.85, 0.78, 0.65), false)
 	var apron := {"diner": Color(0.85, 0.8, 0.7), "sawmill": Color(0.5, 0.35, 0.2), "tools": Color(0.25, 0.35, 0.5), "clothing": Color(0.6, 0.3, 0.45), "furniture": Color(0.4, 0.5, 0.35)}
 	var body_col: Color = apron.get(shop_id, Color(0.5, 0.5, 0.5))
 	var f := Node3D.new()

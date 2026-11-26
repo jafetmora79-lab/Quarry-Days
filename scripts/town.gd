@@ -44,7 +44,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 		if title != "":
 			shops.append(title)
 	# --- north row (doors face the loop road to the south)
-	shop.call(-32, -52, Vector2(16, 10), 0, "DINER", Color(0.7, 0.25, 0.2), {"porch": true, "h": 3.4, "wall": "log"}, Vector2(26, 20), 1)
+	shop.call(-32, -52, Vector2(16, 10), 0, "DINER", Color(0.7, 0.25, 0.2), {"porch": true, "h": 3.4, "wall": "log", "open_sign": true}, Vector2(26, 20), 1)
 	shop.call(30, -52, Vector2(18, 10), 0, "SAWMILL", Color(0.4, 0.34, 0.3), {"h": 3.6, "tint": Color(0.5, 0.36, 0.22), "wall": "barn", "door": 3.2}, Vector2.ZERO, 0)
 	# --- south row (doors face north)
 	shop.call(-38, 52, Vector2(9, 7), 1, "CLOTHING", Color(0.5, 0.3, 0.45), {"awning": Color(0.78, 0.2, 0.2), "wall": "clap"}, Vector2(18, 16), 2)
@@ -52,7 +52,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	shop.call(42, 52, Vector2(7, 6), 1, "", Color(0.4, 0.45, 0.35), {"wall": "clap"}, Vector2(14, 14), 2)
 	# --- west and east edges
 	shop.call(-86, 0, Vector2(12, 10), 2, "TOOLS & SAWS", Color(0.3, 0.38, 0.5), {"pumps": true, "h": 3.4, "tint": Color(0.42, 0.34, 0.26), "wall": "clap"}, Vector2.ZERO, 0)
-	shop.call(86, 0, Vector2(8, 10), 3, "", Color(0.35, 0.35, 0.4), {"steeple": true, "h": 3.4, "wall": "clap"}, Vector2(20, 22), 3)
+	shop.call(86, 0, Vector2(8, 10), 3, "", Color(0.35, 0.35, 0.4), {"chapel": true, "h": 3.4, "wall": "clap", "door": 2.2}, Vector2(20, 22), 3)
 	# --- homes inside the loop, facing the plaza
 	shop.call(-47, 0, Vector2(8, 8), 2, "", Color(0.45, 0.35, 0.3), {"wall": "log"}, Vector2(14, 16), 2)
 	shop.call(47, 0, Vector2(8, 8), 3, "", Color(0.35, 0.4, 0.5), {"wall": "clap"}, Vector2(14, 16), 3)
@@ -92,7 +92,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.model(root, "res://assets/world/WLD_QD_stump.glb", _at(t, 62, -45, h), 0.5, 1.4)
 	# --- diner: parked pickup, log pile, a bin, barrels
 	Kit.pickup(root, _at(t, -14, -43, h), PI * 0.5, Color(0.55, 0.2, 0.15))
-	Kit.log_stack(root, _at(t, -46, -52, h), PI * 0.5, 2.8, 3, 4)
+	_prop(root, "log_pile", _at(t, -47, -52, h), PI * 0.5, Vector3(2.8, 1.3, 2.4), Vector3(2.6, 1.1, 2.2))
 	Kit.barrel(root, _at(t, -22, -45, h))
 	Kit.model(root, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", _at(t, -40, -45, h), 0.3)
 	# --- garage: another truck by the pumps
