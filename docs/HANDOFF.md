@@ -107,6 +107,8 @@ Batch 2: note 14 (walking through things) fixed: road drifts now stop walkers, b
 
 ## Ambiance and axe (latest)
 - Warm filter: `scripts/warm_filter.gd` and `shaders/warm_filter.gdshader`, built in `Game._build_warm_filter`; F9 toggles it (details in LIGHTING.md).
-- The first-person axe has no arms: `assets/tools/TOOL_axe.glb` is `TOOL_axe_arms.glb` with the two sleeves, cuffs, gloves and hands removed. Placement constants (`AXE_SCALE`, `AXE_LEAN`, pivot, swing pivot) are in `player.gd`.
+- The first-person axe has no arms: `assets/tools/TOOL_axe.glb` is `TOOL_axe_arms.glb` with the two sleeves, cuffs, gloves and hands removed. Placement constants (`AXE_SCALE`, `AXE_PIVOT`, `AXE_LEAN`, `AXE_SWING_POINT`) are in `player.gd`; scale 1.1 and pivot low right so the handle end runs off the bottom of the screen (it floated before).
+- The warm filter's halation reads mip 5 (was 3.5) above 0.78, so single near-camera snowflakes no longer bloom into glowing balls.
+- Godot re-extracts the GLB-embedded `*_0.png/jpg` textures on import and rewrites them with tiny byte changes; discard those (`git checkout -- assets`) instead of committing them.
 - Concept-art prompts for the item upgrades: `docs/CHATGPT_PROMPTS.md`.
 - `tools/slim_assets.py` caps all textures at 512 px (assets went from 640 MB to 80 MB).

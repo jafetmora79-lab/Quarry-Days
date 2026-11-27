@@ -18,9 +18,10 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 void fragment() {
 	vec3 src = texture(screen_tex, SCREEN_UV).rgb;
 	vec3 c = src;
-	// soft halation: the blurred bright parts bleed a warm glow into their surroundings
-	vec3 blur = textureLod(screen_tex, SCREEN_UV, 3.5).rgb;
-	c += max(blur - 0.72, 0.0) * halation * vec3(1.0, 0.72, 0.45);
+	// soft halation: the blurred bright parts bleed a warm glow into their surroundings. A wide blur (mip 5, ~32 px), so only big bright areas (snow fields, sky)
+	// glow; a single snowflake close to the camera averages out to nothing instead of blooming into a glowing ball.
+	vec3 blur = textureLod(screen_tex, SCREEN_UV, 5.0).rgb;
+	c += max(blur - 0.78, 0.0) * halation * 1.3 * vec3(1.0, 0.72, 0.45);
 	// S-curve around mid grey
 	c = (c - 0.5) * contrast + 0.5;
 	// split toning: warm brown in the shadows, cream-gold in the highlights

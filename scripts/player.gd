@@ -63,7 +63,9 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 const AXE_MODEL := "res://assets/tools/TOOL_axe.glb"
-const AXE_SCALE := 0.9
+const AXE_SCALE := 1.1
+const AXE_PIVOT := Vector3(0.34, -0.42, -0.72)        ## low and to the right, so the handle end runs off the bottom of the screen
+const AXE_SWING_POINT := Vector3(0.34, -0.95, 0.0)    ## below the screen, where the hands would be
 const AXE_CENTRE := Vector3(0.165, 0.09, -0.16)     ## the middle of the model (model units), so it can be placed by its centre
 const AXE_LEAN := -20.0                              ## degrees: turns the handle from 35 to 15 degrees off upright, blade edge leaning toward the tree
 
@@ -71,7 +73,7 @@ func _build_axe() -> Node3D:
 	if ResourceLoader.exists(AXE_MODEL):
 		# The Meshy axe on its own (no arms or gloves: the model's sleeves were cut away). It floats low and to the right, handle end off the bottom of the screen.
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.3, -0.28, -0.85)
+		pivot.position = AXE_PIVOT
 		var model := (load(AXE_MODEL) as PackedScene).instantiate() as Node3D
 		var lean := Basis(Vector3.BACK, deg_to_rad(AXE_LEAN))
 		model.basis = lean * Basis.from_scale(Vector3.ONE * AXE_SCALE)
@@ -149,7 +151,7 @@ func try_swing() -> void:
 
 ## Poses the held axe by turning it about a point below the bottom of the screen (where the hands would be), so the handle end barely moves and the head sweeps through the swing.
 func _swing_pose(p: Vector3) -> void:
-	var shoulder := Vector3(0.3, -0.75, 0.0)
+	var shoulder := AXE_SWING_POINT
 	var r := Basis(Vector3.UP, deg_to_rad(p.x)) * Basis(Vector3.RIGHT, deg_to_rad(p.y)) * Basis(Vector3.BACK, deg_to_rad(p.z))
 	var rest := Transform3D(Basis.from_euler(axe_rest_rot * (PI / 180.0)), axe_rest_pos)
 	axe.transform = Transform3D(r, shoulder - r * shoulder) * rest
