@@ -38,3 +38,5 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F9:
 		enabled = not enabled
+		Settings.warm_filter = enabled
+		Settings.save_settings()

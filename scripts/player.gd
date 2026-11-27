@@ -35,7 +35,7 @@ func _ready() -> void:
 	add_child(cs)
 	cam = Camera3D.new()
 	cam.position.y = EYE
-	cam.fov = 75.0
+	cam.fov = Settings.fov
 	cam.far = 4000.0
 	cam.current = true
 	add_child(cam)
@@ -111,8 +111,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if locked:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-event.relative.x * 0.0025)
-		pitch = clampf(pitch - event.relative.y * 0.0025, -1.35, 1.35)
+		rotate_y(-event.relative.x * 0.0025 * Settings.mouse_sens)
+		pitch = clampf(pitch - event.relative.y * 0.0025 * Settings.mouse_sens, -1.35, 1.35)
 		cam.rotation.x = pitch
 	elif event.is_action_pressed("swing"):
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -198,7 +198,7 @@ func _physics_process(delta: float) -> void:
 	velocity.z = wish.z * speed
 	move_and_slide()
 	# the cold narrows your view and sets the camera trembling
-	cam.fov = lerpf(cam.fov, 75.0 - 8.0 * shiver, clampf(delta * 3.0, 0.0, 1.0))
+	cam.fov = lerpf(cam.fov, Settings.fov - 8.0 * shiver, clampf(delta * 3.0, 0.0, 1.0))
 	cam.rotation.z = sin(Time.get_ticks_msec() * 0.043) * 0.006 * shiver * shiver
 	if dir != Vector2.ZERO and is_on_floor():
 		bob += delta * speed * 1.7

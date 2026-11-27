@@ -214,6 +214,38 @@ func _ready() -> void:
 		loaded = load_game()
 	if not loaded:
 		hud.say("A storm buried the road overnight. Get a shovel in Pinecrest, clear the road, and the truck will get you there.")
+	Settings.load_settings()
+	Settings.apply(self)
+	if not fresh and not MainMenu.skip_next:
+		_show_main_menu()
+	MainMenu.skip_next = false
+
+var main_menu: MainMenu = null
+
+## The title screen over the frozen world (not in tests: TIMBERLINE_FRESH starts straight in).
+func _show_main_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 30
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(layer)
+	main_menu = MainMenu.new()
+	main_menu.show_over(self)
+	layer.add_child(main_menu)
+	menu_open = true
+	player.locked = true
+	hud.hidden_ui = true
+	hud.visible = false                                       ## the HUD's own process is frozen with the world: hide it outright
+
+## Leaves the title screen: the player's own eyes, the HUD, and the world running.
+func start_play() -> void:
+	get_tree().paused = false
+	player.cam.current = true
+	hud.hidden_ui = false
+	hud.visible = true
+	menu_open = false
+	player.locked = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	main_menu = null
 
 # ---- terrain ---------------------------------------------------------------------------------------------------
 
@@ -4102,6 +4134,10 @@ func _process(delta: float) -> void:
 	_update_sky()
 	truck.set_lights(s.daylight() < 0.2)
 	hud.drive_text = ("%d km/h    Fuel %d L    H: horn" % [int(absf(truck.v) * 3.6), int(round(truck.fuel))]) if driving else ""
+	hud.driving = driving
+	hud.speed_kmh = absf(truck.v) * 3.6
+	hud.fuel_l = truck.fuel
+	hud.fuel_max_l = Truck.TANK
 	if driving and truck.out_of_fuel and warned_fuel_t <= 0.0:
 		warned_fuel_t = 6.0
 		hud.say("Out of fuel. The engine died. Walk to the pumps in Pinecrest for a jerry can.")
