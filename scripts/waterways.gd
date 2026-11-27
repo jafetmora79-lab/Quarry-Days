@@ -3,11 +3,13 @@ class_name Waterways
 ## The river, the lake and the south tunnel (notes 23-26). This file owns their shapes, which the terrain is carved with in Game.height_at,
 ## and builds what sits on top: the water, the waterfall, the ice, the rocks, the mist, their sounds, and the tunnel portal.
 ##
-## The river starts at a waterfall on a rocky hill in the forest east of town, runs west through a valley, along the south edge of Pinecrest
-## under the bridge on the south road, then turns north and runs into the lake. It is 1.9 m deep, with sloping banks; nobody swims in it.
+## The water can be followed from the lake all the way to where it comes from: the river runs from the lake south past Pinecrest, under the bridge
+## on the south road, east through a forest valley to the pool under a waterfall. Above the falls a stream winds east across a wooded highland
+## (walkable from the north and the west; only the cliff by the falls is sheer) up to a mountain tarn, which a tall cascade feeds from the
+## mountains at the world's edge. The river is 1.9 m deep with sloping banks, the stream 0.8 m; nobody swims in either.
 
 ## The river's centre line, from the pool under the waterfall down to its mouth in the lake (world x, z).
-const RIVER: Array[Vector2] = [Vector2(392, 500), Vector2(330, 495), Vector2(262, 507), Vector2(212, 505), Vector2(150, 505), Vector2(30, 505),
+const RIVER: Array[Vector2] = [Vector2(390, 500), Vector2(330, 495), Vector2(262, 507), Vector2(212, 505), Vector2(150, 505), Vector2(30, 505),
 	Vector2(-90, 505), Vector2(-112, 490), Vector2(-118, 458), Vector2(-110, 420), Vector2(-101, 393), Vector2(-99, 378)]
 const POOL_LEVEL := 2.0          ## water surface in the pool under the falls
 const TOWN_LEVEL := -0.6         ## water surface from the east edge of town (RIVER[3]) down to the lake; the town's ground is at 0
@@ -18,8 +20,16 @@ const VALLEY_HALF := 17.0        ## the valley floor around the river is levelle
 const WATERLINE := 5.9
 const LAKE := Vector2(-98, 359)
 const LAKE_SHORE := 26.0         ## the lake's waterline radius
-const MOUND := Vector2(428, 500) ## the rocky hill the waterfall comes down
-const MOUND_H := 36.0
+## The highland above the falls: a ridge that rises east from a cliff at CLIFF_X into the mountains at the world edge.
+const CLIFF_X := 397.0
+const RIDGE_Z := 500.0
+## The stream on the highland, from the tarn down to the lip of the falls (flow order).
+const STREAM: Array[Vector2] = [Vector2(548, 500), Vector2(524, 492), Vector2(497, 503), Vector2(469, 496), Vector2(441, 503), Vector2(419, 498), Vector2(407, 500)]
+const LIP_LEVEL := 28.0          ## the stream's surface where it goes over the falls
+const TARN_LEVEL := 41.0         ## the tarn's surface
+const TARN_R := 8.0              ## the tarn's waterline radius
+const STREAM_DEPTH := 0.8
+const STREAM_WATERLINE := 2.5
 
 ## The south tunnel (note 24): the road runs into the hillside through a portal and bends left inside, out of sight. An invisible wall stops
 ## the player at the portal.
@@ -33,6 +43,51 @@ const BACK_Z := 571.0
 const BEND_END_X := 66.0
 
 static var _cum := PackedFloat32Array()
+static var _scum := PackedFloat32Array()
+
+static func _stream_lengths() -> PackedFloat32Array:
+	if _scum.is_empty():
+		var acc := 0.0
+		_scum.append(0.0)
+		for i in STREAM.size() - 1:
+			acc += STREAM[i].distance_to(STREAM[i + 1])
+			_scum.append(acc)
+	return _scum
+
+## (distance from the stream's centre line, distance downstream from the tarn)
+static func stream_probe(p: Vector2) -> Vector2:
+	var cum := _stream_lengths()
+	var best := Vector2(INF, 0.0)
+	for i in STREAM.size() - 1:
+		var a := STREAM[i]
+		var ab := STREAM[i + 1] - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+		var d := p.distance_to(a + ab * t)
+		if d < best.x:
+			best = Vector2(d, cum[i] + t * ab.length())
+	return best
+
+static func stream_length() -> float:
+	var cum := _stream_lengths()
+	return cum[cum.size() - 1]
+
+static func stream_level(s: float) -> float:
+	return lerpf(TARN_LEVEL, LIP_LEVEL, clampf(s / stream_length(), 0.0, 1.0))
+
+static func stream_point(s: float) -> Vector2:
+	var cum := _stream_lengths()
+	for i in STREAM.size() - 1:
+		if s <= cum[i + 1]:
+			return STREAM[i].lerp(STREAM[i + 1], (s - cum[i]) / maxf(cum[i + 1] - cum[i], 0.0001))
+	return STREAM[STREAM.size() - 1]
+
+## The highland's height above the land under it: a sheer cliff only by the falls, gentle slopes from the west and the north elsewhere.
+static func ridge(x: float, z: float) -> float:
+	var dz := z - RIDGE_Z
+	var w := lerpf(9.0, 60.0, smoothstep(12.0, 40.0, absf(dz)))
+	var front := smoothstep(CLIFF_X, CLIFF_X + w, x)
+	var side := 1.0 - smoothstep(35.0, 120.0, -dz) if dz < 0.0 else 1.0 - smoothstep(35.0, 80.0, dz)
+	return lerpf(28.0, 40.0, smoothstep(405.0, 550.0, x)) * front * side
 
 static func _lengths() -> PackedFloat32Array:
 	if _cum.is_empty():
@@ -76,9 +131,18 @@ static func _rect_sd(p: Vector2, lo: Vector2, hi: Vector2) -> float:
 ## Reshapes the terrain height h at (x, z): the waterfall hill, the river valley and bed, the lake basin, and (unless cut is false) the tunnel cut.
 static func shape(x: float, z: float, h: float, cut: bool = true) -> float:
 	var p := Vector2(x, z)
-	var dm := p.distance_to(MOUND)
-	if dm < 82.0:
-		h += MOUND_H * (1.0 - smoothstep(14.0, 80.0, dm))
+	if x > CLIFF_X - 2.0 and absf(z - RIDGE_Z) < 125.0:
+		h += ridge(x, z)
+	# the stream: a shallow channel in a levelled strip across the highland, and the tarn it comes out of
+	var sp := stream_probe(p)
+	if sp.x < 10.0:
+		var slv := stream_level(sp.y)
+		h = lerpf(h, slv + 0.5, 1.0 - smoothstep(4.5, 10.0, sp.x))
+		if sp.x < 3.6:
+			h = minf(h, lerpf(slv - STREAM_DEPTH, slv + 0.5, smoothstep(1.2, 3.6, sp.x)))
+	var rt := p.distance_to(STREAM[0])
+	if rt < TARN_R + 6.0:
+		h = minf(h, lerpf(TARN_LEVEL - 1.6, TARN_LEVEL + 0.5, smoothstep(3.0, TARN_R + 3.0, rt)))
 	var pr := river_probe(p)
 	if pr.x < VALLEY_HALF:
 		var lv := river_level(pr.y)
@@ -99,15 +163,22 @@ static func shape(x: float, z: float, h: float, cut: bool = true) -> float:
 static func water_level(p: Vector2) -> float:
 	if p.distance_to(LAKE) < LAKE_SHORE + 3.0:
 		return TOWN_LEVEL
+	if p.distance_to(STREAM[0]) < TARN_R + 2.0:
+		return TARN_LEVEL
 	var pr := river_probe(p)
 	if pr.x < BANK_HALF:
 		return river_level(pr.y)
+	var sp := stream_probe(p)
+	if sp.x < 3.6:
+		return stream_level(sp.y)
 	return NAN
 
 ## How far p is from open water (negative in the water). Used to keep trees, plants, animals and houses out of it.
 static func water_distance(p: Vector2) -> float:
 	var d := minf(river_probe(p).x - WATERLINE, p.distance_to(LAKE) - LAKE_SHORE)
-	return minf(d, p.distance_to(MOUND + Vector2(-26.0, 0.0)) - 16.0)          ## and the foot of the falls
+	d = minf(d, minf(stream_probe(p).x - STREAM_WATERLINE, p.distance_to(STREAM[0]) - TARN_R))
+	d = minf(d, _rect_sd(p, Vector2(RIVER[0].x - 4.0, RIDGE_Z - 9.0), Vector2(CLIFF_X + 12.0, RIDGE_Z + 9.0)))           ## the cliff face of the falls
+	return minf(d, _rect_sd(p, Vector2(STREAM[0].x + 2.0, RIDGE_Z - 8.0), Vector2(600.0, RIDGE_Z + 8.0)))              ## and the cascade above the tarn
 
 ## Does the cell x0..x1, z0..z1 of the far landscape (Foothills, ValleyFloor) cover the tunnel? Those coarse meshes slope up between points 60 m
 ## apart near the world edge; once the tunnel was cut, the slope showed through inside the tunnel and in front of the portal as a dark flat surface. Cells over
@@ -173,9 +244,9 @@ static func build(g: Node3D) -> Node3D:
 	var water := _water_mat(0.0)
 	root.add_child(_river_mesh(g, water))
 	root.add_child(_lake_mesh(g, water))
-	root.add_child(_lake_ice(g))
-	_waterfall(g, root)
+	root.add_child(WaterDressing._ice_ring(LAKE, 19.0, 29.5, TOWN_LEVEL + 0.03, 61, "LakeIce"))
 	_sounds(g, root)
+	WaterDressing.build(g, root, water)             ## the stream, the tarn, both falls, the bridge, the lake's shore and ice
 	return root
 
 ## The river's surface: a ribbon 16 m wide (the banks cover its edges), sampled every 2 m, 9 vertices across. The vertex colour carries the depth
@@ -254,143 +325,6 @@ static func _lake_mesh(g: Node3D, mat: Material) -> MeshInstance3D:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
-
-## Shelf ice round the lake's edge, broken into floes, with open dark water in the middle (the lake is only part frozen, as the villagers say).
-static func _lake_ice(g: Node3D) -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var nz := FastNoiseLite.new()
-	nz.seed = 61
-	nz.frequency = 1.6
-	var segs := 64
-	var y := TOWN_LEVEL + 0.03
-	for k in segs:
-		var a0 := TAU * k / segs
-		var a1 := TAU * (k + 1) / segs
-		var n0 := nz.get_noise_1d(float(k))
-		var n1 := nz.get_noise_1d(float((k + 1) % segs))
-		if (n0 + n1) * 0.5 < -0.25:
-			continue                                         ## a lead of open water out to the shore
-		var r_in0 := 19.0 + 4.0 * (n0 * 0.5 + 0.5)
-		var r_in1 := 19.0 + 4.0 * (n1 * 0.5 + 0.5)
-		var pts := [LAKE + Vector2(cos(a0), sin(a0)) * r_in0, LAKE + Vector2(cos(a1), sin(a1)) * r_in1, LAKE + Vector2(cos(a0), sin(a0)) * 29.5, LAKE + Vector2(cos(a1), sin(a1)) * 29.5]
-		var cols := [Color(0.72, 0.82, 0.88), Color(0.72, 0.82, 0.88), Color(0.86, 0.9, 0.94), Color(0.86, 0.9, 0.94)]
-		for idx: int in [0, 2, 1, 1, 2, 3]:             ## clockwise seen from above (Godot's front face), or the surface is lit from below
-			var q: Vector2 = pts[idx]
-			st.set_normal(Vector3.UP)
-			st.set_color(cols[idx])
-			st.add_vertex(Vector3(q.x, y, q.y))
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.35
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var tex := load("res://assets/textures/T_snow_pixel.png") as Texture2D
-	if tex != null:
-		m.albedo_texture = tex
-		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-		m.uv1_triplanar = true
-		m.uv1_world_triplanar = true
-		m.uv1_scale = Vector3(0.05, 0.05, 0.05)
-	var mi := MeshInstance3D.new()
-	mi.name = "LakeIce"
-	mi.mesh = st.commit()
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mi
-
-## The waterfall down the west face of the hill into the pool where the river starts: a sheet of falling water hugging the rock, boulders at the lip
-## and round the pool, and a little spray at the foot.
-static func _waterfall(g: Node3D, root: Node3D) -> void:
-	var z0 := RIVER[0].y
-	var x_lip := RIVER[0].x + 4.0
-	while x_lip < MOUND.x - 4.0 and g.ground_at(x_lip, z0) < g.ground_at(MOUND.x - 4.0, z0) - 1.5:
-		x_lip += 0.5
-	var top_y: float = g.ground_at(x_lip, z0)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rows: Array = []
-	var x := x_lip + 2.0
-	var along := 0.0
-	var prev := Vector3.INF
-	while x >= RIVER[0].x + 1.0:
-		var y := maxf(g.ground_at(x, z0) + 0.7, POOL_LEVEL + 0.02)
-		if x > x_lip:
-			y = top_y + 0.25                                  ## the water slides over the lip
-		var c := Vector3(x, y, z0)
-		if prev != Vector3.INF:
-			along += c.distance_to(prev)
-		prev = c
-		var w := lerpf(3.2, 5.2, clampf((x_lip - x) / maxf(x_lip - RIVER[0].x, 1.0), 0.0, 1.0))      ## it spreads as it falls
-		var row: Array = []
-		for k in 5:
-			var o := (float(k) / 4.0 - 0.5) * 2.0 * w
-			row.append([c + Vector3(0, 0, o), Vector2(float(k) / 4.0, along / 4.0)])
-		rows.append(row)
-		x -= 0.75
-	for i in rows.size() - 1:
-		for k in 4:
-			var quad := [rows[i][k], rows[i][k + 1], rows[i + 1][k], rows[i + 1][k + 1]]
-			for idx: int in [0, 2, 1, 1, 2, 3]:
-				var v: Array = quad[idx]
-				st.set_normal(Vector3(-0.6, 0.8, 0.0).normalized())
-				st.set_color(Color(0.6, 1.0, 0.6))
-				st.set_uv(v[1])
-				st.add_vertex(v[0])
-	var fall := MeshInstance3D.new()
-	fall.name = "Waterfall"
-	fall.mesh = st.commit()
-	fall.material_override = _water_mat(1.0)
-	fall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(fall)
-	# a small stream on the hilltop feeding the lip, so the water comes from somewhere
-	var spring := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 3.2
-	cm.bottom_radius = 3.2
-	cm.height = 0.05
-	cm.radial_segments = 14
-	spring.mesh = cm
-	spring.material_override = _water_mat(0.0)
-	spring.position = Vector3(x_lip + 4.0, g.ground_at(x_lip + 4.0, z0) + 0.12, z0)
-	root.add_child(spring)
-	# boulders at the lip and round the pool
-	var stone := "res://assets/world/WLD_QD_field_stone.glb"
-	for spec in [[x_lip + 0.5, z0 - 3.4, 3.2], [x_lip + 1.0, z0 + 3.6, 3.6], [x_lip + 5.5, z0 - 3.0, 2.4], [x_lip + 6.0, z0 + 2.8, 2.6],
-			[RIVER[0].x + 5.0, z0 - 7.0, 2.8], [RIVER[0].x + 4.0, z0 + 7.5, 3.0], [RIVER[0].x - 3.0, z0 - 8.5, 2.2], [RIVER[0].x - 2.0, z0 + 8.6, 2.0]]:
-		var px: float = spec[0]
-		var pz: float = spec[1]
-		Kit.model(root, stone, Vector3(px, g.ground_at(px, pz) - 0.3, pz), px * 1.7, spec[2])
-	# spray at the foot
-	var mist := CPUParticles3D.new()
-	mist.name = "FallSpray"
-	mist.amount = 36
-	mist.lifetime = 2.6
-	mist.position = Vector3(RIVER[0].x + 2.0, POOL_LEVEL + 0.4, z0)
-	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	mist.emission_box_extents = Vector3(2.0, 0.3, 3.0)
-	mist.direction = Vector3(-0.4, 1.0, 0.0)
-	mist.spread = 35.0
-	mist.initial_velocity_min = 0.8
-	mist.initial_velocity_max = 1.8
-	mist.gravity = Vector3(0, -0.2, 0)
-	mist.scale_amount_min = 1.2
-	mist.scale_amount_max = 2.6
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.0, 1.0)
-	var mm := StandardMaterial3D.new()
-	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mm.albedo_texture = Kit.new_soft_dot()
-	mm.albedo_color = Color(0.92, 0.95, 1.0, 0.28)
-	qm.material = mm
-	mist.mesh = qm
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1, 1, 1, 0.0))
-	ramp.add_point(0.2, Color(1, 1, 1, 1.0))
-	ramp.set_color(ramp.get_point_count() - 1, Color(1, 1, 1, 0.0))
-	mist.color_ramp = ramp
-	root.add_child(mist)
 
 static func _sounds(g: Node3D, root: Node3D) -> void:
 	var river := load("res://assets/audio/river_loop.wav") as AudioStreamWAV

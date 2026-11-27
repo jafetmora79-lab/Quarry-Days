@@ -33,6 +33,22 @@ func run() -> void:
 	if g.get_node_or_null("Waterways/Waterfall") == null or g.get_node_or_null("Waterways/River") == null or g.get_node_or_null("Waterways/Lake") == null:
 		fails += 1
 		print("FAIL: missing water meshes")
+	# followable: there is water all the way from the tarn down the stream, over the falls (stream end at the cliff, river start at its foot) and down to the lake
+	var gaps := 0
+	var w := 0.0
+	while w <= Waterways.stream_length():
+		if is_nan(Waterways.water_level(Waterways.stream_point(w))):
+			gaps += 1
+		w += 3.0
+	w = 0.0
+	while w <= Waterways.river_length():
+		if is_nan(Waterways.water_level(Waterways._point_at(w))):
+			gaps += 1
+		w += 3.0
+	var drop := Waterways.STREAM[Waterways.STREAM.size() - 1].distance_to(Waterways.RIVER[0])
+	if gaps > 0 or drop > 20.0 or g.get_node_or_null("Waterways/Stream") == null or g.get_node_or_null("Waterways/Cascade") == null or g.get_node_or_null("Waterways/Bridge") == null:
+		fails += 1
+		print("FAIL: the water cannot be followed (%d dry points, falls %.1f m wide)" % [gaps, drop])
 	# no swimming: walk the player into the river and it is put back on the bank
 	var dry := Vector3(60.0, g.ground_at(60.0, 516.0) + 0.05, 516.0)
 	g.player.global_position = dry

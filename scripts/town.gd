@@ -135,10 +135,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var boat := Kit.box(root, _at(t, -97, -79, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)      ## pulled up on the shore for the winter
 	boat.rotation.y = 0.4
 	Kit.snow_pile(root, _at(t, -97, -79, h) + Vector3(0, 0.4, 0), 1.0, 0.25)
-	# --- the bridge on the south road over the river (the river itself is Waterways: a real channel now, not a painted strip; note 23)
-	var br := Vector3(t.x, 0.0, t.y + 80.0)
-	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 17.0), Color.WHITE, true, false)
-	_prop(root, "bridge", br + Vector3(0, 0.1, 0), 0.0, Vector3(5.4, 1.5, 17.4))
+	# (the bridge on the south road over the river is built with the river: WaterDressing._bridge)
 	_kit_props(root, t, h, fps)
 	# --- piles of snow against walls and street corners
 	for p in [Vector2(-30, -45), Vector2(-44, 44), Vector2(8, 44), Vector2(46, 45), Vector2(-52, 4), Vector2(52, -4), Vector2(26, -45), Vector2(60, -45)]:
