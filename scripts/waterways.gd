@@ -109,6 +109,18 @@ static func water_distance(p: Vector2) -> float:
 	var d := minf(river_probe(p).x - WATERLINE, p.distance_to(LAKE) - LAKE_SHORE)
 	return minf(d, p.distance_to(MOUND + Vector2(-26.0, 0.0)) - 16.0)          ## and the foot of the falls
 
+## Does the cell x0..x1, z0..z1 of the far landscape (Foothills, ValleyFloor) cover the tunnel? Those coarse meshes slope up between points 60 m
+## apart near the world edge; once the tunnel was cut, the slope showed through inside the tunnel and in front of the portal as a dark flat surface. Cells over
+## the tunnel are left out (the real terrain and the hill redrawn over the roof cover that ground).
+static func far_cell_over_tunnel(x0: float, x1: float, z0: float, z1: float) -> bool:
+	var lo := Vector2(TUNNEL_X - 14.0, PORTAL_Z - 8.0)
+	var hi := Vector2(BEND_END_X + 10.0, BACK_Z + 10.0)
+	return minf(x0, x1) < hi.x and maxf(x0, x1) > lo.x and minf(z0, z1) < hi.y and maxf(z0, z1) > lo.y
+
+## Is p over the tunnel, its portal or the ground cut for it? (No trees or plants there: they would stand inside the tunnel.)
+static func near_tunnel(p: Vector2, margin: float = 4.0) -> bool:
+	return _tunnel_sd(p) < margin or (absf(p.x - TUNNEL_X) < 22.0 and p.y > PORTAL_Z - 6.0 and p.y < PORTAL_Z + 4.0)
+
 ## Is p in front of the tunnel portal, where the player is turned back?
 static func at_portal(p: Vector2) -> bool:
 	return absf(p.x - TUNNEL_X) < TUNNEL_HALF + 2.0 and p.y > PORTAL_Z - 5.0 and p.y < PORTAL_Z + 2.0

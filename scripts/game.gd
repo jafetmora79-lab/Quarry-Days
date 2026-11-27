@@ -1356,7 +1356,7 @@ func _forest_ok(p: Vector2) -> bool:
 		return false
 	if in_town(p, 8.0):
 		return false
-	if Waterways.water_distance(p) < 3.0:
+	if Waterways.water_distance(p) < 3.0 or Waterways.near_tunnel(p):
 		return false
 	return road_distance(p) > 7.0
 

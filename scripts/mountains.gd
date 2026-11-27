@@ -85,6 +85,8 @@ static func _build_floor(g, avg: float, noise: FastNoiseLite, mat: Material, rng
 			# cells deep inside the playable ground are covered by the real terrain
 			if maxf(maxf(absf(x0), absf(x1)), maxf(absf(z0), absf(z1))) < PLAY - 100.0:
 				continue
+			if Waterways.far_cell_over_tunnel(x0, x1, z0, z1):
+				continue
 			var p00 := Vector3(x0, hs[j * n + i], z0)
 			var p10 := Vector3(x1, hs[j * n + i + 1], z0)
 			var p01 := Vector3(x0, hs[(j + 1) * n + i], z1)

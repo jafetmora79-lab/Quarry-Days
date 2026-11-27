@@ -65,10 +65,10 @@ func run() -> void:
 	var wet_trees := 0
 	for i in g.tree_pos.size():
 		var t: Vector3 = g.tree_pos[i]
-		if Waterways.water_distance(Vector2(t.x, t.z)) < 0.0:
+		if Waterways.water_distance(Vector2(t.x, t.z)) < 0.0 or Waterways.near_tunnel(Vector2(t.x, t.z), 0.0):
 			wet_trees += 1
 	if wet_trees > 0:
 		fails += 1
-		print("FAIL: %d trees stand in the water" % wet_trees)
+		print("FAIL: %d trees stand in the water or the tunnel" % wet_trees)
 	print("RESULT: water, %d failures" % fails)
 	quit(1 if fails > 0 else 0)
