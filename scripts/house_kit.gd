@@ -314,11 +314,28 @@ static func walls(parent: Node, size: Vector2, h: float, door_w: float, style: S
 	wall_open(parent, front_piece, Vector3(-(door_w * 0.5 + seg * 0.5 + 0.1), 0, hz), true, seg + 0.2, h, 0.0, front_wins, {}, 1)
 	wall_open(parent, front_piece, Vector3(door_w * 0.5 + seg * 0.5 + 0.1, 0, hz), true, seg + 0.2, h, 0.0, front_wins, {}, 2)
 	var lintel := 3.5 if style == "barn" else 2.2                     ## a barn's doorway is tall enough for the hay wagon
-	wall_run(parent, "wall_plain" if style != "barn" else "barn_wall", Vector3(0, 0, hz), true, door_w, lintel, h - lintel, 0.0, 0)
+	if style == "chapel":
+		lintel = 2.7                                              ## the chapel's tall double doors (its door frame is 2.7 m)
+	wall_run(parent, front_piece, Vector3(0, 0, hz), true, door_w, lintel, h - lintel, 0.0, 0)    ## above the door: the same wall as round it (note 33: the chapel had a strip of log wall there)
 	if style == "barn":                                     ## the two big sliding doors, pushed open and parked against the front wall either side of the doorway
 		for ds: float in [-1.0, 1.0]:
 			place(parent, "barn_wall", Vector3(ds * (door_w * 0.5 + 0.95), 0.0, hz + 0.3), 0.0, Vector3(1.9, 3.45, 0.2))
 			Kit.box(parent, Vector3(ds * (door_w * 0.5 + 0.95), 3.58, hz + 0.45), Vector3(2.0, 0.1, 0.1), Color(0.18, 0.16, 0.16), false)     ## the track they slide on
+	# the inside of the walls, with frames round the doorway and the windows
+	var ow: float = side_win.get("w", 1.0)
+	var oy0: float = side_win.get("y0", 0.95)
+	var oy1: float = side_win.get("y1", 1.9)
+	var side_ops: Array = []
+	for w: float in side_wins:
+		side_ops.append([w, ow, oy0, oy1])
+	var front_ops: Array = [[0.0, door_w, 0.0, lintel]]
+	for sgn: float in [-1.0, 1.0]:
+		for w: float in front_wins:
+			front_ops.append([sgn * (door_w * 0.5 + seg * 0.5 + 0.1) + w, 1.0, 0.95, 1.9])
+	lining(parent as Node3D, [[Vector3(0, 0, -hz), true, size.x - 0.42, Vector3(0, 0, 1), []],
+		[Vector3(-hx, 0, 0), false, size.y - 0.42, Vector3(1, 0, 0), side_ops],
+		[Vector3(hx, 0, 0), false, size.y - 0.42, Vector3(-1, 0, 0), side_ops],
+		[Vector3(0, 0, hz), true, size.x - 0.42, Vector3(0, 0, -1), front_ops]], h, "log" if style == "log" else "plank", Vector2(size.x - 0.4, size.y - 0.4))
 	Kit.box(parent, Vector3(0, h * 0.5, -hz), Vector3(size.x, h, 0.35), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(-hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
 	Kit.box(parent, Vector3(hx, h * 0.5, 0), Vector3(0.35, h, size.y), Color.WHITE, true, false)
@@ -408,10 +425,26 @@ static func chapel_extras(parent: Node, size: Vector2, h: float) -> void:
 	var rise := (size.x + 1.0) * 0.38
 	place(parent, "chapel_steeple", Vector3(0, h + rise - 0.9, hz - 1.6), 0.0, Vector3(0, 4.2, 0))
 	for row in 4:
-		var z := -hz + 2.0 + float(row) * 1.6
+		var z := -hz + 2.9 + float(row) * 1.5
 		for sx: float in [-1.0, 1.0]:
 			place(parent, "pew", Vector3(sx * 1.9, 0.1, z), 0.0, Vector3(2.4, 1.0, 0.7))
 			Kit.box(parent, Vector3(sx * 1.9, 0.5, z), Vector3(2.4, 1.0, 0.6), Color.WHITE, true, false)
+
+	# the chancel at the far end (note 33): a raised wooden platform with a step, a pulpit on it facing the pews, a cross on the wall and two candles
+	var wood := Color(0.44, 0.31, 0.2)
+	var dark := Color(0.3, 0.21, 0.14)
+	Kit.box(parent, Vector3(0, 0.2, -hz + 1.1), Vector3(size.x - 1.2, 0.4, 1.8), wood)
+	Kit.box(parent, Vector3(0, 0.1, -hz + 2.15), Vector3(size.x - 2.2, 0.2, 0.4), wood)
+	Kit.box(parent, Vector3(0, 0.41, -hz + 1.1), Vector3(size.x - 1.1, 0.03, 1.85), Color(0.55, 0.18, 0.16), false)        ## a red runner on it
+	Kit.box(parent, Vector3(1.2, 0.95, -hz + 1.3), Vector3(0.7, 1.1, 0.5), dark)                                            ## the pulpit
+	var top := Kit.box(parent, Vector3(1.2, 1.55, -hz + 1.42), Vector3(0.8, 0.06, 0.6), dark, false)
+	top.rotation.x = 0.35
+	Kit.box(parent, Vector3(0, 2.1, -hz + 0.28), Vector3(0.14, 1.3, 0.08), Color(0.6, 0.5, 0.32), false)                    ## the cross
+	Kit.box(parent, Vector3(0, 2.35, -hz + 0.28), Vector3(0.7, 0.14, 0.08), Color(0.6, 0.5, 0.32), false)
+	Kit.box(parent, Vector3(0, 0.85, -hz + 0.6), Vector3(1.8, 0.9, 0.6), Color(0.86, 0.84, 0.78))                          ## the altar under its cloth
+	for cx: float in [-0.7, 0.7]:
+		Kit.cyl(parent, Vector3(cx, 1.4, -hz + 0.6), 0.04, 0.2, Color(0.92, 0.9, 0.82))
+		Kit.glow(parent, Vector3(cx, 1.54, -hz + 0.6), Vector2(0.05, 0.08))
 
 ## A chimney that makes sense: a brick stack built up against the end wall from the ground, rising past the ridge, with its base sunk into the plinth.
 static func chimney(parent: Node, size: Vector2, h: float, side: float = -1.0) -> void:
@@ -495,3 +528,228 @@ static func _crop_ends(model: Node3D, lo: Vector3, ext: Vector3, crop_l: bool, c
 			nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			nm.surface_set_material(nm.get_surface_count() - 1, m.mesh.surface_get_material(s))
 		m.mesh = nm
+
+## The inside of a kit-built building's walls (the kit panels are modelled from outside only: from inside you saw through them to the shutters and
+## the backs of the logs, gaps between the log rows, and jagged cut log ends round the doors and windows). One mesh per building:
+## a backing plate just inside every wall, half-round logs on it for log buildings (plank seams for the others), cut round the openings with
+## sawn ends, and a wooden frame through the wall's thickness round every door and window that hides the kit's cut edges.
+## `specs`: one per wall, [centre on the wall line (local), along_x, length, inward direction (Vector3), openings]; an opening is
+## [centre along the wall, width, bottom y, top y] (bottom 0 = a doorway).
+static func lining(parent: Node3D, specs: Array, h: float, style: String, ceiling: Vector2 = Vector2.ZERO) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var logs := style == "log"
+	var rr := RandomNumberGenerator.new()
+	rr.seed = int(h * 100.0) + specs.size()
+	var plate_c := Color(0.4, 0.36, 0.33) if logs else Color(0.7, 0.64, 0.56)
+	var plank_c := Color(0.68, 0.63, 0.57)
+	var trim_c := Color(0.55, 0.45, 0.36)
+	var end_c := Color(0.86, 0.76, 0.62)
+	var inset := 0.21
+	var rad := 0.15
+	for sp: Array in specs:
+		var c: Vector3 = sp[0]
+		var dir := Vector3(1, 0, 0) if bool(sp[1]) else Vector3(0, 0, 1)
+		var length: float = sp[2]
+		var inw: Vector3 = sp[3]
+		var ops: Array = sp[4]
+		var pt := func(u: float, v: float, w: float) -> Vector3:
+			return c + dir * u + Vector3.UP * v + inw * w
+		var half := length * 0.5
+		# the backing plate, in columns between the openings' edges
+		var cuts: Array[float] = [-half, half]
+		for op: Array in ops:
+			cuts.append(clampf(float(op[0]) - float(op[1]) * 0.5, -half, half))
+			cuts.append(clampf(float(op[0]) + float(op[1]) * 0.5, -half, half))
+		cuts.sort()
+		for i in cuts.size() - 1:
+			var u0 := cuts[i]
+			var u1 := cuts[i + 1]
+			if u1 - u0 < 0.01:
+				continue
+			var um := (u0 + u1) * 0.5
+			var spans: Array = [[0.0, h]]
+			for op: Array in ops:
+				if absf(um - float(op[0])) < float(op[1]) * 0.5:
+					var nxt: Array = []
+					for s: Array in spans:
+						if float(op[2]) > float(s[0]):
+							nxt.append([float(s[0]), minf(float(op[2]), float(s[1]))])
+						if float(op[3]) < float(s[1]):
+							nxt.append([maxf(float(op[3]), float(s[0])), float(s[1])])
+					spans = nxt
+			for s: Array in spans:
+				if float(s[1]) - float(s[0]) > 0.01:
+					_quad(st, pt.call(u0, s[0], inset), pt.call(u1, s[0], inset), pt.call(u1, s[1], inset), pt.call(u0, s[1], inset), inw, plate_c if logs else plank_c)
+		# half-round logs (log buildings) or plank seams (the others)
+		var rows := int(floor(h / (rad * 2.0)))
+		for ri in rows:
+			var y := rad + ri * rad * 2.0
+			var segs: Array = [[-half, half]]
+			for op: Array in ops:
+				if y + rad * 0.6 > float(op[2]) and y - rad * 0.6 < float(op[3]):
+					var lo := float(op[0]) - float(op[1]) * 0.5
+					var hi := float(op[0]) + float(op[1]) * 0.5
+					var nxt: Array = []
+					for sg: Array in segs:
+						if hi <= float(sg[0]) or lo >= float(sg[1]):
+							nxt.append(sg)
+						else:
+							if lo > float(sg[0]) + 0.05:
+								nxt.append([float(sg[0]), lo])
+							if hi < float(sg[1]) - 0.05:
+								nxt.append([hi, float(sg[1])])
+					segs = nxt
+			var tone := 0.82 + rr.randf() * 0.22
+			for sg: Array in segs:
+				var u0 := float(sg[0])
+				var u1 := float(sg[1])
+				if logs:
+					var col := Color(0.58, 0.5, 0.43) * tone
+					for k in 4:
+						var a0 := -PI * 0.5 + PI * k / 4.0
+						var a1 := -PI * 0.5 + PI * (k + 1) / 4.0
+						var nm := (inw * cos((a0 + a1) * 0.5) + Vector3.UP * sin((a0 + a1) * 0.5)).normalized()
+						_quad(st, pt.call(u0, y + rad * sin(a0), inset + rad * cos(a0)), pt.call(u1, y + rad * sin(a0), inset + rad * cos(a0)),
+							pt.call(u1, y + rad * sin(a1), inset + rad * cos(a1)), pt.call(u0, y + rad * sin(a1), inset + rad * cos(a1)), nm, col)
+					for e: float in [u0, u1]:                     ## the sawn end of the log, where it stops at an opening or a corner
+						var en := dir * (-1.0 if e == u0 else 1.0)
+						for k in 4:
+							var a0 := -PI * 0.5 + PI * k / 4.0
+							var a1 := -PI * 0.5 + PI * (k + 1) / 4.0
+							_tri(st, pt.call(e, y, inset), pt.call(e, y + rad * sin(a0), inset + rad * cos(a0)), pt.call(e, y + rad * sin(a1), inset + rad * cos(a1)), en, end_c * tone)
+				else:
+					_quad(st, pt.call(u0, y - rad + 0.01, inset + 0.012), pt.call(u1, y - rad + 0.01, inset + 0.012), pt.call(u1, y - rad + 0.035, inset + 0.012), pt.call(u0, y - rad + 0.035, inset + 0.012), inw, plank_c * 0.62)
+		# a frame through the wall round every opening: jambs, a head, and a sill under windows
+		for op: Array in ops:
+			var oc := float(op[0])
+			var ow := float(op[1])
+			var y0 := float(op[2])
+			var y1 := float(op[3])
+			var w_out := -0.26
+			var w_in := inset + (rad * 2.0 if logs else 0.05) + 0.02
+			_board(st, pt, oc - ow * 0.5 - 0.1, oc - ow * 0.5, y0, y1 + 0.1, w_out, w_in, dir, inw, trim_c)
+			_board(st, pt, oc + ow * 0.5, oc + ow * 0.5 + 0.1, y0, y1 + 0.1, w_out, w_in, dir, inw, trim_c)
+			_board_h(st, pt, oc - ow * 0.5 - 0.1, oc + ow * 0.5 + 0.1, y1, y1 + 0.12, w_out, w_in, inw, trim_c)
+			if y0 > 0.05:
+				_board_h(st, pt, oc - ow * 0.5 - 0.14, oc + ow * 0.5 + 0.14, y0 - 0.08, y0, w_out, w_in + 0.06, inw, trim_c)
+	# a plank ceiling at the top of the walls (town buildings): hides the underside of the kit roof, the icicles modelled along its eaves and the
+	# daylight where the roof meets the walls; boards with a dark seam every 0.3 m and two beams across
+	if ceiling != Vector2.ZERO:
+		var cy := h - 0.02
+		var hx := ceiling.x * 0.5
+		var hz := ceiling.y * 0.5
+		_quad(st, Vector3(-hx, cy, -hz), Vector3(hx, cy, -hz), Vector3(hx, cy, hz), Vector3(-hx, cy, hz), Vector3.DOWN, plank_c * 0.92)
+		var z := -hz + 0.3
+		while z < hz - 0.1:
+			_quad(st, Vector3(-hx, cy - 0.005, z - 0.012), Vector3(hx, cy - 0.005, z - 0.012), Vector3(hx, cy - 0.005, z + 0.012), Vector3(-hx, cy - 0.005, z + 0.012), Vector3.DOWN, plank_c * 0.55)
+			z += 0.3
+		for bx: float in [-hx * 0.45, hx * 0.45]:
+			var bpt := func(u: float, v: float, w: float) -> Vector3:
+				return Vector3(bx, cy, 0.0) + Vector3(0, 0, 1) * u + Vector3.UP * v + Vector3(1, 0, 0) * w
+			_board_h(st, bpt, -hz, hz, -0.2, 0.0, -0.1, 0.1, Vector3(1, 0, 0), trim_c * 0.85)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	m.metallic_specular = 0.0
+	var tex := load("res://assets/textures/T_log_weathered_pixel.png") as Texture2D
+	if tex != null:
+		m.albedo_texture = tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(0.55, 0.55, 0.55)
+	var mi := MeshInstance3D.new()
+	mi.name = "WallLining"
+	mi.mesh = st.commit()
+	mi.material_override = m
+	parent.add_child(mi)
+	return mi
+
+## Godot draws a triangle's front where its corners run clockwise; this emits the face so it looks toward `n`.
+static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, col: Color) -> void:
+	var order := [a, b, c] if (b - a).cross(c - a).dot(n) < 0.0 else [a, c, b]
+	for v: Vector3 in order:
+		st.set_normal(n)
+		st.set_color(col)
+		st.add_vertex(v)
+
+static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color) -> void:
+	_tri(st, a, b, c, n, col)
+	_tri(st, a, c, d, n, col)
+
+## A vertical board of an opening's frame (u0..u1 along the wall, y0..y1, through the wall from w0 outside to w1 inside).
+static func _board(st: SurfaceTool, pt: Callable, u0: float, u1: float, y0: float, y1: float, w0: float, w1: float, dir: Vector3, inw: Vector3, col: Color) -> void:
+	_quad(st, pt.call(u0, y0, w1), pt.call(u1, y0, w1), pt.call(u1, y1, w1), pt.call(u0, y1, w1), inw, col * 1.05)
+	_quad(st, pt.call(u0, y0, w0), pt.call(u1, y0, w0), pt.call(u1, y1, w0), pt.call(u0, y1, w0), -inw, col)
+	_quad(st, pt.call(u0, y0, w0), pt.call(u0, y0, w1), pt.call(u0, y1, w1), pt.call(u0, y1, w0), -dir, col * 0.9)
+	_quad(st, pt.call(u1, y0, w0), pt.call(u1, y0, w1), pt.call(u1, y1, w1), pt.call(u1, y1, w0), dir, col * 0.9)
+
+## A horizontal board of the frame (the head or the sill): its top, bottom, inside and outside faces.
+static func _board_h(st: SurfaceTool, pt: Callable, u0: float, u1: float, y0: float, y1: float, w0: float, w1: float, inw: Vector3, col: Color) -> void:
+	_quad(st, pt.call(u0, y1, w0), pt.call(u1, y1, w0), pt.call(u1, y1, w1), pt.call(u0, y1, w1), Vector3.UP, col * 1.1)
+	_quad(st, pt.call(u0, y0, w0), pt.call(u1, y0, w0), pt.call(u1, y0, w1), pt.call(u0, y0, w1), Vector3.DOWN, col * 0.85)
+	_quad(st, pt.call(u0, y0, w1), pt.call(u1, y0, w1), pt.call(u1, y1, w1), pt.call(u0, y1, w1), inw, col)
+	_quad(st, pt.call(u0, y0, w0), pt.call(u1, y0, w0), pt.call(u1, y1, w0), pt.call(u0, y1, w0), -inw, col)
+
+## Makes a kit windmill's sails turn (note 34). The Meshy windmill is one mesh; its sails are the triangles in front of the tower (model z above
+## `z_cut`, above `y_min`). They are moved into their own mesh on a pivot at their hub, which spins slowly; the rest stays as it was.
+static func spin_blades(model: Node3D, z_cut: float = 0.15, y_min: float = -0.1, period: float = 9.0) -> void:
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null or mi.mesh.get_surface_count() != 1:
+			continue
+		var arr := mi.mesh.surface_get_arrays(0)
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		if arr[Mesh.ARRAY_INDEX] == null:
+			continue
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var keep := PackedInt32Array()
+		var sails := PackedInt32Array()
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for t in idx.size() / 3:
+			var ia := idx[t * 3]
+			var ib := idx[t * 3 + 1]
+			var ic := idx[t * 3 + 2]
+			var front := true
+			for v: Vector3 in [vs[ia], vs[ib], vs[ic]]:
+				if v.z <= z_cut or v.y <= y_min:
+					front = false
+			if front:
+				sails.append_array([ia, ib, ic])
+				for v: Vector3 in [vs[ia], vs[ib], vs[ic]]:
+					lo = Vector2(minf(lo.x, v.x), minf(lo.y, v.y))
+					hi = Vector2(maxf(hi.x, v.x), maxf(hi.y, v.y))
+			else:
+				keep.append_array([ia, ib, ic])
+		if sails.size() < 30:
+			continue
+		var mat: Material = mi.material_override if mi.material_override != null else mi.get_active_material(0)
+		var a_keep := arr.duplicate()
+		a_keep[Mesh.ARRAY_INDEX] = keep
+		var m_keep := ArrayMesh.new()
+		m_keep.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a_keep)
+		mi.mesh = m_keep
+		mi.set_surface_override_material(0, mat)
+		var hub := Vector3((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, z_cut)
+		var a_sail := arr.duplicate()
+		var moved := vs.duplicate()
+		for i in moved.size():
+			moved[i] -= hub
+		a_sail[Mesh.ARRAY_VERTEX] = moved
+		a_sail[Mesh.ARRAY_INDEX] = sails
+		var m_sail := ArrayMesh.new()
+		m_sail.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a_sail)
+		var pivot := Node3D.new()
+		pivot.name = "Sails"
+		pivot.position = hub
+		pivot.set_meta("no_batch", true)
+		mi.add_child(pivot)
+		var smi := MeshInstance3D.new()
+		smi.mesh = m_sail
+		smi.material_override = mat
+		smi.set_meta("no_batch", true)
+		pivot.add_child(smi)
+		mi.set_meta("no_batch", true)
+		var tw := pivot.create_tween().set_loops()
+		tw.tween_property(pivot, "rotation:z", -TAU, period).as_relative()

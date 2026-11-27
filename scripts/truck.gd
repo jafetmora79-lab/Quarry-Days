@@ -364,6 +364,7 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 	else:
 		velocity.y -= GRAVITY * dt
 	move_and_slide()
+	_tell_blocked()
 	if has_plough and absf(v) > 2.5:
 		for i in get_slide_collision_count():
 			var hit_b := get_slide_collision(i).get_collider()
@@ -414,3 +415,18 @@ func _tilt(dt: float) -> void:
 	var hl: float = game.ground_at(gp.x - right.x * 1.0, gp.z - right.z * 1.0)
 	model.rotation.x = lerpf(model.rotation.x, atan2(hf - hb, 3.6), minf(1.0, 8.0 * dt))
 	model.rotation.z = lerpf(model.rotation.z, atan2(hr - hl, 2.0), minf(1.0, 8.0 * dt))
+
+var _blocked_cd := 0.0
+
+## Driving into a drift or a fallen tree (note 35): the truck stops, and a line says what to do about it.
+func _tell_blocked() -> void:
+	_blocked_cd = maxf(0.0, _blocked_cd - get_physics_process_delta_time())
+	if _blocked_cd > 0.0 or game == null:
+		return
+	for i in get_slide_collision_count():
+		var hit_b := get_slide_collision(i).get_collider()
+		if hit_b is RoadBlock and not (has_plough and (hit_b as RoadBlock).kind == "drift"):
+			var drift := (hit_b as RoadBlock).kind == "drift"
+			game.hud.say("A snow drift blocks the road. Step out (E) and dig it out with the shovel." if drift else "A fallen pine blocks the road. Step out (E) and chop it up with the axe.")
+			_blocked_cd = 6.0
+			return

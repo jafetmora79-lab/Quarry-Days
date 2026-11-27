@@ -62,7 +62,30 @@ static func halo(parent: Node, pos: Vector3, size: float) -> void:
 	mi.layers = 2
 	parent.add_child(mi)
 
+## The plain snow grey every snow pile, ledge and cap was drawn in. It now always means the ground's own pixel snow (notes 31, 32).
+const SNOW_C := Color(0.6, 0.62, 0.66)
+static var _snow_shared: StandardMaterial3D = null
+
+## The ground's pixel snow, in world space so its pixels line up with the snow round it. One shared material.
+static func snow_mat() -> StandardMaterial3D:
+	if _snow_shared == null:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.62, 0.63, 0.66)
+		m.roughness = 1.0
+		m.metallic_specular = 0.0
+		var tex := load("res://assets/textures/T_snow_pixel.png") as Texture2D
+		if tex != null:
+			m.albedo_texture = tex
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+			m.uv1_triplanar = true
+			m.uv1_world_triplanar = true
+			m.uv1_scale = Vector3(0.09, 0.09, 0.09)
+		_snow_shared = m
+	return _snow_shared
+
 static func mat(c: Color, rough: float = 0.9) -> StandardMaterial3D:
+	if c.is_equal_approx(SNOW_C):
+		return snow_mat()
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
 	m.roughness = rough
@@ -868,7 +891,7 @@ static func snow_pile(parent: Node, pos: Vector3, radius: float, height: float) 
 	sm.radial_segments = 10
 	sm.rings = 5
 	mi.mesh = sm
-	mi.material_override = mat(Color(0.6, 0.62, 0.66), 0.85)
+	mi.material_override = snow_mat()
 	mi.position = pos + Vector3(0, height * 0.25, 0)
 	mi.scale = Vector3(1.0, height / (radius * 2.0) * 1.6, 1.0)
 	parent.add_child(mi)

@@ -379,7 +379,7 @@ static func build_tunnel(g: Node3D, terrain_mat: Material) -> Node3D:
 	# either side, a keystone, and snow lying on every ledge
 	var stone_m := _stone_mat(Color(0.78, 0.76, 0.74))
 	var frame_m := _stone_mat(Color(0.52, 0.5, 0.5))
-	var snow_c := Color(0.86, 0.88, 0.92)
+	var snow_c := Kit.SNOW_C                                ## pixel snow (Kit.mat turns this colour into the ground's snow)
 	var fz := PORTAL_Z + 0.9
 	_skin(Kit.box(root, Vector3((TUNNEL_X - 16.0 + x0) * 0.5, fl + 5.0, fz), Vector3(x0 - (TUNNEL_X - 16.0), 11.0, 1.8), concrete), stone_m)
 	_skin(Kit.box(root, Vector3((x1 + TUNNEL_X + 16.0) * 0.5, fl + 5.0, fz), Vector3(TUNNEL_X + 16.0 - x1, 11.0, 1.8), concrete), stone_m)

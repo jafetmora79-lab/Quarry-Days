@@ -64,7 +64,9 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var barn := _at(t, 106, -66, h)
 	Kit.building(root, barn, Vector2(14, 10), 0.0, "", Color(0.45, 0.18, 0.14), {"h": 4.6, "tint": Color(0.5, 0.2, 0.15), "chimney": false, "wall": "barn", "door": 3.6})
 	_prop(root, "silo", _at(t, 120, -66, h), 0.0, Vector3(0, 9.0, 0), Vector3(3.2, 9.0, 3.2))
-	_prop(root, "windmill", _at(t, 92, -76, h), 0.0, Vector3(6.0, 10.0, 3.9), Vector3(3.6, 5.0, 3.0))
+	var mill := _prop(root, "windmill", _at(t, 92, -76, h), 0.0, Vector3(6.0, 10.0, 3.9), Vector3(3.6, 5.0, 3.0))
+	if mill != null:
+		HouseKit.spin_blades(mill)
 	Kit.fence_rect(root, _at(t, 108, -62, h), Vector2(52, 36), 1, 5.0)
 	for i in 4:
 		Kit.crate(root, _at(t, 96 + i * 1.1, -50, h), 0.9, 0.2 * i)
@@ -74,8 +76,16 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 		fps.append(Rect2(cp.x - r.z * 0.5, cp.z - r.w * 0.5, r.z, r.w))
 	# --- plaza: paving, well, lamps, benches
 	var plaza := _at(t, 0, 0, h)
-	Kit.box(root, plaza + Vector3(0, 0.06, 0), Vector3(36, 0.12, 22), Color(0.58, 0.58, 0.6), false)
-	Kit.box(root, plaza + Vector3(0, 0.14, 0), Vector3(34.4, 0.05, 20.4), Color(0.88, 0.9, 0.95), false)
+	# the square: a low stone kerb round trodden snow, the same packed snow as the roads (note 31: it was a flat plain white sheet)
+	var kerb := Kit.box(root, plaza + Vector3(0, 0.06, 0), Vector3(36, 0.12, 22), Color(0.58, 0.58, 0.6), false)
+	var paved := Kit.box(root, plaza + Vector3(0, 0.14, 0), Vector3(34.4, 0.05, 20.4), Color(0.88, 0.9, 0.95), false)
+	var road_m := Kit._tex_mat("res://assets/textures/T_road_pixel.png", Color(0.95, 0.93, 0.92), 0.12)
+	road_m.uv1_world_triplanar = true
+	var kerb_m := Kit._tex_mat("res://assets/textures/T_stone_pixel.png", Color(0.72, 0.7, 0.68), 0.3)
+	kerb_m.uv1_world_triplanar = true
+	for spec: Array in [[kerb, kerb_m], [paved, road_m]]:
+		for mi in (spec[0] as Node).find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = spec[1]
 	_prop(root, "well", plaza, 0.0, Vector3(2.5, 2.7, 2.0), Vector3(1.9, 1.0, 1.9))
 	for sx in [-16.0, 16.0]:
 		for sz in [-9.0, 9.0]:
@@ -185,11 +195,12 @@ static func _scatter_houses(root: Node3D, game: Node3D, t: Vector2, h: Callable,
 				fps.append(Rect2(p.x - 7.0, p.z - 7.0, 14.0, 14.0))
 
 ## A Meshy kit piece with an optional invisible collision box (hit = its size) so it can be walked into but not through.
-static func _prop(root: Node3D, name: String, pos: Vector3, yaw: float, size: Vector3, hit: Vector3 = Vector3.ZERO) -> void:
-	HouseKit.place(root, name, pos, yaw, size)
+static func _prop(root: Node3D, name: String, pos: Vector3, yaw: float, size: Vector3, hit: Vector3 = Vector3.ZERO) -> Node3D:
+	var placed := HouseKit.place(root, name, pos, yaw, size)
 	if hit != Vector3.ZERO:
 		var b := Kit.box(root, pos + Vector3(0, hit.y * 0.5, 0), hit, Color.WHITE, true, false)
 		b.rotation.y = yaw
+	return placed
 
 ## The kit's props, spread over the town and the farm: mailboxes and signposts at the roads, picnic tables, hay, wood piles, barrels and crates, the garage with its tyres and drums.
 static func _kit_props(root: Node3D, t: Vector2, h: Callable, fps: Array) -> void:

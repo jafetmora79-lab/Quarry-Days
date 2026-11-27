@@ -75,12 +75,19 @@ func setup(g) -> void:
 		f.talk_cd = 0.0
 		folk.append(f)
 
+const PLAZA_THINGS: Array[Vector2] = [Vector2(-12.5, -6.5), Vector2(12.5, -6.5), Vector2(-12.5, 6.5), Vector2(12.5, 6.5), Vector2(-8.5, 3.5), Vector2(-2.0, -6.0),
+	Vector2(9.0, -4.0), Vector2(9.0, 4.5), Vector2(-10.5, -2.5), Vector2(-7.0, 8.5), Vector2(7.0, -8.5)]
+
 func _plaza_spot() -> Vector3:
 	var t: Vector2 = game.TOWN
 	for tries in 10:
 		var u := rng.randf_range(-15.0, 15.0)
 		var v := rng.randf_range(-8.0, 8.0)
-		if Vector2(u, v).length() > 4.5:
+		var clear := Vector2(u, v).length() > 4.5
+		for o: Vector2 in PLAZA_THINGS:                ## the spruces, tables, chairs and benches on the square
+			if Vector2(u, v).distance_to(o) < 2.4:
+				clear = false
+		if clear:
 			return Vector3(t.x + u, game.ground_at(t.x + u, t.y + v), t.y + v)
 	return Vector3(t.x + 10.0, game.ground_at(t.x + 10.0, t.y), t.y)
 

@@ -179,6 +179,7 @@ func _ready() -> void:
 	_build_town_streets()
 	_build_dry_grass()
 	_build_town_vegetation()
+	_build_plaza_dressing()
 	var town_node := get_node_or_null("Town") as Node3D
 	if town_node != null:
 		static_stats = StaticBatcher.merge(town_node)
@@ -615,6 +616,12 @@ func _build_cabin() -> void:
 		HouseKit.place(chinked, "wall_chinked", Vector3(sx * cx, -0.12, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H + 0.12, 0.4))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * (cx + 0.08), 0.8, WIN_SIDE_Z), sx * PI * 0.5, Vector3(1.45, 1.1, 0.3))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * WIN_FRONT_X, 0.8, cz + 0.12), 0.0, Vector3(1.15, 1.0, 0.25))      ## the front windows are mounted on the door wall's logs
+	# the inside of the walls: half-round logs, with frames round the door and the four windows (the kit panels are modelled from outside only)
+	var side_ops: Array = [[WIN_SIDE_Z, 1.15, 0.85, 1.85]]
+	HouseKit.lining(r, [[Vector3(0, 0, -cz), true, cx * 2.0 - 0.42, Vector3(0, 0, 1), []],
+		[Vector3(-cx, 0, 0), false, cz * 2.0 - 0.42, Vector3(1, 0, 0), side_ops],
+		[Vector3(cx, 0, 0), false, cz * 2.0 - 0.42, Vector3(-1, 0, 0), side_ops],
+		[Vector3(0, 0, cz), true, cx * 2.0 - 0.42, Vector3(0, 0, -1), [[0.0, 1.3, 0.0, 2.05], [-WIN_FRONT_X, 1.0, 0.9, 1.75], [WIN_FRONT_X, 1.0, 0.9, 1.75]]]], CABIN_H, "log")
 	# collision: boxes behind the panels (the door gap stays open)
 	Kit.box(r, Vector3(0, CABIN_H * 0.5, -cz), Vector3(cx * 2 + 0.4, CABIN_H, 0.35), Color.WHITE, true, false)
 	Kit.box(r, Vector3(-cx, CABIN_H * 0.5, 0), Vector3(0.35, CABIN_H, cz * 2 + 0.4), Color.WHITE, true, false)
@@ -2292,6 +2299,58 @@ func _build_road_details() -> void:
 			Kit.box(sign_root, Vector3(0, 2.48, 0.07), Vector3(0.42, 0.06, 0.05), Color(0.6, 0.62, 0.66), false)
 		s_w += 6.0
 
+## The town square (note 31): four small spruces at its corners, two more picnic tables, and two little cafe tables with chairs, all with snow
+## on them. Everything is solid.
+func _build_plaza_dressing() -> void:
+	var town := get_node_or_null("Town") as Node3D
+	if town == null:
+		return
+	var pz := Vector3(TOWN.x, ground_at(TOWN.x, TOWN.y) + 0.16, TOWN.y)
+	var spruces: Array = []
+	for c: Vector2 in [Vector2(-12.5, -6.5), Vector2(12.5, -6.5), Vector2(-12.5, 6.5), Vector2(12.5, 6.5)]:
+		var sc := 0.55 + 0.1 * absf(sin(c.x + c.y))
+		spruces.append(Transform3D(Basis(Vector3.UP, c.x * 0.37).scaled(Vector3(sc, sc, sc)), pz + Vector3(c.x, -0.04, c.y)))
+		_solid_post(pz + Vector3(c.x, 0, c.y), 0.45, 3.0)
+		Kit.snow_pile(town, pz + Vector3(c.x, -0.1, c.y), 1.1, 0.35)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = tree_meshes[0]
+	mm.instance_count = spruces.size()
+	for i in spruces.size():
+		mm.set_instance_transform(i, spruces[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "PlazaSpruces"
+	mmi.multimesh = mm
+	mmi.material_override = tree_mats[0]
+	add_child(mmi)
+	for spec: Vector3 in [Vector3(-8.5, 3.5, 0.2), Vector3(-2.0, -6.0, -0.15)]:
+		HouseKit.place(town, "picnic", pz + Vector3(spec.x, -0.02, spec.y), spec.z, Vector3(2.4, 1.1, 1.8))
+		Kit.box(town, pz + Vector3(spec.x, 0.45, spec.y), Vector3(2.2, 0.9, 1.6), Color.WHITE, true, false).rotation.y = spec.z
+	var wood := Color(0.42, 0.3, 0.2)
+	for t: Vector3 in [Vector3(9.0, 4.5, 0.3), Vector3(-10.5, -2.5, 1.1)]:
+		var root := Node3D.new()
+		root.position = pz + Vector3(t.x, 0.0, t.y)
+		root.rotation.y = t.z
+		town.add_child(root)
+		Kit.cyl(root, Vector3(0, 0.38, 0), 0.06, 0.76, Color(0.2, 0.2, 0.22))
+		Kit.cyl(root, Vector3(0, 0.03, 0), 0.28, 0.06, Color(0.2, 0.2, 0.22))
+		Kit.cyl(root, Vector3(0, 0.78, 0), 0.5, 0.05, wood)
+		Kit.cyl(root, Vector3(0, 0.82, 0), 0.47, 0.04, Kit.SNOW_C)
+		for k in 3:
+			var a := TAU * k / 3.0 + 0.4
+			var ch := Node3D.new()
+			ch.position = Vector3(cos(a) * 0.85, 0, sin(a) * 0.85)
+			ch.rotation.y = -a - PI * 0.5
+			root.add_child(ch)
+			Kit.box(ch, Vector3(0, 0.45, 0), Vector3(0.44, 0.05, 0.44), wood, false)
+			Kit.box(ch, Vector3(0, 0.49, 0), Vector3(0.4, 0.04, 0.4), Kit.SNOW_C, false)
+			Kit.box(ch, Vector3(0, 0.74, 0.2), Vector3(0.44, 0.5, 0.05), wood, false)
+			Kit.box(ch, Vector3(0, 1.0, 0.2), Vector3(0.46, 0.04, 0.08), Kit.SNOW_C, false)
+			for lx: float in [-0.18, 0.18]:
+				for lz: float in [-0.18, 0.18]:
+					Kit.box(ch, Vector3(lx, 0.22, lz), Vector3(0.05, 0.45, 0.05), wood, false)
+		Kit.box(root, Vector3(0, 0.5, 0), Vector3(2.0, 1.0, 2.0), Color.WHITE, true, false)
+
 ## Greenery in town, not crazy like the forest: bushes, ferns, grass, stones, stumps, fallen logs and a few small trees clustered around the buildings.
 func _build_town_vegetation() -> void:
 	var specs := {
@@ -3801,7 +3860,7 @@ func enter_truck() -> void:
 	player.frozen = true
 	player.body_shape.disabled = true
 	player.axe.visible = false
-	hud.say("Engine on. W and S drive, A and D steer, Space brakes, E gets you out." if blocks.is_empty() else "The road is still blocked. Clear the drifts and fallen trees first.")
+	hud.say("Engine on. W and S drive, A and D steer, Space brakes, E gets you out." if blocks.is_empty() else "Engine on. The road is blocked further down: drive up to each drift or fallen tree, step out (E), clear it, and drive on.")
 	sync_driver()
 
 func exit_truck() -> void:
