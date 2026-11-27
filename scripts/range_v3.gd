@@ -68,6 +68,11 @@ func _load_shapes() -> void:
 		var mesh: Mesh = Kit.merged_mesh(DIR + "MTN_peak_%d.glb" % i)
 		if mesh == null:
 			continue
+		mesh = _stand_on_base(mesh)                      ## Meshy models come centred on their middle: put the foot at y 0, centred in x and z
+		var tex: Texture2D = null
+		var sm := mesh.surface_get_material(0)
+		if sm is StandardMaterial3D:
+			tex = (sm as StandardMaterial3D).albedo_texture
 		var bb := mesh.get_aabb()
 		var grid := PackedFloat32Array()
 		grid.resize(SHAPE_N * SHAPE_N)
@@ -109,7 +114,24 @@ func _load_shapes() -> void:
 						var h := l1 * a.y + l2 * b.y + l3 * c.y
 						if h > grid[cj * SHAPE_N + ci]:
 							grid[cj * SHAPE_N + ci] = h
-		shapes.append({"mesh": mesh, "aabb": bb, "grid": grid, "half": half})
+		shapes.append({"mesh": mesh, "aabb": bb, "grid": grid, "half": half, "tex": tex, "src_mat": sm})
+
+## A copy of the mesh moved so its lowest point is at y 0 and its middle over x = z = 0.
+func _stand_on_base(mesh: Mesh) -> Mesh:
+	var bb := mesh.get_aabb()
+	var shift := Vector3(-bb.get_center().x, -bb.position.y, -bb.get_center().z)
+	if shift.length() < 0.001:
+		return mesh
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(si)
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for k in vs.size():
+			vs[k] += shift
+		arr[Mesh.ARRAY_VERTEX] = vs
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(si, mesh.surface_get_material(si))
+	return out
 
 ## Height of the peak surface above its base at model-space (mx, mz), or -1 outside the peak.
 func _shape_h(s: Dictionary, mx: float, mz: float) -> float:
@@ -329,6 +351,20 @@ func build_terrain(mat: Material) -> MeshInstance3D:
 	return mi
 
 func build_peaks(root: Node3D, tex_mat: Material) -> int:
+	# each peak model (made from its own concept image in Meshy) has its own painted texture: one copy of the haze material per shape,
+	# listed with the others so the sky keeps them all in step
+	var per_shape: Array = []
+	var mats: Array = root.get_meta("materials", [])
+	for s: Dictionary in shapes:
+		var m: Material = tex_mat
+		if s.get("tex") != null and tex_mat is ShaderMaterial:
+			var sm2 := (tex_mat as ShaderMaterial).duplicate() as ShaderMaterial
+			var px := Kit.pixelate(s["src_mat"], 256) as StandardMaterial3D
+			sm2.set_shader_parameter("albedo_tex", px.albedo_texture if px != null else s["tex"])
+			mats.append(sm2)
+			m = sm2
+		per_shape.append(m)
+	root.set_meta("materials", mats)
 	for p: Dictionary in peaks:
 		var pos: Vector2 = p["pos"]
 		var sc: Vector3 = p["scale"]
@@ -338,7 +374,7 @@ func build_peaks(root: Node3D, tex_mat: Material) -> int:
 			p["base_y"] = by
 		var mi := MeshInstance3D.new()
 		mi.mesh = (shapes[int(p["shape"])] as Dictionary)["mesh"]
-		mi.material_override = tex_mat
+		mi.material_override = per_shape[int(p["shape"])]
 		mi.layers = 2
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.scale = sc
