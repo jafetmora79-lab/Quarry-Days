@@ -182,7 +182,7 @@ func _spawn_pos(extra: float = 0.0) -> Vector3:
 	for tries in 12:
 		var q := pp + dir.rotated(Vector3.UP, rng.randf_range(-0.5, 0.5)) * (SPAWN_DIST + extra)
 		var q2 := Vector2(q.x, q.z)
-		if absf(q.x) < game.LIMIT - 25.0 and absf(q.z) < game.LIMIT - 25.0 and not game.in_town(q2, 10.0) and not game.in_yard(q2) and not game.tree_near(q2, 1.5):
+		if absf(q.x) < game.LIMIT - 25.0 and absf(q.z) < game.LIMIT - 25.0 and not game.in_town(q2, 10.0) and not game.in_yard(q2) and not game.tree_near(q2, 1.5) and Waterways.water_distance(q2) > 4.0:
 			return q
 	return pp + dir * SPAWN_DIST
 
@@ -230,7 +230,7 @@ func _step_to(c: Critter, h: Vector3, dist: float) -> void:
 	if game.tree_near(Vector2(q.x, q.z), 0.9):
 		h = h.rotated(Vector3.UP, 0.8)
 		q = p + h * dist
-	if game.in_town(Vector2(q.x, q.z), 8.0) or game.in_yard(Vector2(q.x, q.z)):
+	if game.in_town(Vector2(q.x, q.z), 8.0) or game.in_yard(Vector2(q.x, q.z)) or Waterways.water_distance(Vector2(q.x, q.z)) < 1.0:
 		return
 	_place(c, q, h)
 
@@ -404,7 +404,7 @@ func _make_tracks(big: bool) -> void:
 	while d > 12.0:
 		var base := pp + dir * d + side * (0.25 if k % 2 == 0 else -0.25) * (2.0 if big else 1.0)
 		var q2 := Vector2(base.x, base.z)
-		if not game.in_town(q2, 6.0) and not game.in_yard(q2) and not game.tree_near(q2, 0.8):
+		if not game.in_town(q2, 6.0) and not game.in_yard(q2) and not game.tree_near(q2, 0.8) and Waterways.water_distance(q2) > 2.0:
 			var gy: float = game.ground_at(base.x, base.z)
 			var yaw := atan2(heading.x, heading.z)
 			var b := Basis(Vector3.UP, yaw)

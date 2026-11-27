@@ -266,8 +266,8 @@ func _lin(c: Color) -> Color:
 ## Foothills coloured by height and slope (all in the same muted palette as the trees and the peaks): a snowy forest floor low down, rock on the steep parts, snow above.
 func _terrain_colour(h: float, slope: float, mid: Vector3) -> Color:
 	var rel := h - y0
-	var forest := _lin(Color(0.62, 0.69, 0.68))
-	var forest_b := _lin(Color(0.56, 0.64, 0.62))
+	var forest := _lin(Color(0.72, 0.76, 0.8))           ## snowy low ground: pale cool grey like the playable snow (notes 27, 28: the old teal-green showed as odd green patches on the horizon)
+	var forest_b := _lin(Color(0.66, 0.7, 0.75))
 	var rock := _lin(Color(0.36, 0.39, 0.44))
 	var rock_b := _lin(Color(0.46, 0.48, 0.52))
 	var snow := _lin(Color(0.78, 0.8, 0.84))

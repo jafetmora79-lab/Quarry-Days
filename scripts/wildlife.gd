@@ -211,7 +211,7 @@ func _move(b: Beast, dist: float) -> bool:
 	var p := b.root.global_position
 	var q := p + b.heading * dist
 	var q2 := Vector2(q.x, q.z)
-	if absf(q.x) > game.LIMIT - 20.0 or absf(q.z) > game.LIMIT - 20.0 or game.in_town(q2, 3.0) or game.tree_near(q2, 0.9) or (b.state != "flee" and game.road_distance(q2) < 5.0):
+	if absf(q.x) > game.LIMIT - 20.0 or absf(q.z) > game.LIMIT - 20.0 or game.in_town(q2, 3.0) or game.tree_near(q2, 0.9) or Waterways.water_distance(q2) < 1.0 or (b.state != "flee" and game.road_distance(q2) < 5.0):
 		var turn := rng.randf_range(0.9, 1.6) * (1.0 if rng.randf() < 0.5 else -1.0)
 		b.heading = b.heading.rotated(Vector3.UP, turn)
 		return false

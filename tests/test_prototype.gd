@@ -30,11 +30,13 @@ func run() -> void:
 	# no floating houses: the ground under every building, yard and the plaza is level
 	var worst := 0.0
 	for fp in g.footprints:
+		if g.water_fps.has(fp) or Waterways.water_distance(fp.get_center()) < 0.0:
+			continue                                   ## the river, the lake and the bridge over it are a channel and a basin, not building plots
 		var hs: Array[float] = []
 		for q in [fp.position, fp.end, Vector2(fp.position.x, fp.end.y), Vector2(fp.end.x, fp.position.y), fp.get_center()]:
 			hs.append(g.height_at(q.x, q.y))
 		worst = maxf(worst, hs.max() - hs.min())
-	ok(g.footprints.size() > 15 and worst < 0.25, "every building sits on level ground (%d footprints, worst %.2f m)" % [g.footprints.size(), worst])
+	ok(g.footprints.size() - g.water_fps.size() > 15 and worst < 0.25, "every building sits on level ground (%d footprints, worst %.2f m)" % [g.footprints.size() - g.water_fps.size(), worst])
 	var yard_h := [g.height_at(-13.0, -12.0), g.height_at(13.0, -12.0), g.height_at(-13.0, 12.0), g.height_at(13.0, 12.0)]
 	ok(absf(yard_h.max() - yard_h.min()) < 0.25, "the cabin yard is level")
 	ok(g.tree_grid.size() > 50 and g.mm_list.size() > 20, "forest is tiled for culling (%d tiles)" % g.mm_list.size())

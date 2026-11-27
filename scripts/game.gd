@@ -31,7 +31,7 @@ const LIMIT := 565.0
 const MAP_RADIUS := 80.0
 const TOWN := Vector2(30, 425)
 const ROAD: Array[Vector2] = [Vector2(0, 12), Vector2(0, 28), Vector2(60, 34), Vector2(120, 40), Vector2(135, 50), Vector2(130, 62), Vector2(60, 72), Vector2(-40, 70), Vector2(-110, 76), Vector2(-125, 88), Vector2(-118, 100), Vector2(-40, 104), Vector2(50, 100), Vector2(115, 108), Vector2(128, 120), Vector2(120, 132), Vector2(50, 136), Vector2(-40, 132), Vector2(-105, 140), Vector2(-118, 152), Vector2(-108, 164), Vector2(-30, 168), Vector2(60, 164), Vector2(110, 172), Vector2(122, 184), Vector2(100, 198), Vector2(70, 214), Vector2(20, 250), Vector2(-10, 285), Vector2(35, 320), Vector2(60, 352), Vector2(30, 389)]
-const SOUTH: Array[Vector2] = [Vector2(30, 461), Vector2(30, 520)]
+const SOUTH: Array[Vector2] = [Vector2(30, 461), Vector2(30, 520), Vector2(30, 547)]          ## over the river bridge and on into the tunnel at the south hills (Waterways)
 const TOWN_HALF := Vector2(182.0, 106.0)
 
 var s: Survival = Survival.new()
@@ -132,6 +132,11 @@ var mm_vp: SubViewport
 var shops: Array = []
 var footprints: Array[Rect2] = []        ## ground taken by town buildings, yards, the plaza and the lake (world x, z)
 var boundary_cd: float = 0.0
+var terrain_mat: Material
+var water_fps: Array[Rect2] = []         ## the river's and lake's share of `footprints` (they keep houses, plants and snowbanks off the water)
+var last_dry := Vector3.INF              ## where the player last stood out of the water
+var last_dry_truck := Vector3.INF
+var water_cd: float = 0.0
 var landmarks: Array = []
 
 func _ready() -> void:
@@ -147,6 +152,10 @@ func _ready() -> void:
 		loop_world.append(Vector2(TOWN.x + p.x, TOWN.y + p.y))
 	_build_environment()
 	_build_terrain()
+	water_fps = Waterways.footprints()
+	footprints.append_array(water_fps)
+	Waterways.build(self)
+	Waterways.build_tunnel(self, terrain_mat)
 	_build_roads()
 	cabin_y = height_at(0.0, 0.0)
 	_build_cabin()
@@ -243,7 +252,15 @@ func _base_h(x: float, z: float) -> float:
 	var d := Vector2(maxf(absf(x - TOWN.x) - TOWN_HALF.x, 0.0), maxf(absf(z - TOWN.y) - TOWN_HALF.y, 0.0)).length()
 	return base * smoothstep(0.0, 40.0, d)
 
+## The terrain height: the hills, valley, roads and world edge (_height_raw), then the river, the lake, the waterfall hill and the south tunnel cut (Waterways.shape).
 func height_at(x: float, z: float) -> float:
+	return Waterways.shape(x, z, _height_raw(x, z), true)
+
+## The hillside as it was before the tunnel was cut into it (drawn back over the tunnel's roof).
+func height_at_uncut(x: float, z: float) -> float:
+	return Waterways.shape(x, z, _height_raw(x, z), false)
+
+func _height_raw(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var b := smoothstep(PLATEAU, PLATEAU + 26.0, p.length())
 	var d := Vector2(maxf(absf(x - TOWN.x) - TOWN_HALF.x, 0.0), maxf(absf(z - TOWN.y) - TOWN_HALF.y, 0.0)).length()
@@ -351,6 +368,7 @@ func _build_terrain() -> void:
 		m.uv1_triplanar = true
 		m.uv1_scale = Vector3(0.09, 0.09, 0.09)            ## 128 pixels over about 11 m: chunky pixels, about 9 cm each: clearly readable at walking distance
 	mi.material_override = m
+	terrain_mat = m
 	add_child(mi)
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -385,6 +403,8 @@ func _road_strip(pts: Array[Vector2], w: float, mat: StandardMaterial3D) -> void
 		right.append(Vector3(r.x, ground_at(r.x, r.y) + 0.12, r.y))
 	st.set_normal(Vector3.UP)
 	for i in left.size() - 1:
+		if Waterways.water_distance(samples[i]) < 2.0 and Waterways.water_distance(samples[i + 1]) < 2.0:
+			continue                                         ## the bridge carries the road over the river; the strip would dive into the water
 		for v: Vector3 in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]]:
 			st.add_vertex(v)
 	var mi := MeshInstance3D.new()
@@ -443,6 +463,8 @@ func _road_snow(pts: Array[Vector2], w: float) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3.UP)
 	for i in rows.size() - 1:
+		if Waterways.water_distance(samples[i]) < 2.0 and Waterways.water_distance(samples[i + 1]) < 2.0:
+			continue
 		for j in offs.size() - 1:
 			var p00: Array = rows[i][j]
 			var p01: Array = rows[i][j + 1]
@@ -1334,6 +1356,8 @@ func _forest_ok(p: Vector2) -> bool:
 		return false
 	if in_town(p, 8.0):
 		return false
+	if Waterways.water_distance(p) < 3.0:
+		return false
 	return road_distance(p) > 7.0
 
 func _build_forest() -> void:
@@ -2014,21 +2038,34 @@ func _build_town_streets() -> void:
 			for sgn: float in [-1.0, 1.0]:
 				var nr := Vector2(-tg.y, tg.x) * sgn
 				var prev: Array = []
-				var d := 0.0
-				while d <= seg:
+				## first pass: which samples may carry a heap (not on a road, a tree or a yard); the second pass tapers every run to nothing at both of its ends,
+				## so a bank never stops as an open cut (it used to end at full height wherever a tree, yard or gap in the noise broke it)
+				var count := int(floor(seg / 1.8)) + 1
+				var ok: Array[bool] = []
+				for k in count:
+					var pk := a + tg * (k * 1.8) + nr * (half + 1.2)
+					var good := gn.get_noise_1d((travelled + k * 1.8) * 1.0 + sgn * 70.0) >= -0.35 and road_distance(pk) >= 3.0 and not tree_near(pk, 1.0)
+					if good:
+						for fp in footprints:
+							if fp.grow(1.2).has_point(pk):
+								good = false
+								break
+					ok.append(good)
+				for k in count:
+					var d := k * 1.8
 					var pos := a + tg * d
 					var amp := gn.get_noise_1d((travelled + d) * 1.0 + sgn * 70.0)
 					var c1 := pos + nr * (half + 1.2)
-					var blocked := amp < -0.35 or road_distance(c1) < 3.0 or tree_near(c1, 1.0)
-					if not blocked:
-						for fp in footprints:
-							if fp.grow(1.2).has_point(c1):
-								blocked = true
-								break
-					if blocked:
+					if not ok[k]:
 						prev = []
-						d += 1.8
 						continue
+					var r1 := 0
+					while r1 < 3 and k - r1 - 1 >= 0 and ok[k - r1 - 1]:
+						r1 += 1
+					var r2 := 0
+					while r2 < 3 and k + r2 + 1 < count and ok[k + r2 + 1]:
+						r2 += 1
+					var run_fade := smoothstep(0.0, 3.0, float(mini(r1, r2)))
 					## At a corner each segment's banks used to stop dead (a dark angular slab) and overlap on the inside of the turn: fade the heap out toward the ends
 					var fade := 1.0
 					if i > 0:
@@ -2040,9 +2077,8 @@ func _build_town_streets() -> void:
 							fade = minf(fade, (seg - d) / 6.0 - 0.3)
 					if fade < 0.12:
 						prev = []
-						d += 1.8
 						continue
-					var hgt := (0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)) * smoothstep(0.0, 1.0, fade)
+					var hgt := (0.3 + 0.28 * (amp + 1.0) * 0.5 + 0.1 * gn.get_noise_1d((travelled + d) * 3.0)) * smoothstep(0.0, 1.0, fade) * run_fade
 					var c0 := pos + nr * (half + 0.15)
 					var c2 := pos + nr * (half + 2.3)
 					var jit := nr * (0.3 * gn.get_noise_1d((travelled + d) * 4.0 + sgn * 31.0))
@@ -2051,13 +2087,13 @@ func _build_town_streets() -> void:
 					hgt *= 0.75 + 0.5 * (gn.get_noise_1d((travelled + d) * 6.0 + sgn * 9.0) * 0.5 + 0.5)
 					var row := [Vector3(c0.x, ground_at(c0.x, c0.y) + 0.02, c0.y), Vector3(c1.x, ground_at(c1.x, c1.y) + hgt, c1.y), Vector3(c2.x, ground_at(c2.x, c2.y) - 0.05, c2.y)]
 					if prev.size() == 3:
-						for k in 2:
-							var qa: Vector3 = prev[k]
-							var qb: Vector3 = prev[k + 1]
-							var qc: Vector3 = row[k]
-							var qd: Vector3 = row[k + 1]
-							var col_a := blue if k == 0 else white
-							var col_b := white if k == 0 else blue
+						for e in 2:
+							var qa: Vector3 = prev[e]
+							var qb: Vector3 = prev[e + 1]
+							var qc: Vector3 = row[e]
+							var qd: Vector3 = row[e + 1]
+							var col_a := blue if e == 0 else white
+							var col_b := white if e == 0 else blue
 							for tri: Array in [[qa, qc, qb, col_a, col_a, col_b], [qb, qc, qd, col_b, col_a, col_b]]:
 								var n: Vector3 = ((tri[1] as Vector3) - (tri[0] as Vector3)).cross((tri[2] as Vector3) - (tri[0] as Vector3)).normalized()
 								if n.y < 0.0:
@@ -2069,11 +2105,10 @@ func _build_town_streets() -> void:
 									tri[4] = tri[5]
 									tri[5] = t2
 								for j: int in [0, 2, 1]:             ## Godot front faces are clockwise seen from outside: the old order drew the heap as back faces lit from below (a dark slab)
-									st.set_normal((n + Vector3.UP * 1.5).normalized())             ## leaned toward up: the bank shades like the snow around it, not as a dark wall
+									st.set_normal((n + Vector3.UP * 0.45).normalized())            ## leaned up a little: the sides shade as a heap you can see, not flat like the ground (note 22) and not as a dark wall
 									st.set_color(tri[3 + j])
 									st.add_vertex(tri[j])
 					prev = row
-					d += 1.8
 			# a lamp every ~30 m on the outer kerb of the loop
 			var lamp_at := 14.0
 			while lamp_at < seg and pts == loop_world:
@@ -2169,7 +2204,7 @@ func _build_road_details() -> void:
 							tri[4] = tri[5]
 							tri[5] = t2
 						for j: int in [0, 2, 1]:
-							st.set_normal((n + Vector3.UP * 1.5).normalized())
+							st.set_normal((n + Vector3.UP * 0.45).normalized())
 							st.set_color(tri[3 + j])
 							st.add_vertex(tri[j])
 			prev = row
@@ -2276,12 +2311,14 @@ func _build_town_vegetation() -> void:
 	var kinds := ["bush", "snowbush", "berry", "fern", "grass", "grass", "stump", "stump", "spruce", "spruce", "log", "snag"]
 	var pts: Array[Vector2] = []
 	for fp in footprints:
+		if water_fps.has(fp):
+			continue                                         ## the river's footprints keep plants off the water; they are not yards to plant round
 		for k in 14:
 			pts.append(Vector2(rng.randf_range(fp.position.x - 9.0, fp.end.x + 9.0), rng.randf_range(fp.position.y - 9.0, fp.end.y + 9.0)))
 	for k in 220:
 		pts.append(Vector2(rng.randf_range(TOWN.x - TOWN_HALF.x, TOWN.x + TOWN_HALF.x), rng.randf_range(TOWN.y - TOWN_HALF.y, TOWN.y + TOWN_HALF.y)))
 	for q in pts:
-		if not in_town(q, -4.0) or plaza.grow(3.0).has_point(q) or road_distance(q) < 6.0:
+		if not in_town(q, -4.0) or plaza.grow(3.0).has_point(q) or road_distance(q) < 6.0 or Waterways.water_distance(q) < 2.5:
 			continue
 		var blocked := false
 		for fp in footprints:
@@ -3959,12 +3996,38 @@ func _physics_process(delta: float) -> void:
 	smoke.emitting = on
 	sparks.emitting = on
 	boundary_cd = maxf(0.0, boundary_cd - delta)
+	_keep_out_of_water(delta)
 	var p := player.global_position
 	if absf(p.x) > LIMIT or absf(p.z) > LIMIT:
 		player.global_position = Vector3(clampf(p.x, -LIMIT, LIMIT), p.y, clampf(p.z, -LIMIT, LIMIT))
 		if boundary_cd <= 0.0:
 			hud.say("That's too far. You could get lost out here.")
 			boundary_cd = 4.0
+
+## No swimming (note 26), and no leaving through the south tunnel (note 24). On foot or in the truck, wading in past the waterline or walking into the
+## tunnel mouth puts you back where you last stood, with a line of text.
+func _keep_out_of_water(delta: float) -> void:
+	water_cd = maxf(0.0, water_cd - delta)
+	var body: Node3D = truck if driving else player
+	var bp := body.global_position
+	var p2 := Vector2(bp.x, bp.z)
+	var lv := Waterways.water_level(p2)
+	var wet := not is_nan(lv) and bp.y < lv + (0.35 if driving else 0.12)
+	var portal := Waterways.at_portal(p2) and bp.y < Waterways.TUNNEL_FLOOR + 3.0
+	var last: Vector3 = last_dry_truck if driving else last_dry
+	if not wet and not portal:
+		if driving:
+			last_dry_truck = bp
+		else:
+			last_dry = bp
+		return
+	if last != Vector3.INF:
+		body.global_position = last
+		if body is CharacterBody3D:
+			(body as CharacterBody3D).velocity = Vector3.ZERO
+	if water_cd <= 0.0:
+		hud.say("No need to leave. The next town is miles away." if portal else "The water is ice cold. You'd freeze in minutes, so no swimming.")
+		water_cd = 4.0
 
 func _process(delta: float) -> void:
 	Kit.set_halo(clampf(1.0 - s.daylight() * 2.4, 0.0, 1.0) + storm * 0.35)

@@ -31,6 +31,7 @@ TIMBERLINE_FRESH=1 godot --headless --fixed-fps 60 -s tests/test_prototype.gd   
 godot --headless --fixed-fps 60 -s tests/test_review_mode.gd                       # F2 review mode
 godot --headless --fixed-fps 60 -s tests/test_doors.gd                             # walks a capsule out of/into every kind of town building
 godot --headless --fixed-fps 60 -s tests/test_berries.gd                           # berry picking, regrowth, save
+godot --headless --fixed-fps 60 -s tests/test_water.gd                             # river/lake depth, no swimming, the south tunnel, no trees in water
 ```
 After adding or renaming a `class_name` script, run `godot --headless --import` once so the global class cache refreshes. Ambient light energy must stay 0.4-0.55 (a test checks it).
 
@@ -66,7 +67,7 @@ python -I tools/review_notes.py wontfix 7 "why"
 To look at a note, view its screenshot and use `mh_shots\note_view.gd` with the note's `player.position` and `target.hit_position` (world coordinates). Always mark notes done only after checking.
 
 ## Status (2026-11-26, later)
-All 14 batch-1/2 review notes are closed. Tests: test_prototype (333 checks), test_review_mode, test_doors, test_berries all pass.
+All 14 batch-1/2 review notes are closed. Tests: test_prototype (333 checks), test_review_mode, test_doors, test_berries, test_water all pass.
 - Note 8 (road snowbanks): the bank triangles were wound the wrong way (Godot front faces are clockwise), so every heap was drawn as back faces lit from below = dark slab. Fixed in `_build_road_details` / `_build_town_streets`; banks also taper at run ends and stop before other roads.
 - Notes 6, 7, 13 (plants): new Meshy plants `assets/nature/PL_{evergreen,juniper,berry,twig,snowbush}.glb` (meshy-t2.5, 8000 polys, textures limited to 256 in `tools/import_limits.txt`). In the scatter / town specs the two numbers for PL_ entries are the height in metres. The old BUSH_* models are deleted. The "completely white" things were the WLD_QD_* stump/log/fern/grass/field-stone models: they have no textures or vertex colours, so `Kit.tint_named` colours each part by its material name (Bark, Moss, Fern...).
 - Berry bushes (user request): each one is a `StaticBody3D` in group `berry_bush` with child meshes `Full` and `Picked` (`PL_berry_picked.glb` = berry faces removed by `tools/dev/berries_out.py` in Blender). E eats a handful (+6 hunger, `BERRY_HUNGER`), they regrow after `BERRY_REGROW_DAYS` = 3 days, picked state saved under `"berries"`. 45 in the forest plus some in town.
@@ -112,3 +113,10 @@ Batch 2: note 14 (walking through things) fixed: road drifts now stop walkers, b
 - Godot re-extracts the GLB-embedded `*_0.png/jpg` textures on import and rewrites them with tiny byte changes; discard those (`git checkout -- assets`) instead of committing them.
 - Concept-art prompts for the item upgrades: `docs/CHATGPT_PROMPTS.md`.
 - `tools/slim_assets.py` caps all textures at 512 px (assets went from 640 MB to 80 MB).
+
+## Batch 4 notes (20-29): river, lake, tunnel, frost
+- `scripts/waterways.gd` (class `Waterways`) owns the river, the lake, the waterfall hill and the south tunnel. `Game.height_at` = `Waterways.shape(x, z, _height_raw(x, z))`; `height_at_uncut` skips the tunnel cut (used to redraw the hill over the tunnel roof).
+- River: `RIVER` polyline from the pool under a waterfall on a hill east of town (`MOUND` at 428, 500) west along z 505 under the south-road bridge, then north into the lake. 1.9 m deep, banks to 7.5 m, waterline ~5.9 m. Lake: basin 3 m deep, waterline radius 26, broken shelf ice. Water shader `shaders/water.gdshader` (vertex colour r = depth, g = flow, b = churn; `fall` uniform for the falls). Sounds `river_loop.wav` / `waterfall_loop.wav` from `tools/make_water_sounds.py` (needs numpy + scipy; run without -I).
+- No swimming: `Game._keep_out_of_water` puts the player (or the truck) back at the last dry spot with a line of text. Trees, plants, houses, snowbanks, animals and predators all keep out via `Waterways.water_distance` / `water_fps` (the water's share of `footprints`).
+- South tunnel: the south road now runs to a stone portal ("HARLAN PASS") at z 547; inside it bends east (left) and is lit. An invisible wall and `Waterways.at_portal` turn the player back: "No need to leave. The next town is miles away."
+- Fence gates follow the door (`door + 1`); town snowbanks taper at both ends of every run; banks shade as heaps; plain orange crates removed; far foothills no longer teal; shivering grows frost in from the screen edges (`frost` in the warm filter, stays on with F9).

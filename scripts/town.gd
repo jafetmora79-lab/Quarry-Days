@@ -29,7 +29,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var root := Node3D.new()
 	root.name = "Town"
 	parent.add_child(root)
-	var shop := func(u: float, v: float, size: Vector2, door: int, title: String, roof: Color, opts: Dictionary, plot: Vector2, gate: int) -> void:
+	var shop := func(u: float, v: float, size: Vector2, door: int, title: String, roof: Color, opts: Dictionary, plot: Vector2, _gate: int) -> void:
 		var p := _at(t, u, v, h)
 		var o := opts.duplicate()
 		if SHOP_IDS.has(title):
@@ -39,7 +39,9 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 		var ext := Vector2(size.y, size.x) if (door == 2 or door == 3) else size
 		fps.append(Rect2(p.x - ext.x * 0.5, p.z - ext.y * 0.5, ext.x, ext.y))
 		if plot != Vector2.ZERO:
-			Kit.fence_rect(root, Vector3(p.x, p.y, p.z), plot, gate)
+			## the yard gate always opens on the side the door faces (note 21: the gate codes were passed by hand and four yards had it on the wrong side).
+			## door: 0 south, 1 north, 2 east, 3 west; fence_rect sides: 1 south, 2 north, 3 east, 4 west
+			Kit.fence_rect(root, Vector3(p.x, p.y, p.z), plot, door + 1)
 			fps.append(Rect2(p.x - plot.x * 0.5, p.z - plot.y * 0.5, plot.x, plot.y))
 		if title != "":
 			shops.append(title)
@@ -106,9 +108,8 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	Kit.trash_bag(root, _at(t, -54, 44, h))
 	Kit.trash_bag(root, _at(t, -53, 44.8, h))
 	Kit.bicycle(root, _at(t, 20, 44, h), 0.6)
-	Kit.crate(root, _at(t, 12, 44, h), 0.8, 0.3)
+	_prop(root, "barrel_crate", _at(t, 12, 44, h), 0.3, Vector3(1.5, 1.3, 1.3), Vector3(1.4, 1.0, 1.2))
 	Kit.barrel(root, _at(t, 34, 44, h))
-	Kit.crate(root, _at(t, 70, -4, h), 0.8)
 		# --- lamp posts along the loop and at the entry
 	for p in [Vector2(-40, -31), Vector2(40, -31), Vector2(-40, 31), Vector2(40, 31)]:
 		Kit.lamp_post(root, _at(t, p.x, p.y, h), false)
@@ -123,9 +124,7 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	root.add_child(lbl)
 	Kit.sign_text(lbl, "PINECREST", Vector3.ZERO, 80)
 	# --- frozen lake with a dock, a rowboat and rocks
-	var lake := _at(t, -128, -66, h)
-	Kit.cyl(root, lake + Vector3(0, 0.05, 0), 30.0, 0.1, Color(0.62, 0.76, 0.86), Vector3.ZERO, -1.0, 28)
-	Kit.cyl(root, lake + Vector3(0, 0.11, 0), 20.0, 0.1, Color(0.16, 0.28, 0.4), Vector3.ZERO, -1.0, 24)
+	## the water and shelf ice are Waterways now: the lake is a real basin, 3 m deep in the middle (note 26)
 	for i in 18:
 		var a := TAU * i / 18.0
 		var rp := _at(t, -128 + cos(a) * 31.0, -66 + sin(a) * 31.0, h)
@@ -133,16 +132,13 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var dock := _at(t, -100, -66, h)
 	Kit.box(root, dock + Vector3(-5, 0.35, 0), Vector3(11, 0.15, 2.2), Color.WHITE, true, false)
 	_prop(root, "dock", dock + Vector3(-5.2, 0.0, 0.0), 0.0, Vector3(11.5, 1.5, 3.2))
-	var boat := Kit.box(root, _at(t, -108, -71, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)
+	var boat := Kit.box(root, _at(t, -97, -79, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)      ## pulled up on the shore for the winter
 	boat.rotation.y = 0.4
-	Kit.snow_pile(root, _at(t, -108, -71, h) + Vector3(0, 0.4, 0), 1.0, 0.25)
-	# --- creek and a bridge on the south road
-	var creek := _at(t, 0, 80, h)
-	Kit.box(root, creek + Vector3(0, 0.05, 0), Vector3(240, 0.1, 7.0), Color(0.15, 0.27, 0.38), false)
-	Kit.box(root, creek + Vector3(0, 0.12, 0), Vector3(240, 0.06, 4.6), Color(0.45, 0.6, 0.72), false)
-	var br := _at(t, 0, 80, h)
-	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 9.0), Color.WHITE, true, false)
-	_prop(root, "bridge", br + Vector3(0, 0.1, 0), 0.0, Vector3(5.4, 1.5, 9.4))
+	Kit.snow_pile(root, _at(t, -97, -79, h) + Vector3(0, 0.4, 0), 1.0, 0.25)
+	# --- the bridge on the south road over the river (the river itself is Waterways: a real channel now, not a painted strip; note 23)
+	var br := Vector3(t.x, 0.0, t.y + 80.0)
+	Kit.box(root, br + Vector3(0, 0.3, 0), Vector3(5.2, 0.25, 17.0), Color.WHITE, true, false)
+	_prop(root, "bridge", br + Vector3(0, 0.1, 0), 0.0, Vector3(5.4, 1.5, 17.4))
 	_kit_props(root, t, h, fps)
 	# --- piles of snow against walls and street corners
 	for p in [Vector2(-30, -45), Vector2(-44, 44), Vector2(8, 44), Vector2(46, 45), Vector2(-52, 4), Vector2(52, -4), Vector2(26, -45), Vector2(60, -45)]:
