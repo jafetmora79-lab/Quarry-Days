@@ -351,6 +351,15 @@ static func _bridge(g: Node3D, root: Node3D) -> void:
 	deck.position = Vector3(0, DECK_TOP - 0.15, 0)
 	b.add_child(deck)
 	_part(b, _box(Vector3(BRIDGE_W, 0.3, BRIDGE_LEN)), Vector3(0, DECK_TOP - 0.17, 0), wood)
+	for side: float in [-1.0, 1.0]:                          ## the railings stop you: no jumping off the bridge into the river
+		var rail := StaticBody3D.new()
+		var rcs := CollisionShape3D.new()
+		var rbs := BoxShape3D.new()
+		rbs.size = Vector3(0.3, 2.4, BRIDGE_LEN + 1.0)
+		rcs.shape = rbs
+		rail.add_child(rcs)
+		rail.position = Vector3(side * (BRIDGE_W * 0.5 - 0.2), DECK_TOP + 1.2, 0)
+		b.add_child(rail)
 	_part(b, _box(Vector3(BRIDGE_W - 0.7, 0.03, BRIDGE_LEN + 1.2)), Vector3(0, DECK_TOP, 0), road)
 	for k in 3:                                                ## stringers under the deck
 		_part(b, _box(Vector3(0.35, 0.45, BRIDGE_LEN)), Vector3((k - 1) * 2.0, DECK_TOP - 0.55, 0), dark_wood)

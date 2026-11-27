@@ -132,6 +132,10 @@ static func build(parent: Node3D, t: Vector2, h: Callable, shops: Array, fps: Ar
 	var dock := _at(t, -100, -66, h)
 	Kit.box(root, dock + Vector3(-5, 0.35, 0), Vector3(11, 0.15, 2.2), Color.WHITE, true, false)
 	_prop(root, "dock", dock + Vector3(-5.2, 0.0, 0.0), 0.0, Vector3(11.5, 1.5, 3.2))
+	# invisible rails round the dock, so nobody jumps off it into the lake
+	for side: float in [-1.0, 1.0]:
+		Kit.box(root, dock + Vector3(-5.0, 1.4, side * 1.25), Vector3(11.0, 2.4, 0.15), Color.WHITE, true, false)
+	Kit.box(root, dock + Vector3(-10.6, 1.4, 0.0), Vector3(0.15, 2.4, 2.7), Color.WHITE, true, false)
 	var boat := Kit.box(root, _at(t, -97, -79, h) + Vector3(0, 0.3, 0), Vector3(3.4, 0.5, 1.3), Color(0.5, 0.33, 0.2), false)      ## pulled up on the shore for the winter
 	boat.rotation.y = 0.4
 	Kit.snow_pile(root, _at(t, -97, -79, h) + Vector3(0, 0.4, 0), 1.0, 0.25)

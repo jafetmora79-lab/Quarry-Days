@@ -3818,7 +3818,7 @@ func exit_truck() -> void:
 	player.rotation.y = truck.rotation.y
 	player.pitch = 0.0
 	player.cam.rotation.x = 0.0
-	player.cam.position.y = 1.62
+	player.cam.position.y = FirstPerson.EYE
 	player.velocity = Vector3.ZERO
 	player.body_shape.disabled = false
 	player.axe.visible = true
@@ -3830,11 +3830,11 @@ func sync_driver() -> void:
 	if not driving:
 		return
 	var seat := truck.to_global(Vector3(-0.45, 1.55, -0.12))
-	player.global_position = seat - Vector3(0, 1.62, 0)
+	player.global_position = seat - Vector3(0, FirstPerson.EYE, 0)
 	player.rotation.y = truck.rotation.y + look_yaw
 	player.pitch = look_pitch
 	player.cam.rotation.x = look_pitch
-	player.cam.position.y = 1.62
+	player.cam.position.y = FirstPerson.EYE
 
 # ---- weather, fuel and the truck bed -------------------------------------------------------------------------------
 
@@ -4016,10 +4016,12 @@ func _keep_out_of_water(delta: float) -> void:
 	var portal := Waterways.at_portal(p2) and bp.y < Waterways.TUNNEL_FLOOR + 3.0
 	var last: Vector3 = last_dry_truck if driving else last_dry
 	if not wet and not portal:
-		if driving:
-			last_dry_truck = bp
-		else:
-			last_dry = bp
+		## only a spot you stood on counts as dry: mid-jump off the dock or the bridge, the air over the water is not somewhere to be put back to
+		if (body as CharacterBody3D).is_on_floor():
+			if driving:
+				last_dry_truck = bp
+			else:
+				last_dry = bp
 		return
 	if last != Vector3.INF:
 		body.global_position = last

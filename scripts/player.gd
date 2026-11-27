@@ -34,7 +34,7 @@ func _ready() -> void:
 	cs.position.y = 0.875
 	add_child(cs)
 	cam = Camera3D.new()
-	cam.position.y = 1.62
+	cam.position.y = EYE
 	cam.fov = 75.0
 	cam.far = 4000.0
 	cam.current = true
@@ -61,6 +61,8 @@ func _ready() -> void:
 		(m as MeshInstance3D).layers = 2       ## the minimap camera does not draw the axe
 		(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+const EYE := 1.74          ## eye height (was 1.62: the player felt short, "like a minion")
 
 const AXE_MODEL := "res://assets/tools/TOOL_axe.glb"
 const AXE_SCALE := 1.1
@@ -200,6 +202,6 @@ func _physics_process(delta: float) -> void:
 	cam.rotation.z = sin(Time.get_ticks_msec() * 0.043) * 0.006 * shiver * shiver
 	if dir != Vector2.ZERO and is_on_floor():
 		bob += delta * speed * 1.7
-		cam.position.y = 1.62 + sin(bob) * 0.025
+		cam.position.y = EYE + sin(bob) * 0.025
 	else:
-		cam.position.y = lerpf(cam.position.y, 1.62, 0.2)
+		cam.position.y = lerpf(cam.position.y, EYE, 0.2)
