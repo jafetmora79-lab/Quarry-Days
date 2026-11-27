@@ -216,11 +216,155 @@ func _ready() -> void:
 		hud.say("A storm buried the road overnight. Get a shovel in Pinecrest, clear the road, and the truck will get you there.")
 	Settings.load_settings()
 	Settings.apply(self)
+	if OS.has_feature("web"):
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		_web_flags()
+		get_tree().create_timer(3.0, true).timeout.connect(_web_diag)
 	if not fresh and not MainMenu.skip_next:
 		_show_main_menu()
 	MainMenu.skip_next = false
 
 var main_menu: MainMenu = null
+
+var web_flags := ""
+
+## Web build only, for finding what WebGL cannot draw: the page address can switch features off (?noadj&nofog&nosky&noshadow&nomap&notone).
+func _web_flags() -> void:
+	web_flags = str(JavaScriptBridge.eval("location.search", true))
+	print("WEBDIAG flags=", web_flags)
+	if web_flags.contains("noadj"):
+		env.adjustment_enabled = false
+	if web_flags.contains("notone"):
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	if web_flags.contains("nofog"):
+		env.fog_enabled = false
+	if web_flags.contains("nosky"):
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color(0.5, 0.6, 0.8)
+		env.sky = null
+	if web_flags.contains("norad"):
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	if web_flags.contains("noshadow"):
+		sun.shadow_enabled = false
+	if web_flags.contains("nomap") and mm_vp != null:
+		mm_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var hm := web_flags.find("hide=")
+	if hm >= 0:
+		var spec := web_flags.substr(hm + 5).split("&")[0].split("-")
+		var lo := int(spec[0])
+		var hi := int(spec[1]) if spec.size() > 1 else lo
+		var kids := get_children()
+		for i in kids.size():
+			if i >= lo and i <= hi and kids[i] != player and kids[i] is Node3D:
+				(kids[i] as Node3D).visible = false
+		print("WEBDIAG hid ", lo, "-", hi, " of ", kids.size())
+	var hc := web_flags.find("hidecls=")
+	if hc >= 0:
+		for cls in web_flags.substr(hc + 8).split("&")[0].split(","):
+			var found := find_children("*", cls, true, false)
+			for n in found:
+				(n as Node3D).visible = false
+			print("WEBDIAG hid class ", cls, " x", found.size())
+	var hmi := web_flags.find("hidemi=")
+	if hmi >= 0:
+		var sp := web_flags.substr(hmi + 7).split("&")[0].split("-")
+		var all_mi := find_children("*", "MeshInstance3D", true, false)
+		for i in all_mi.size():
+			if i >= int(sp[0]) and i <= int(sp[1]):
+				(all_mi[i] as Node3D).visible = false
+	var hmi2 := web_flags.find("hidemj=")
+	if hmi2 >= 0:
+		var sp2 := web_flags.substr(hmi2 + 7).split("&")[0].split("-")
+		var all_mj := find_children("*", "MeshInstance3D", true, false)
+		for i in all_mj.size():
+			if i >= int(sp2[0]) and i <= int(sp2[1]):
+				(all_mj[i] as Node3D).visible = false
+	var smi := web_flags.find("showmi=")
+	if smi >= 0:
+		var k := int(web_flags.substr(smi + 7).split("&")[0])
+		var all2 := find_children("*", "MeshInstance3D", true, false)
+		var mi2 := all2[k] as MeshInstance3D
+		var mat: Material = mi2.material_override if mi2.material_override else (mi2.mesh.surface_get_material(0) if mi2.mesh and mi2.mesh.get_surface_count() > 0 else null)
+		print("WEBDIAG mesh ", k, " ", mi2.get_path(), " mesh=", mi2.mesh, " mat=", mat, " shader=", (mat as ShaderMaterial).shader.resource_path if mat is ShaderMaterial else "", " tex=", (mat as StandardMaterial3D).albedo_texture if mat is StandardMaterial3D else "")
+	var mf := web_flags.find("matfix=")
+	if mf >= 0:
+		var fix := web_flags.substr(mf + 7).split("&")[0]
+		var seen := {}
+		var n_fixed := 0
+		for gi in find_children("*", "GeometryInstance3D", true, false):
+			var mats: Array = []
+			if (gi as GeometryInstance3D).material_override:
+				mats.append((gi as GeometryInstance3D).material_override)
+			if gi is MeshInstance3D and (gi as MeshInstance3D).mesh:
+				for si in (gi as MeshInstance3D).mesh.get_surface_count():
+					var sm = (gi as MeshInstance3D).get_active_material(si)
+					if sm:
+						mats.append(sm)
+			for m in mats:
+				if not (m is StandardMaterial3D) or seen.has(m):
+					continue
+				seen[m] = true
+				var stm := m as StandardMaterial3D
+				if fix == "nowt" and stm.uv1_world_triplanar:
+					stm.uv1_world_triplanar = false
+					n_fixed += 1
+				elif fix == "notri" and stm.uv1_triplanar:
+					stm.uv1_triplanar = false
+					n_fixed += 1
+				elif fix == "nomip" and stm.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS:
+					stm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+					n_fixed += 1
+				elif fix == "notex" and stm.albedo_texture:
+					stm.albedo_texture = null
+					n_fixed += 1
+		print("WEBDIAG matfix ", fix, " changed ", n_fixed)
+	if web_flags.contains("list"):
+		var kids2 := get_children()
+		var line := ""
+		for i in kids2.size():
+			line += "%d:%s(%s) " % [i, kids2[i].name, kids2[i].get_class()]
+		print("WEBDIAG children ", line)
+	if web_flags.contains("autostart"):
+		MainMenu.skip_next = true
+	if web_flags.contains("fps"):
+		var tick := Timer.new()
+		tick.wait_time = 2.0
+		tick.process_mode = Node.PROCESS_MODE_ALWAYS
+		tick.timeout.connect(func() -> void:
+			print("WEBDIAG fps=", Engine.get_frames_per_second(), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " t=", Time.get_ticks_msec()))
+		add_child(tick)
+		tick.start()
+	if web_flags.contains("noenv"):
+		for we in find_children("*", "WorldEnvironment", true, false):
+			we.queue_free()
+	if web_flags.contains("simplecam"):
+		get_tree().create_timer(1.5, true).timeout.connect(func() -> void:
+			var c := Camera3D.new()
+			add_child(c)
+			c.global_position = Vector3(0, cabin_y + 12.0, 30.0)
+			c.look_at(Vector3(0, cabin_y, 0))
+			c.current = true
+			print("WEBDIAG simplecam on"))
+	if web_flags.contains("probe"):
+		get_tree().create_timer(1.0, true).timeout.connect(func() -> void:
+			var cam := get_viewport().get_camera_3d()
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			mi.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1, 0, 0)
+			mi.material_override = m
+			mi.position = Vector3(0, 0, -4)
+			cam.add_child(mi)
+			print("WEBDIAG probe added to ", cam.get_path(), " near=", cam.near, " far=", cam.far, " cull=", cam.cull_mask))
+
+## Web build only: what the renderer is doing, printed to the browser console.
+func _web_diag() -> void:
+	var cam := get_viewport().get_camera_3d()
+	print("WEBDIAG cam=", cam.get_path() if cam else "none", " campos=", cam.global_position if cam else Vector3.ZERO, " player=", player.global_position, " cabin_y=", cabin_y)
+	print("WEBDIAG draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " objects=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " vram=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576)
+	print("WEBDIAG meshes=", find_children("*", "MeshInstance3D", true, false).size(), " terrain_n=", terrain_n, " ground=", ground_at(0, 20))
 
 ## The title screen over the frozen world (not in tests: TIMBERLINE_FRESH starts straight in).
 func _show_main_menu() -> void:
@@ -2883,6 +3027,8 @@ var warm_filter: CanvasLayer
 
 ## The ambiance filter (warm grade, vignette, halation, grain). It is a layer under the HUD, so only the 3D view is graded. F9 toggles it.
 func _build_warm_filter() -> void:
+	if OS.has_feature("web"):
+		return                                   ## the filter reads a mipmapped copy of the screen, which breaks 3D drawing in WebGL on Godot 4.3
 	warm_filter = WarmFilter.new()
 	warm_filter.name = "WarmFilter"
 	warm_filter.game = self

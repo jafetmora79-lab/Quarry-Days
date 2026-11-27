@@ -35,7 +35,10 @@ void fragment() {
 	COLOR = vec4(mix(c * 0.45, c, edge), 1.0);
 }"""
 	bm.shader = sh
-	blur.material = bm
+	if not OS.has_feature("web"):
+		blur.material = bm                      ## WebGL on Godot 4.3 cannot build the mipmapped screen copy the blur reads: plain dimming there
+	else:
+		blur.color = Color(0.02, 0.025, 0.04, 0.6)
 	blur.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(blur)
 	# the side panel
