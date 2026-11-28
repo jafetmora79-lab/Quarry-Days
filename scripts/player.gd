@@ -23,6 +23,9 @@ var axe_rest_pos := Vector3.ZERO
 var axe_rest_rot := Vector3.ZERO
 var snow_load: MeshInstance3D                ## the snow heaped on the shovel after a scoop
 var bob: float = 0.0
+var body: Hero = null                        ## your own body (the main character), headless: look down and see your legs and arms; it casts your shadow
+
+const BODY_BACK := 0.2                       ## the body sits this far behind the camera, so looking down shows the chest and feet, not the inside of the neck
 
 func _ready() -> void:
 	body_shape = CollisionShape3D.new()
@@ -60,6 +63,12 @@ func _ready() -> void:
 	for m in axe.find_children("*", "MeshInstance3D", true, false):
 		(m as MeshInstance3D).layers = 2       ## the minimap camera does not draw the axe
 		(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if Hero.exists():
+		body = Hero.new()
+		body.position = Vector3(0, 0, BODY_BACK)
+		add_child(body)
+		body.set_headless(true)
+		body.set_layers(2)                        ## not drawn by the minimap camera, like the axe
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 const EYE := 1.74          ## eye height (was 1.62: the player felt short, "like a minion")
@@ -172,6 +181,8 @@ func look_at_thing() -> Dictionary:
 
 func _physics_process(delta: float) -> void:
 	swing_cd = maxf(0.0, swing_cd - delta)
+	if body != null:
+		body.visible = not frozen and not locked     ## in the truck the cab is your body; behind menus and the intro, the intro's own figure is you
 	if frozen:
 		return
 	if not is_on_floor():
@@ -200,6 +211,14 @@ func _physics_process(delta: float) -> void:
 	# the cold narrows your view and sets the camera trembling
 	cam.fov = lerpf(cam.fov, Settings.fov - 8.0 * shiver, clampf(delta * 3.0, 0.0, 1.0))
 	cam.rotation.z = sin(Time.get_ticks_msec() * 0.043) * 0.006 * shiver * shiver
+	if body != null:                             ## the body walks, runs or stands with you
+		var moving := Vector2(velocity.x, velocity.z).length()
+		if moving > SPRINT * 0.85:
+			body.play("run", moving / SPRINT)
+		elif moving > 0.4:
+			body.play("walk", moving / WALK)
+		else:
+			body.play("idle")
 	if dir != Vector2.ZERO and is_on_floor():
 		bob += delta * speed * 1.7
 		cam.position.y = EYE + sin(bob) * 0.025

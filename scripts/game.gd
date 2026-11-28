@@ -220,11 +220,22 @@ func _ready() -> void:
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 		_web_flags()
 		get_tree().create_timer(3.0, true).timeout.connect(_web_diag)
+	intro_pending = not loaded and not fresh and Hero.exists()      ## a new game: the main character walks up to the cabin first
 	if not fresh and not MainMenu.skip_next:
 		_show_main_menu()
+	elif intro_pending:
+		call_deferred("_play_intro")                              ## a new game started straight in (after replacing a save)
 	MainMenu.skip_next = false
 
 var main_menu: MainMenu = null
+var intro_pending := false
+
+## The new-game intro (scripts/intro.gd): the main character walks up the yard, then play begins in his eyes.
+func _play_intro() -> void:
+	intro_pending = false
+	var intro := Intro.new()
+	add_child(intro)
+	intro.setup(self)
 
 var web_flags := ""
 
@@ -390,6 +401,8 @@ func start_play() -> void:
 	player.locked = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	main_menu = null
+	if intro_pending:
+		_play_intro()
 
 # ---- terrain ---------------------------------------------------------------------------------------------------
 

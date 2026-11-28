@@ -2,6 +2,7 @@ extends Control
 class_name MainMenu
 ## The title screen. The world is built and waiting behind it (frozen), seen from a camera that drifts slowly round the cabin, with snow falling over
 ## the screen. Continue (when there is a saved game), New game (asks first if it would replace a save), Settings, Controls and Quit.
+## The main character stands in the yard looking down the valley, seen from just behind his shoulder.
 ## Starting play hands the view back to the player's eyes and unfreezes the world.
 
 static var skip_next := false            ## set before reloading the scene for a new game: start straight in, no title screen
@@ -17,6 +18,9 @@ var _fade := 0.0
 var _starting := false
 var title: Label
 var tagline: Label
+var hero: Hero = null
+
+const HERO_AT := Vector2(1.5, 20.0)        ## where he stands (x, z from the cabin), in the yard south of it
 
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -107,12 +111,25 @@ func show_over(g: Node) -> void:
 	cam.far = 4000.0
 	g.add_child(cam)
 	cam.current = true
+	if Hero.exists():
+		hero = Hero.new()
+		g.add_child(hero)
+		hero.global_position = Vector3(HERO_AT.x, float(g.call("ground_at", HERO_AT.x, HERO_AT.y)), HERO_AT.y)
+		hero.rotation.y = PI                       ## facing south, down the valley
+		hero.play("idle")
 	_place_camera()
 	g.get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _place_camera() -> void:
 	if cam == null or game == null:
+		return
+	if hero != null:
+		# low, just behind his right shoulder (facing south, the camera's right is -x): him on the right of the picture (the menu is on the left), the valley and the peaks beyond
+		var h := hero.global_position
+		var sway := sin(_t * 0.08)
+		cam.global_position = h + Vector3(1.9 + sway * 0.25, 2.05 + sin(_t * 0.05) * 0.05, -3.4)
+		cam.look_at(h + Vector3(5.0 + sway * 1.5, -6.0, 60.0), Vector3.UP)
 		return
 	# high over the yard, south of the cabin (clear of the forest round it), drifting slowly side to side: the cabin below, the big mountain behind it
 	var base := Vector3(0.0, float(game.cabin_y), 0.0)
@@ -159,6 +176,8 @@ func _finish_start() -> void:
 	game.call("start_play")
 	if cam != null:
 		cam.queue_free()
+	if hero != null:
+		hero.queue_free()
 	queue_free()
 
 func _new_game(has_save: bool) -> void:
