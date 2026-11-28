@@ -73,6 +73,92 @@ func set_headless(on: bool) -> void:
 	headless = on
 
 
+## His right hand holds `grip` (a node on the held tool) and follows it through every swing. `from` is where his forearm comes in from,
+## as a direction in the view camera's space (down and to the right, off the bottom corner of the screen): the hand sits exactly on the
+## grip, the forearm runs back from it that way at its own length, and the upper arm stretches from the shoulder to the elbow to meet it.
+## The shoulder and upper arm are behind and below the camera, so the stretch is never seen; what you see is his own forearm and hand on the
+## handle. null lets the arm hang again.
+var _grip: Node3D = null
+var _grip_cam: Camera3D = null
+var _from := Vector3(0.45, -1.0, 0.35)
+var _arm := PackedInt32Array()                   ## upper arm, forearm, hand
+var _len := Vector2.ZERO                         ## upper arm and forearm lengths (skeleton space)
+var _palm := 0.0                                 ## wrist to the middle of the palm (skeleton space)
+var _fingers := PackedInt32Array()               ## the hand's finger and thumb bones, curled closed round the handle
+const CURL := 1.25                               ## radians each finger joint bends
+
+## A bone by the end of its name, whatever the importer did to the rig's prefix ("mixamorig:RightHand" comes in as "mixamorig_RightHand").
+func _bone_named(ending: String) -> StringName:
+	for b in skel.get_bone_count():
+		var n := skel.get_bone_name(b)
+		if n.to_lower().ends_with(ending):
+			return StringName(n)
+	return &""
+
+
+func hold(grip: Node3D, view: Camera3D = null, from: Vector3 = Vector3(0.45, -1.0, 0.35)) -> void:
+	_grip = grip
+	_grip_cam = view
+	_from = from.normalized()
+	if skel == null or grip == null:
+		return
+	_arm = PackedInt32Array([skel.find_bone(_bone_named("rightarm")), skel.find_bone(_bone_named("rightforearm")), skel.find_bone(_bone_named("righthand"))])
+	var r := [skel.get_bone_global_rest(_arm[0]).origin, skel.get_bone_global_rest(_arm[1]).origin, skel.get_bone_global_rest(_arm[2]).origin]
+	_len = Vector2((r[1] - r[0]).length(), (r[2] - r[1]).length())
+	var knuckle := skel.find_bone(_bone_named("righthandmiddle1"))
+	_palm = (skel.get_bone_global_rest(knuckle).origin - r[2]).length() * 0.6 if knuckle >= 0 else _len.y * 0.25
+	_fingers.clear()
+	for b in skel.get_bone_count():
+		var n := skel.get_bone_name(b).to_lower()
+		if n.contains("righthandmiddle") or n.contains("righthandindex") or n.contains("righthandring") or n.contains("righthandpinky"):
+			_fingers.append(b)
+
+
+## Turns a bone's (global, skeleton-space) pose so its length axis (+Y) points along `dir`, keeping its twist as near the animated pose as it can.
+static func _aim(pose: Transform3D, dir: Vector3) -> Basis:
+	var y := pose.basis.y.normalized()
+	var d := dir.normalized()
+	var axis := y.cross(d)
+	if axis.length() < 1e-5:
+		return pose.basis.orthonormalized()
+	return Basis(axis.normalized(), y.signed_angle_to(d, axis.normalized())) * pose.basis.orthonormalized()
+
+
+func _hold_pose() -> void:
+	if _grip == null or not is_instance_valid(_grip) or _arm.size() < 3 or _arm[0] < 0 or _arm[1] < 0 or _arm[2] < 0:
+		return
+	var to_skel := skel.global_transform.affine_inverse()
+	var handle := (to_skel.basis * _grip.global_transform.basis.y).normalized()
+	var from := _from
+	if _grip_cam != null:
+		from = _grip_cam.global_transform.basis * _from
+	var back := (to_skel.basis * from).normalized()
+	back = (back - handle * back.dot(handle)).normalized()          ## the forearm comes in square to the handle, so the hand closes round it
+	var hand_at := to_skel * _grip.global_position + back * _palm     ## the wrist, a palm's length back from the grip: the palm is on the handle
+	var elbow := hand_at + back * _len.y
+	var up_pose := skel.get_bone_global_pose(_arm[0])
+	var shoulder := up_pose.origin
+	# upper arm: from the shoulder to the elbow, stretched to reach it (off screen)
+	var ub := _aim(up_pose, elbow - shoulder)
+	var stretch := (elbow - shoulder).length() / maxf(_len.x, 0.001)
+	ub = Basis(ub.x, ub.y * stretch, ub.z)
+	skel.set_bone_global_pose(_arm[0], Transform3D(ub, shoulder))
+	# forearm: from the elbow to the hand, its own length
+	var fb := _aim(skel.get_bone_global_pose(_arm[1]), hand_at - elbow)
+	skel.set_bone_global_pose(_arm[1], Transform3D(fb, elbow))
+	# hand: on the grip, carrying on the forearm's line, turned so its thumb side runs up the handle
+	var hb := _aim(skel.get_bone_global_pose(_arm[2]), hand_at - elbow)
+	var side := handle - hb.y.normalized() * handle.dot(hb.y.normalized())
+	if side.length() > 1e-4:
+		var twist := hb.x.normalized().signed_angle_to(side.normalized(), hb.y.normalized())
+		hb = Basis(hb.y.normalized(), twist) * hb
+	skel.set_bone_global_pose(_arm[2], Transform3D(hb, hand_at))
+	# fingers closed round the handle
+	for f in _fingers:
+		var q := skel.get_bone_pose_rotation(f)
+		skel.set_bone_pose_rotation(f, q * Quaternion(Vector3.RIGHT, CURL))
+
+
 ## Every mesh of him on these render layers (the minimap camera skips layer 2), casting shadows or not.
 func set_layers(layers: int, shadows: bool = true) -> void:
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
@@ -86,3 +172,4 @@ func _process(delta: float) -> void:
 	if headless and skel != null:
 		for b in _head_bones:
 			skel.set_bone_pose_scale(b, Vector3.ONE * 0.001)
+	_hold_pose()

@@ -23,6 +23,7 @@ var axe_rest_pos := Vector3.ZERO
 var axe_rest_rot := Vector3.ZERO
 var snow_load: MeshInstance3D                ## the snow heaped on the shovel after a scoop
 var bob: float = 0.0
+var grip: Node3D = null                      ## on the axe handle: the body's right hand holds it here
 var body: Hero = null                        ## your own body (the main character), headless: look down and see your legs and arms; it casts your shadow
 
 const BODY_BACK := 0.2                       ## the body sits this far behind the camera, so looking down shows the chest and feet, not the inside of the neck
@@ -69,13 +70,18 @@ func _ready() -> void:
 		add_child(body)
 		body.set_headless(true)
 		body.set_layers(2)                        ## not drawn by the minimap camera, like the axe
+		grip = Node3D.new()                       ## where his right hand holds the axe: low on the handle; the hand follows it through every swing
+		grip.name = "Grip"
+		axe.add_child(grip)
+		_place_grip()
+		body.hold(grip, cam)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 const EYE := 1.74          ## eye height (was 1.62: the player felt short, "like a minion")
 
 const AXE_MODEL := "res://assets/tools/TOOL_axe.glb"
 const AXE_SCALE := 1.1
-const AXE_PIVOT := Vector3(0.34, -0.42, -0.72)        ## low and to the right, so the handle end runs off the bottom of the screen
+const AXE_PIVOT := Vector3(0.34, -0.34, -0.72)        ## low and to the right, the hand on its handle just above the bottom of the screen
 const AXE_SWING_POINT := Vector3(0.34, -0.95, 0.0)    ## below the screen, where the hands would be
 const AXE_CENTRE := Vector3(0.165, 0.09, -0.16)     ## the middle of the model (model units), so it can be placed by its centre
 const AXE_LEAN := -20.0                              ## degrees: turns the handle from 35 to 15 degrees off upright, blade edge leaning toward the tree
@@ -110,6 +116,53 @@ func _build_axe() -> Node3D:
 	head.material_override = _flat(Color(0.55, 0.57, 0.6))
 	root.add_child(head)
 	return root
+
+## The grip: GRIP_UP of the way up the handle from its end, found from the axe model's own vertices (the lowest ones are the handle's end),
+## turned so the hand's fingers close round the handle.
+const GRIP_UP := 0.85                        ## of the way from the handle's end to the middle of its lower part: on the leather wrap
+const GRIP_HEADLESS := Transform3D(Basis.IDENTITY, Vector3(-0.15, -0.09, 0.01))   ## about where GRIP_UP lands on the Meshy axe
+func _place_grip() -> void:
+	if DisplayServer.get_name() == "headless":                ## (no mesh data without a renderer: tests get the measured point)
+		grip.transform = GRIP_HEADLESS
+		return
+	var pts: Array[Vector3] = []
+	var to_axe := axe.global_transform.affine_inverse()
+	for mi in axe.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or m == snow_load:
+			continue
+		var xf := to_axe * m.global_transform
+		for si in m.mesh.get_surface_count():
+			for v: Vector3 in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+				pts.append(xf * v)
+	if pts.is_empty():
+		return
+	var lo := 1e9
+	var hi := -1e9
+	for p in pts:
+		lo = minf(lo, p.y)
+		hi = maxf(hi, p.y)
+	var h := hi - lo
+	# the handle's line: its end (the lowest points) and the middle of its lower part (above the end, below the head)
+	var end := Vector3.ZERO
+	var ne := 0
+	var mid := Vector3.ZERO
+	var nm := 0
+	for p in pts:
+		if p.y < lo + h * 0.05:
+			end += p
+			ne += 1
+		elif p.y > lo + h * 0.1 and p.y < lo + h * 0.4:
+			mid += p
+			nm += 1
+	if ne == 0 or nm == 0:
+		grip.transform = GRIP_HEADLESS
+		return
+	end /= ne
+	mid /= nm
+	var up := (mid - end).normalized()
+	var at := end + (mid - end) * GRIP_UP
+	grip.transform = Transform3D(Basis(up.cross(Vector3.BACK).normalized(), up, up.cross(Vector3.BACK).normalized().cross(up)).orthonormalized(), at)
 
 func _flat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()

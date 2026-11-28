@@ -136,3 +136,7 @@ person hides his head and neck (bone scale) so the camera never sees inside them
 - the first-person player's body (`player.gd`, `body`): headless, 0.2 m behind the camera, walking/running/idling with the player's speed, on layer 2 (not on the
   minimap), casting the player's shadow; hidden while driving and while the player is locked (menus, intro).
 Rendering it from a windowed test script: the desktop keyboard reaches the test window (keys skip the intro and move the player), so disable input in the script.
+- The axe is held in his own right hand (`Hero.hold(grip, cam)`, `player.gd` `grip`): the hand sits on the axe's leather wrap (found from the axe model's
+  vertices; a measured fallback under headless tests), turned with its thumb up the handle and its fingers curled closed; the forearm comes in square to the handle
+  from the bottom of the screen; the upper arm stretches from the shoulder to the elbow to meet it (always behind and below the camera, so the stretch is only
+  seen from outside, and faintly in the player's shadow). The axe sits a little higher than before (AXE_PIVOT y -0.34) so the hand is on screen.
