@@ -1,0 +1,24 @@
+{
+ "shovel_square": {
+  "fill_radius": 0.104,
+  "pan_width": 0.288
+ },
+ "shovel_pointed": {
+  "fill_radius": 0.08
+ },
+ "wheelbarrow": {
+  "fill_radius": 0.2
+ },
+ "bucket_small": {
+  "fill_radius": 0.158,
+  "fill_depth": 0.242
+ },
+ "bucket": {
+  "fill_radius": 0.258,
+  "fill_depth": 0.402
+ },
+ "bucket_large": {
+  "fill_radius": 0.328,
+  "fill_depth": 0.502
+ }
+}
