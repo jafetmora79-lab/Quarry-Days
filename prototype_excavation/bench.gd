@@ -160,7 +160,7 @@ func _run() -> void:
 		main.player.frozen = true
 		var p: Vector3 = main.player.global_position
 		var inside: float = space.get_voxel_f(Vector3i(((p + Vector3(0, 0.9, 0)) / 0.2).round()))
-		if inside < 0.0 or p.y < Excavator.DIG_FLOOR - 0.5:
+		if inside < 0.0 or p.y < Site.dig_floor() - 0.5:
 			bad.append([x, z, str(p), inside])
 	report["drop_test"] = {"drops": 40, "ended_inside_ground_or_below_floor": bad.size(), "cases": bad.slice(0, 3)}
 	# the ore pays: bite straight into the outcrop
