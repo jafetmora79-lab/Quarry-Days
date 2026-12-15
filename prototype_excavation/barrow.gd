@@ -8,10 +8,16 @@ const OFFSET := 1.35          ## origin this far ahead of the player while held
 const BREAK_AT := 0.9         ## further than this from where it should be: it is stuck, let go
 const WHEEL_RADIUS := 0.19
 const WHEEL_Z := -0.52
+const LIFT_SPEED := 1.8       ## m/s going up
+const LOWER_SPEED := 1.2      ## m/s being set down
 
 var store: MaterialStore
 var held := false
 var stuck_for := 0.0
+var lift_height := 1.0        ## how far above the player's feet it can be heaved
+var lifting := false
+var _lowering := false
+var _heave := 0.0             ## 0..1, for the look of it
 var tipping := false
 var wheel_turned := 0.0       ## radians rolled in all (tests)
 var pile: Pile
@@ -73,15 +79,28 @@ func follow(player: Node3D, delta: float) -> bool:
 		v = v.normalized() * 7.0
 	velocity.x = v.x
 	velocity.z = v.z
-	velocity.y -= 20.0 * delta
+	if lifting:
+		# held up at a height measured from the player's own feet, so it can never be walked up a wall
+		velocity.y = clampf((player.position.y + lift_height - position.y) * 6.0, -LOWER_SPEED, LIFT_SPEED)
+		floor_snap_length = 0.0
+		_lowering = true
+	else:
+		velocity.y -= 20.0 * delta
+		if _lowering:
+			velocity.y = maxf(velocity.y, -LOWER_SPEED)
+			_lowering = not is_on_floor()
+		if not _lowering:
+			floor_snap_length = 0.35
 	rotation.y = lerp_angle(rotation.y, player.rotation.y, minf(1.0, delta * 9.0))
 	move_and_slide()
 	var rest := target - position
 	rest.y = 0.0
-	stuck_for = stuck_for + delta if rest.length() > BREAK_AT else 0.0
+	stuck_for = stuck_for + delta if rest.length() > BREAK_AT and not lifting else 0.0
 	return stuck_for < 1.5 and rest.length() < 3.2
 
 func _physics_process(delta: float) -> void:
+	if not held:
+		lifting = false
 	# standing: settle onto the ground, which may have been dug away. Before the ground exists (still loading), stay put.
 	if not held and _has_ground():
 		velocity = Vector3(0, velocity.y - 20.0 * delta, 0)
@@ -112,7 +131,10 @@ func _animate(delta: float) -> void:
 		slope = atan2(front - back, 1.1)
 	_pitch = lerpf(_pitch, slope, 1.0 - exp(-10.0 * delta))
 	_tip = move_toward(_tip, 1.0 if tipping else 0.0, delta * 2.5)
-	var lift := 0.08 if held else 0.0      # held, the legs are off the ground
+	_heave = move_toward(_heave, 1.0 if lifting else 0.0, delta * 3.0)
+	var h := smoothstep(0.0, 1.0, _heave)
+	# held, the legs are off the ground; heaved, the handles come up further and it wobbles with the strain
+	var lift := (0.08 if held else 0.0) + 0.16 * h + sin(Time.get_ticks_msec() * 0.011) * 0.012 * h
 	tilt.rotation = Vector3(_pitch - lift - 0.7 * _tip + sin(_bob) * 0.01, 0.0, _roll)
 
 func _has_ground() -> bool:

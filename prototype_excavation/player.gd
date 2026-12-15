@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 var cam: Camera3D
 var frozen := false
+var step_height := 0.4      ## higher while the wheelbarrow is being heaved out of a hole
 var speed_scale := 1.0      ## below 1 while pushing the wheelbarrow (which also stops running and jumping)
 var _lag := 0.0      ## the eye catches up after a step instead of jumping with the body
 
@@ -45,16 +46,27 @@ func _physics_process(delta: float) -> void:
 	var flat := Vector3(velocity.x, 0.0, velocity.z) * delta
 	# Step up only onto a real ledge. A ramp also stops a flat probe, but it is walkable: move_and_slide climbs it.
 	var wall := KinematicCollision3D.new()
-	if is_on_floor() and flat.length() > 0.001 and test_move(global_transform, flat, wall) and wall.get_normal().angle_to(Vector3.UP) > floor_max_angle:
+	if step_height <= 0.4 and is_on_floor() and flat.length() > 0.001 and test_move(global_transform, flat, wall) and wall.get_normal().angle_to(Vector3.UP) > floor_max_angle:
 		var up := global_transform
-		up.origin.y += 0.4
-		if not test_move(global_transform, Vector3.UP * 0.4) and not test_move(up, flat):
+		up.origin.y += step_height
+		if not test_move(global_transform, Vector3.UP * step_height) and not test_move(up, flat):
 			var down := KinematicCollision3D.new()
-			var rise := 0.4
-			if test_move(up.translated(flat), Vector3.DOWN * 0.4, down):
-				rise = clampf(0.4 + down.get_travel().y + 0.02, 0.0, 0.4)     # only as high as the ledge is
+			var rise := step_height
+			if test_move(up.translated(flat), Vector3.DOWN * step_height, down):
+				rise = clampf(step_height + down.get_travel().y + 0.02, 0.0, step_height)     # only as high as the ledge is
 			global_position.y += rise
-			_lag = minf(_lag + rise, 0.4)
+			_lag = minf(_lag + rise, step_height)
 	_lag = move_toward(_lag, 0.0, delta * maxf(1.2, _lag * 8.0))
 	cam.position.y = 1.6 - _lag
+	# Heaving the wheelbarrow: clamber right onto a ledge up to step_height (inching up would only slide back off the lip).
+	if step_height > 0.4 and is_on_floor() and flat.length() > 0.001 and test_move(global_transform, flat, wall):
+		var over := global_transform
+		over.origin.y += step_height
+		var ahead := flat.normalized() * 0.4
+		if wall.get_normal().angle_to(Vector3.UP) > floor_max_angle and not test_move(global_transform, Vector3.UP * step_height) 				and not test_move(over, ahead):
+			var land := KinematicCollision3D.new()
+			if test_move(over.translated(ahead), Vector3.DOWN * step_height, land):
+				var rise := clampf(step_height + land.get_travel().y + 0.02, 0.0, step_height)
+				global_position += ahead + Vector3.UP * rise
+				_lag = minf(_lag + rise, 0.6)
 	move_and_slide()

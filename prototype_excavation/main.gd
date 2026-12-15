@@ -297,6 +297,8 @@ func release_barrow() -> void:
 		return
 	barrow.held = false
 	barrow.tipping = false
+	barrow.lifting = false
+	player.step_height = 0.4
 	if pour_from == barrow.store:
 		pouring = false
 	player.remove_collision_exception_with(barrow)
@@ -305,9 +307,15 @@ func release_barrow() -> void:
 ## Pushing: slower when loaded, no running or jumping.
 func _push_barrow(delta: float) -> void:
 	player.speed_scale = 1.0
+	player.step_height = 0.4
+	barrow.lifting = false
 	if not barrow.held:
 		return
 	player.speed_scale = 0.85 - 0.3 * barrow.store.fraction()
+	barrow.lifting = Input.is_physical_key_pressed(KEY_SPACE)
+	if barrow.lifting:                    # slow going, but the player can clamber out after it
+		player.speed_scale *= 0.55
+		player.step_height = barrow.lift_height
 	if not barrow.follow(player, delta):
 		release_barrow()
 		say("The wheelbarrow is stuck (N sends it back to the yard)", 3.0)
@@ -897,7 +905,7 @@ func _process(delta: float) -> void:
 	var aim := aimed()
 	var text := ""
 	if barrow.held:
-		text = "click  tip into the hopper      E  let go" if barrow.position.distance_to(Station.HOPPER_AT) < 3.4 else "E  let go"
+		text = "click  tip into the hopper      E  let go" if barrow.position.distance_to(Station.HOPPER_AT) < 3.4 else "E  let go      hold Space  lift"
 	elif aim == "barrow":
 		text = "E  take the handles" + ("      click  pour the bucket in" if bucket.carried else ("      click  tip shovel in" if eco.hand.total() > 1e-6 else ""))
 	elif aim == "bucket":

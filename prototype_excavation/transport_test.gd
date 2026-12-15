@@ -22,9 +22,13 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	await cost()
+	if "--lift" not in OS.get_cmdline_user_args():
+		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
-		await barrow()
+		if "--lift" in OS.get_cmdline_user_args():
+			await lift()
+		else:
+			await barrow()
 	print("TRANS passed=%d failed=%d" % [passed, failed])
 	get_tree().quit()
 
@@ -150,3 +154,63 @@ func barrow() -> void:
 	e.barrow.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
 	main._load_state()
 	check("barrow position and load reload", b.position.distance_to(at) < 0.1 and absf(e.barrow.total() - 0.5) < 1e-9)
+
+## A square-sided pit `depth` deep, centred on (x, z).
+func pit(x: float, z: float, depth: float) -> void:
+	var box := DigTool.new("Box", DigTool.Shape.BOX, 1.6, 100.0, 0.1, [1, 1, 1, 1, 1])
+	var bottom := func(_x: float, _z: float) -> float: return -depth
+	for k in 3:
+		for y in [-depth + 0.7, 0.0]:
+			main.excavator.dig(box, Vector3(x, y, z - 0.6 + k * 0.6), Basis(), 1.0, INF, bottom)
+	await frames(90)
+
+## Puts the player and the held barrow on the pit floor facing -Z, then walks forward.
+func attempt(x: float, z: float, depth: float, space: bool) -> Dictionary:
+	var b: Barrow = main.barrow
+	var p: CharacterBody3D = main.player
+	main.release_barrow()
+	b.velocity = Vector3.ZERO
+	b.position = Vector3(x, -depth + 0.05, z - 0.4)
+	b.rotation = Vector3.ZERO
+	p.position = b.position + Vector3(0, 0.05, 1.35)
+	p.rotation = Vector3.ZERO
+	p.velocity = Vector3.ZERO
+	await frames(20)
+	main.grab_barrow()
+	key(KEY_SPACE, space)
+	await frames(30 if space else 1)
+	key(KEY_W, true)
+	var highest := -INF
+	for i in 420:
+		await get_tree().physics_frame
+		highest = maxf(highest, b.position.y)
+		if b.position.z < z - 4.0:
+			break
+	key(KEY_W, false)
+	var res := {"held": b.held, "y": b.position.y, "z": b.position.z, "py": p.position.y, "pz": p.position.z, "highest": highest}
+	key(KEY_SPACE, false)
+	var fastest := 0.0
+	for i in 120:
+		var was := b.position.y
+		await get_tree().physics_frame
+		fastest = maxf(fastest, (was - b.position.y) * 60.0)
+	res["fell"] = fastest
+	res["rest"] = b.position.y - b._ground(b.position)
+	return res
+
+func lift() -> void:
+	var b: Barrow = main.barrow
+	main.player.frozen = false
+	var load := [1.0, 0.5, 0, 0, 0]
+	main.eco.barrow.add(load)
+	await pit(-8, 4, 0.7)
+	await pit(8, 4, 2.2)
+	var r := await attempt(-8, 4, 0.7, false)
+	check("without lifting it stays in the hole", r["y"] < -0.3, str(r))
+	r = await attempt(-8, 4, 0.7, true)
+	check("Space heaves it and the player out of a 0.7 m hole", r["held"] and r["y"] > 0.2 and r["z"] < 1.0 and r["py"] > -0.15, str(r))
+	check("set down gently onto the ground", r["fell"] < 1.6 and absf(r["rest"]) < 0.12, "fell at %.2f m/s, ends %.2f m above ground" % [r["fell"], r["rest"]])
+	r = await attempt(8, 4, 2.2, true)
+	check("a 2.2 m wall cannot be climbed", r["highest"] < -2.2 + 1.15 and r["py"] < -1.9 and r["z"] > 1.5, str(r))
+	check("lifted no higher than the limit", r["highest"] > -2.2 + 0.8, "%.2f above the floor" % (r["highest"] + 2.2))
+	check("load kept", absf(main.eco.barrow.total() - 1.5) < 1e-9)
