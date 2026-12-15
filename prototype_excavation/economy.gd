@@ -3,7 +3,9 @@ extends RefCounted
 ## Money, stores, prices and the four temporary upgrades. All the tuning numbers are here.
 ## (Brush size and strength are on DigTool; hardness is DigTool.power; capacities are below.)
 
-const PRICES := [10.0, 20.0, 30.0, 150.0, 10.0]      ## $ per m3: dirt, gravel, bedrock, copper ore, topsoil (as dirt)
+const PRICES := [10.0, 20.0, 30.0, 150.0, 10.0, 45.0]      ## $ per m3: dirt, gravel, bedrock, copper ore, topsoil (as dirt), crushed aggregate
+const AGGREGATE := 5
+const MATERIAL_COLORS := [Color(0.55, 0.36, 0.20), Color(0.62, 0.60, 0.55), Color(0.30, 0.32, 0.38), Color(0.93, 0.56, 0.18), Color(0.29, 0.20, 0.12), Color(0.80, 0.76, 0.68)]
 const HOPPER_CAPACITY := 4.0                   ## m3 waiting to be sold
 const BARROW_CAPACITY := 4.0                   ## m3: one full wheelbarrow fills the hopper
 const POUR_RATE := 4.0                         ## m3/s, bucket into hopper
@@ -53,7 +55,7 @@ func apply() -> void:
 func sell(dt: float) -> float:
 	var part := hopper.move_to(sold, value("selling") * dt)
 	var earned := 0.0
-	for m in 5:
+	for m in part.size():
 		earned += part[m] * PRICES[m]
 	money += earned
 	return earned
@@ -64,8 +66,8 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	for k in ["hand", "bucket", "hopper", "sold"]:
-		while (d[k] as Array).size() < 5:
-			d[k].append(0.0)     # a save from before topsoil
+		while (d[k] as Array).size() < 6:
+			d[k].append(0.0)     # a save from before topsoil or aggregate
 	money = d["money"]
 	for k in levels:
 		levels[k] = int(d["levels"][k])
@@ -79,4 +81,6 @@ func from_dict(d: Dictionary) -> void:
 		digger.amounts = PackedFloat64Array(d["digger"])
 	if d.has("barrow"):
 		barrow.amounts = PackedFloat64Array(d["barrow"])
+	for s: MaterialStore in [hand, bucket, hopper, sold, dumper, digger, barrow]:
+		s._fit(6)
 	apply()

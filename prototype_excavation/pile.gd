@@ -27,7 +27,7 @@ func show_mix(store: MaterialStore) -> void:
 	if not visible:
 		return
 	var key := ""
-	for m in 5:
+	for m in store.amounts.size():
 		key += str(ceili(store.amounts[m] / total * 20.0 - 0.01)) + ","
 	if key == _key:
 		return
@@ -57,14 +57,14 @@ func _tri(st: SurfaceTool, rng: RandomNumberGenerator, store: MaterialStore, tot
 	var pick := rng.randf() * total
 	var mat := 0
 	var run := 0.0
-	for m in 5:
+	for m in store.amounts.size():
 		if store.amounts[m] <= 0.0:
 			continue
 		mat = m
 		run += store.amounts[m]
 		if pick <= run:
 			break
-	var col: Color = Geology.COLORS[mat] * rng.randf_range(0.85, 1.15)
+	var col: Color = Economy.MATERIAL_COLORS[mat] * rng.randf_range(0.85, 1.15)
 	col.a = 1.0
 	st.set_smooth_group(-1)
 	for v in [a, b, c]:

@@ -41,6 +41,8 @@ var att := -0.6
 var arm_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 per joint, from the keys and buttons
 var mouse := Vector2.ZERO   ## mouse movement waiting to be turned into swing and boom
 var cutting := false        ## the bucket is in the ground this tick
+var hopper_points: Array[Vector3] = []   ## the hoppers it may unload into (set by main.gd)
+var _hopper_pt := Vector3.INF
 var truck: Node3D           ## the bucket is kept out of this (set by main.gd)
 var dig_held := false       ## left button is down: keep digging scoop after scoop
 var aim_point := Vector3.INF    ## where the crosshair meets the world
@@ -315,9 +317,16 @@ func _reachable(tab: PackedVector2Array, r: float, h: float) -> bool:
 			return true
 	return false
 
+func _hopper_under(p: Vector3) -> Vector3:
+	for h in hopper_points:
+		var r := 2.6 if is_equal_approx(h.x, Station.HOPPER_AT.x) and is_equal_approx(h.z, Station.HOPPER_AT.z) else 1.7
+		if Vector2(p.x - h.x, p.z - h.z).length() < r and p.y > h.y + 0.4:
+			return h
+	return Vector3.INF
+
 func _container_point() -> Vector3:
 	if aim_kind == "hopper":
-		return Station.HOPPER_AT + Vector3.UP * 1.5
+		return _hopper_pt + Vector3.UP * 1.5
 	# the nearest part of the bed to the machine (the arm is short, the truck is long)
 	var p := truck.to_local(global_position)
 	return truck.to_global(Vector3(clampf(p.x, -0.7, 0.7), 1.5, clampf(p.z, -0.4, 2.0)))
@@ -338,8 +347,9 @@ func _aim_update() -> void:
 		var col: Object = hit["collider"]
 		if truck != null and col == truck:
 			aim_kind = "truck"
-		elif Vector2(aim_point.x - Station.HOPPER_AT.x, aim_point.z - Station.HOPPER_AT.z).length() < 2.6 and aim_point.y > Station.HOPPER_AT.y + 0.4:
+		elif _hopper_under(aim_point) != Vector3.INF:
 			aim_kind = "hopper"
+			_hopper_pt = _hopper_under(aim_point)
 		elif not (col is CollisionObject3D) or (col as CollisionObject3D).get_collision_layer_value(1):
 			aim_kind = "ground"
 		else:

@@ -12,6 +12,8 @@ for t in "${@:-smoke}"; do
 		smoke) args="--trans --motor"; limit=90 ;;
 		trans) args="--trans"; limit=150; head="" ;;
 		lift) args="--trans --lift"; limit=90 ;;
+		ind) args="--trans --ind"; limit=300
+		;;
 		dig) args="--trans --dig"; limit=200; head="" ;;
 		econ) args="--econ"; limit=200 ;;
 		eng) args="--eng"; limit=200; head="" ;;

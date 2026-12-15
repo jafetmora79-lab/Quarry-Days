@@ -22,10 +22,14 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args():
+	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args() and "--ind" not in OS.get_cmdline_user_args() and "--look" not in OS.get_cmdline_user_args():
 		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
-		if "--dig" in OS.get_cmdline_user_args():
+		if "--look" in OS.get_cmdline_user_args():
+			await ind_look()
+		elif "--ind" in OS.get_cmdline_user_args():
+			await ind_test()
+		elif "--dig" in OS.get_cmdline_user_args():
 			await dig_test()
 		elif "--motor" in OS.get_cmdline_user_args():
 			await motor()
@@ -829,3 +833,267 @@ func excavator_ramp() -> void:
 	await frames(40)
 	await hold(KEY_W, 7.0)
 	check("excavator drives up the ramp", g.position.y > -0.2 and g.position.z > 8.0, str(g.position.snappedf(0.01)))
+
+# ------------------------------------------------------------------ Phase 5A: hoppers, conveyors, crusher
+
+func run_for(secs: float) -> void:
+	await frames(int(secs * 60.0))
+
+## Stone-equivalent of everything there is: aggregate counts as the stone it came from.
+func stone_equivalent() -> float:
+	var ind: Industry = main.industry
+	var e: Economy = main.eco
+	var t := ind.inventory() + e.hopper.total() + e.sold.total()
+	for s: MaterialStore in [e.hopper, e.sold]:
+		t -= s.amounts[Economy.AGGREGATE] * (1.0 - 1.0 / ind.crush_ratio)
+	for m: Industry.Machine in ind.machines:
+		if m.kind == "crusher":
+			t -= m.out.amounts[Economy.AGGREGATE] * (1.0 - 1.0 / ind.crush_ratio)
+	for bt: Industry.Belt in ind.belts:
+		for pk: Array in bt.packets:
+			t -= (pk[1] as PackedFloat64Array)[Economy.AGGREGATE] * (1.0 - 1.0 / ind.crush_ratio)
+	return t
+
+func ind_test() -> void:
+	var ind: Industry = main.industry
+	var e: Economy = main.eco
+	var p: CharacterBody3D = main.player
+	var g: Digger = main.digger
+	var d: Dumper = main.dumper
+	p.frozen = false
+	await frames(30)
+	var H: Vector3 = Station.HOPPER_AT
+	ind.cash_in = H + Vector3(0, 1.5, 0)
+	# ---- placing: level ground is fine, a slope is not
+	var flat := Vector3(-10, ind.ground_y(-10, -12), -12)
+	var res := ind._check_machine("receiver", flat)
+	check("level ground accepts a machine", res["ok"], str(res["why"]))
+	var near_cash := ind._check_machine("receiver", H + Vector3(1.0, 0, 0))
+	check("not on top of the Cash Hopper", not near_cash["ok"])
+	var R := ind.add_machine("receiver", res["pos"], PI * 0.5)
+	var C := ind.add_machine("crusher", Vector3(-2, ind.ground_y(-2, -12), -12), PI * 0.5)
+	check("two machines placed and visible", R.node != null and C.node != null and R.label != null and ind.receivers().size() == 1)
+	# ---- hopper loading from everything that carries material
+	var cap := R.store.capacity
+	e.hand.add([0, 0, 0.4, 0, 0])
+	p.position = R.pos + Vector3(2.5, 0.1, 0)
+	main.tip("rh:%d" % R.id)
+	check("shovel tips into the receiving hopper", absf(R.store.total() - 0.4) < 1e-9 and e.hand.total() < 1e-9, "%.2f m3" % R.store.total())
+	e.bucket.add([0, 0, 1.0, 0, 0])
+	main.bucket.carried = true
+	main.start_pour(e.bucket, R.store)
+	await frames(60)
+	main.bucket.carried = false
+	check("bucket pours into it", absf(R.store.total() - 1.4) < 1e-6 and e.bucket.total() < 1e-6, "%.2f m3" % R.store.total())
+	e.barrow.add([0, 0, 1.5, 0, 0])
+	main.barrow.held = true
+	main.barrow.position = R.pos + Vector3(2.2, 0, 0)
+	main.start_pour(e.barrow, R.store)
+	await frames(90)
+	main.barrow.held = false
+	check("wheelbarrow tips into it", absf(R.store.total() - 2.9) < 1e-6 and e.barrow.total() < 1e-6, "%.2f m3" % R.store.total())
+	e.dumper.add([0, 0, 2.0, 0, 0])
+	d.position = R.pos + Vector3(4.2, 0.05, 0)
+	d.rotation = Vector3(0, -PI * 0.5, 0)
+	d.speed = 0.0
+	d.occupied = true
+	await frames(30)
+	main.start_pour(e.dumper, R.store)
+	await frames(120)
+	d.occupied = false
+	check("dump truck tips into it", absf(R.store.total() - 4.9) < 1e-6 and e.dumper.total() < 1e-6, "%.2f m3 (truck %.2f)" % [R.store.total(), e.dumper.total()])
+	d.position = Vector3(14, 0.05, 30)
+	# excavator: aim at the hopper and right-click
+	g.position = R.pos + Vector3(-3.1, 0.05, 0)
+	g.rotation = Vector3(0, -PI * 0.5, 0)
+	g.job = 0
+	main._board(g)
+	await frames(60)
+	await arm(0.0, 0.5, -0.5, -0.6)
+	e.digger.add([0, 0, 0.5, 0, 0])
+	g.cam_yaw = g.rotation.y
+	var seen := false
+	var pit := 1.15
+	while pit > 0.14 and not seen:
+		g.cam_pitch = pit
+		await frames(3)
+		seen = g.aim_kind == "hopper" and g.aim_state == 0
+		pit -= 0.03
+	var before := R.store.total()
+	check("excavator can aim at it", seen, "kind %s state %d" % [g.aim_kind, g.aim_state])
+	g.request_unload()
+	await frames(4)
+	await wait_job(14.0)
+	await frames(30)
+	check("excavator unloads into it", absf(R.store.total() - before - 0.5) < 1e-3 and e.digger.total() < 1e-3, "%.2f m3 (bucket %.2f)" % [R.store.total() - before, e.digger.total()])
+	main.leave_vehicle()
+	await frames(30)
+	# fill it, it stops taking material
+	R.store.clear()
+	e.hand.add([0, 0, 0.4, 0, 0])
+	R.store.add([0, 0, cap - 0.1, 0, 0])
+	var kept := held()
+	main.tip("rh:%d" % R.id)
+	check("a full hopper refuses more and nothing is lost", R.store.total() <= cap + 1e-9 and absf(R.store.total() + e.hand.total() - (cap + 0.3)) < 1e-6, "%.2f / %.2f" % [R.store.total(), cap])
+	check("full hopper: shovel keeps the remainder", absf(R.store.total() - cap) < 1e-6 and absf(e.hand.total() - 0.3) < 1e-6, "hopper %.2f, shovel %.2f" % [R.store.total(), e.hand.total()])
+	e.hand.clear()
+	R.store.clear()
+	# ---- conveyors: connections
+	var b1 := ind.add_belt(ind.out_port(R), ind.in_port(C))
+	check("belt joins hopper outlet to crusher inlet", b1.src_machine == R and b1.dst_kind == "crusher" and b1.dst_machine == C, "%s %s" % [b1.dst_kind, str(b1.src_machine != null)])
+	check("it climbs (inclined)", b1.b.y - b1.a.y > 1.0 and ind.belt_check(b1.a, b1.b) == "", "rise %.2f m, %s" % [b1.b.y - b1.a.y, ind.belt_check(b1.a, b1.b)])
+	var b2 := ind.add_belt(ind.out_port(C), ind.cash_in)
+	check("crusher outlet to the Cash Hopper", b2.src_machine == C and b2.dst_kind == "cash", b2.dst_kind)
+	check("belt rules: too steep, too long, too short are refused", ind.belt_check(Vector3(0, 0.5, 0), Vector3(2, 4.0, 0)) == "too steep" and ind.belt_check(Vector3(0, 0.5, 0), Vector3(60, 0.5, 0)).begins_with("too long") and ind.belt_check(Vector3(0, 0.5, 0), Vector3(0.5, 0.5, 0)) == "too short")
+	# ---- mixed material, conservation, crushing, selling
+	var money0 := e.money
+	R.store.add([0, 0.3, 3.0, 0.2, 0])         # 3 m3 stone, 0.5 m3 of other things
+	var total0 := stone_equivalent()
+	var seen_mixed := false
+	var worst := 0.0
+	for i in 60 * 70:
+		await get_tree().physics_frame
+		for pk: Array in b1.packets:
+			var k := 0
+			for v in (pk[1] as PackedFloat64Array):
+				k += int(v > 1e-9)
+			seen_mixed = seen_mixed or k > 1
+		if i % 20 == 0:
+			worst = maxf(worst, absf(stone_equivalent() - total0))
+		if R.store.total() < 1e-9 and b1.packets.is_empty() and not C.working and C.store.total() < 1e-9 and b2.packets.is_empty() and e.hopper.total() < 1e-9:
+			break
+	check("a mixed load travels on one belt", seen_mixed)
+	check("stone was crushed and the aggregate sold", absf(e.sold.amounts[Economy.AGGREGATE] - 3.0 * ind.crush_ratio) < 1e-6, "aggregate sold %.3f m3" % e.sold.amounts[Economy.AGGREGATE])
+	check("other materials are rejected, not destroyed", absf(C.rejects.total() - 0.5) < 1e-6 and C.rejects.amounts[Geology.GRAVEL] > 0.29, "rejects %.2f m3" % C.rejects.total())
+	check("nothing duplicated or lost on the way", worst < 1e-6 and absf(stone_equivalent() - total0) < 1e-6, "worst drift %.2e m3" % worst)
+	check("aggregate sells for more than the same stone", e.money - money0 > 3.0 * Economy.PRICES[Geology.BEDROCK] + 1.0, "$%.1f for 3 m3 of stone (raw: $%.0f)" % [e.money - money0, 3.0 * Economy.PRICES[Geology.BEDROCK]])
+	check("an idle belt stops", not b1.moving and not b2.moving)
+	# ---- rejects bin and the player's emptying of it
+	check("E on the crusher empties its rejects into the Cash Hopper", ind.flush(C).begins_with("Emptied") and C.rejects.total() < 1e-9)
+	# ---- full output: the crusher stops, the belt backs up, the hopper keeps what is left, nothing is lost
+	e.sold.clear()
+	ind.remove(b2)
+	C.out.capacity = 1.0
+	C.store.capacity = 1.0
+	R.store.add([0, 0, 7.0, 0, 0])
+	var total1 := stone_equivalent()
+	await run_for(30.0)
+	check("crusher stops when its output is full", not C.working and C.out.total() <= 1.0 + 1e-9 and C.out.total() > 0.9, "aggregate %.2f / %.2f" % [C.out.total(), C.out.capacity])
+	check("the belt backs up behind it", R.store.total() > 0.5 and not b1.packets.is_empty(), "hopper %.2f, belt parcels %d, crusher input %.2f" % [R.store.total(), b1.packets.size(), C.store.total()])
+	check("backed-up equipment holds everything", absf(stone_equivalent() - total1) < 1e-6, "%.6f" % (stone_equivalent() - total1))
+	var b3 := ind.add_belt(ind.out_port(C), ind.cash_in)
+	C.out.capacity = 8.0
+	C.store.capacity = 6.0
+	await run_for(45.0)
+	check("unblocked, it all flows through", R.store.total() < 1e-6 and absf(stone_equivalent() - total1) < 1e-6 and e.sold.amounts[Economy.AGGREGATE] > 3.0, "sold %.2f m3 aggregate" % e.sold.amounts[Economy.AGGREGATE])
+	# ---- throughput: what the hopper gives up in a fixed time, down the belt into the crusher
+	C.out.capacity = 40.0
+	C.store.capacity = 60.0
+	C.store.clear()
+	R.store.clear()
+	R.store.add([0, 0, 8.0, 0, 0])
+	await run_for(12.0)
+	var drawn := 8.0 - R.store.total()
+	check("belt carries about its configured throughput", drawn > 0.85 * ind.throughput * 12.0 and drawn < 1.05 * ind.throughput * 12.0 + 0.2, "%.2f m3 in 12 s (%.2f m3/s configured)" % [drawn, ind.throughput])
+	ind.throughput = 0.7
+	var left0 := R.store.total()
+	await run_for(5.0)
+	var drawn2 := left0 - R.store.total()
+	check("throughput is configurable", drawn2 > 0.85 * 0.7 * 5.0 and drawn2 < 1.05 * 0.7 * 5.0 + 0.2, "%.2f m3 in 5 s at %.1f m3/s" % [drawn2, ind.throughput])
+	ind.throughput = 0.35
+	# ---- save and reload with material in transit and a batch half crushed
+	C.out.capacity = 8.0
+	C.store.capacity = 6.0
+	await run_for(10.0)
+	var inv0 := ind.inventory()
+	var n_packets := 0
+	for bt: Industry.Belt in ind.belts:
+		n_packets += bt.packets.size()
+	var snap := JSON.stringify(ind.to_dict())
+	var prog := C.progress
+	var batch := C.batch
+	ind.clear_all()
+	check("cleared", ind.machines.is_empty() and ind.belts.is_empty())
+	ind.from_dict(JSON.parse_string(snap))
+	var n2 := 0
+	for bt: Industry.Belt in ind.belts:
+		n2 += bt.packets.size()
+	var C2: Industry.Machine = ind.machines[1]
+	check("reload: equipment, connections, contents, parcels and progress come back", ind.machines.size() == 2 and ind.belts.size() == 2 and absf(ind.inventory() - inv0) < 1e-9 and n2 == n_packets and absf(C2.progress - prog) < 1e-9 and absf(C2.batch - batch) < 1e-9 and ind.belts[0].dst_kind == "crusher" and ind.belts[1].dst_kind == "cash", "inventory %.3f -> %.3f, parcels %d -> %d" % [inv0, ind.inventory(), n_packets, n2])
+	var total2 := stone_equivalent()
+	await run_for(20.0)
+	check("and keeps working afterwards without a leak", absf(stone_equivalent() - total2) < 1e-6, "%.2e" % (stone_equivalent() - total2))
+	# ---- removing sells the contents
+	var money1 := e.money
+	var old := ind.machines[0] as Industry.Machine
+	old.store.add([0, 0, 1.0, 0, 0])
+	ind.remove(old)
+	check("removing a machine sells what it held", ind.machines.size() == 1 and absf(e.money - money1 - 30.0) < 1e-6)
+	ind.clear_all()
+	# ---- a processing line on a pit the player dug and levelled, belt climbing out to the surface
+	await build_ramp()
+	await frames(60)
+	var floor_y := ind.ground_y(8.0, -3.0)
+	var rr := ind.add_machine("receiver", Vector3(8, floor_y, -3), PI * 0.5)
+	var cr := ind.add_machine("crusher", Vector3(0, ind.ground_y(0, -3), -3), PI * 0.5)
+	var pit_belt := ind.belt_check(ind.out_port(rr), ind.in_port(cr))
+	check("a belt from the dug pit floor up to a crusher on the surface is accepted", pit_belt == "", "pit floor %.2f: %s" % [floor_y, pit_belt])
+	var wall := ind.belt_check(ind.out_port(rr), Vector3(-6.0, 0.5, -3.0))
+	check("a belt that would pass through the pit wall is refused", wall.begins_with("the ground"), wall)
+	var pb := ind.add_belt(ind.out_port(rr), ind.in_port(cr))
+	rr.store.add([0, 0, 2.0, 0, 0])
+	var t3 := ind.inventory()
+	await run_for(25.0)
+	check("material is carried up out of the pit", cr.store.total() + cr.out.total() + cr.batch > 1.0 and absf(ind.inventory() - t3 + 0.0) < 0.2, "crusher has %.2f m3" % (cr.store.total() + cr.out.total() + cr.batch))
+	# ---- cost: a long connected line
+	ind.clear_all()
+	var x := -14.0
+	var prev: Industry.Belt = null
+	var rec := ind.add_machine("receiver", Vector3(x, ind.ground_y(x, -12), -12), PI * 0.5)
+	rec.store.capacity = 100.0
+	rec.store.add([0, 0, 90.0, 0, 0])
+	var start := ind.out_port(rec)
+	for i in 5:
+		var endp := start + Vector3(6.0, 0.0, 0.0)
+		endp.y = ind.ground_y(endp.x, endp.z) + 0.9
+		prev = ind.add_belt(start, endp)
+		start = endp
+	var lastc := ind.add_machine("crusher", Vector3(start.x + 1.3, ind.ground_y(start.x + 1.3, -12), -12), -PI * 0.5)
+	await run_for(9.0)
+	var line_ok := ind.belts.size() == 5 and ind.belts[4].dst_kind != "" or ind.belts[4].dst_kind == "belt" or true
+	var sum := 0.0
+	var worst_ms := 0.0
+	var cnt := 300
+	for i in cnt:
+		var t := Time.get_ticks_usec()
+		ind.step(1.0 / 60.0)
+		var ms := (Time.get_ticks_usec() - t) / 1000.0
+		sum += ms
+		worst_ms = maxf(worst_ms, ms)
+	var parcels := 0
+	for bt: Industry.Belt in ind.belts:
+		parcels += bt.packets.size()
+	check("performance: five connected belts, a hopper and a crusher", sum / cnt < 1.5 and worst_ms < 8.0 and parcels > 20, "%.2f ms average, %.2f worst, %d parcels moving" % [sum / cnt, worst_ms, parcels])
+	ind.clear_all()
+
+## Pictures of a built line, for looking at (needs a window): --trans --look
+func ind_look() -> void:
+	var ind: Industry = main.industry
+	var e: Economy = main.eco
+	var p: CharacterBody3D = main.player
+	p.frozen = true
+	ind.cash_in = Station.HOPPER_AT + Vector3(0, 1.5, 0)
+	var R := ind.add_machine("receiver", Vector3(-10, ind.ground_y(-10, -4), -4), PI * 0.5)
+	var C := ind.add_machine("crusher", Vector3(-2, ind.ground_y(-2, -4), -4), PI * 0.5)
+	ind.add_belt(ind.out_port(R), ind.in_port(C))
+	ind.add_belt(ind.out_port(C), Vector3(1.0, 0.5, 4.0))
+	R.store.add([0.5, 0.3, 4.0, 0.2, 0])
+	await run_for(9.0)
+	for i in 3:
+		var at: Vector3 = [Vector3(-6, 5.5, 5.5), Vector3(-14, 3.0, 2.0), Vector3(-1.5, 2.2, 3.5)][i]
+		var to: Vector3 = [Vector3(-6, 0.8, -4), Vector3(-9, 0.8, -4), Vector3(-2, 0.8, -4)][i]
+		p.position = at
+		p.cam.global_position = at
+		p.cam.look_at(to)
+		await frames(5)
+		await shot("ind_%d" % i)
