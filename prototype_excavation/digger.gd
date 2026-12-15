@@ -9,6 +9,9 @@ extends CharacterBody3D
 ## shift is a few scoops rather than dozens.
 const PHYSICAL_VOLUME := 0.35
 const CAPACITY_FACTOR := 7.0
+const READY := Vector2(2.9, 2.1)             ## the arm's resting reach and height (the stick's end pin)
+const SWING_PACE := 2.2
+const LIFT_PACE := 2.4
 const SPEC := {"capacity": PHYSICAL_VOLUME * CAPACITY_FACTOR, "price": 0, "max_speed": 3.6, "reverse_speed": 2.6, "accel": 2.8, "brake": 10.0, "turn": 1.2,
 	"swing_speed": 1.1, "boom_speed": 0.7, "stick_speed": 0.9, "curl_speed": 1.8,      # radians per second
 	"dig_speed": 60.0, "dig_slow": 0.55,     # voxels per second on soft ground; how much the arm slows while cutting
@@ -38,16 +41,34 @@ var att := -0.6
 var arm_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 per joint, from the keys and buttons
 var mouse := Vector2.ZERO   ## mouse movement waiting to be turned into swing and boom
 var cutting := false        ## the bucket is in the ground this tick
-var assist := false         ## T: the old one-button dig (left button) and tip (right button) instead of working the bucket directly
-var reach_pending := 0.0    ## wheel notches waiting to become reach, metres
 var truck: Node3D           ## the bucket is kept out of this (set by main.gd)
-var dig_held := false       ## left button: lower in, drag, curl, lift, by itself
-var tip_held := false       ## right button: raise clear and open
-var _stroke := 0            ## 0 none, 1 going in, 2 dragging, 3 coming back up
-var _stroke_time := 0.0
-var _home := Vector2.ZERO   ## where the wrist was when the dig began (reach, height)
-var _rearm := true          ## the button has been let go since the last dig
-var _closing := false
+var dig_held := false       ## left button is down: keep digging scoop after scoop
+var aim_point := Vector3.INF    ## where the crosshair meets the world
+var aim_kind := ""          ## "ground", "truck", "hopper" or ""
+var aim_state := 1          ## 0 good, 1 out of reach or blocked, 2 bucket full
+var follow_aim := true      ## the turntable follows the crosshair when idle (tests switch it off)
+var job := 0                ## 0 idle, 1 digging, 2 unloading
+var cam_yaw := 0.0
+var cam_pitch := 0.58
+var zoom := 7.0
+var _phase := 0
+var _job_t := 0.0
+var _job_total := 0.0
+var _target := Vector3.ZERO
+var _home := Vector2.ZERO
+var _dig_x0 := 0.0
+var _gain0 := 0.0
+var _want_dig := 0.0        ## a click waiting for the arm to be free (seconds it will wait)
+var _want_unload := 0.0
+var _exhausted := false
+var _empty_t := 0.0
+var _stall := 0.0
+var _last_r := 0.0
+var _reach_dig: PackedVector2Array
+var _reach_carry: PackedVector2Array
+var _marker: MeshInstance3D
+var _marker_mat: StandardMaterial3D
+signal said(text: String)
 var removed_total := 0.0
 var bite_ms: Array = []     ## what each bite cost, for the performance check
 var last_blocked := -1
@@ -131,7 +152,9 @@ func boarding() -> bool:
 
 func board(from: Transform3D) -> void:
 	occupied = true
-	look = Vector2(0.0, 0.0 if cab_view else -0.38)
+	cam_yaw = global_rotation.y
+	cam_pitch = 0.1 if cab_view else 0.58
+	job = 0
 	mouse = Vector2.ZERO
 	_from = from
 	_out = null
@@ -149,8 +172,11 @@ func leave(to: Camera3D) -> void:
 	for k in arm_in:
 		arm_in[k] = 0.0
 	dig_held = false
-	tip_held = false
-	_stroke = 0
+	job = 0
+	_want_dig = 0.0
+	_want_unload = 0.0
+	if _marker:
+		_marker.hide()
 	_from = cam.global_transform
 	_out = to
 	_blend = 0.0
@@ -159,15 +185,23 @@ func leave(to: Camera3D) -> void:
 
 func set_view(cab: bool) -> void:
 	cab_view = cab
-	look = Vector2(0.0, 0.0 if cab else -0.38)
+	cam_pitch = 0.1 if cab else 0.58
 
-## Mouse: sideways swings the upper body; forward lowers the bucket and back raises it (assist mode: reach out and in).
+## The mouse looks around; the arm follows whatever the crosshair is on.
 func turn_head(by: Vector2) -> void:
-	mouse += by
+	cam_yaw -= by.x * 0.0025
+	cam_pitch = clampf(cam_pitch + by.y * 0.0025, -0.45 if cab_view else 0.12, 0.8 if cab_view else 1.2)
 
-## Wheel: out (+1) or in (-1), 40 cm a notch, worked by boom and stick together.
 func wheel(dir: float) -> void:
-	reach_pending = clampf(reach_pending + dir * 0.4, -3.0, 3.0)
+	zoom = clampf(zoom - dir * 0.6, 4.0, 11.0)
+
+func request_dig() -> void:
+	_want_dig = 1.2
+
+func request_unload() -> void:
+	_want_unload = 1.2
+	if job == 1 and _phase < 3:
+		_to(3)
 
 func refresh() -> void:
 	var f := store.fraction()
@@ -220,7 +254,7 @@ func _in_truck(at: Vector3) -> bool:
 	if truck == null:
 		return false
 	var p := truck.global_transform.affine_inverse() * at
-	if absf(p.x) > 1.35 or absf(p.z) > 2.6 or p.y > 2.25 or p.y < -0.5:
+	if absf(p.x) > 1.35 or absf(p.z) > 2.6 or p.y > 1.6 or p.y < -0.5:
 		return false
 	return not (absf(p.x) < 1.0 and p.z > -0.7 and p.z < 2.3 and p.y > 1.2)
 
@@ -249,86 +283,302 @@ func _move_wrist(by: Vector2) -> void:
 func _toward(goal: Vector2, pace: float, delta: float) -> void:
 	_move_wrist((goal - _wrist()).limit_length(pace * delta))
 
-## The one-button dig, and the tidy-up after tipping. Every movement is the arm's own, so the bucket cuts what it passes through.
-func _auto(delta: float, slow: float) -> void:
-	var tip := tip_point()
-	var high := global_position.y + 1.7
-	if tip_held:
-		_stroke = 0
-		_closing = true
-		if tip.y < high:
-			_move_wrist(Vector2(0.0, 1.6 * delta))
+# ------------------------------------------------------------------ pointing
+
+func _radial(p: Vector3) -> float:
+	var l := global_transform.affine_inverse() * p
+	return Vector2(l.x, l.z).length()
+
+## The reach table: where the bucket's edge can be (distance from the turntable, height), sampled over the boom and stick range.
+func _build_reach(attitude: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var keep := Vector4(swing, boom, stick, att)
+	swing = 0.0
+	att = attitude
+	for i in 19:
+		for j in 19:
+			boom = lerpf(BOOM_MIN, BOOM_MAX, i / 18.0)
+			stick = lerpf(STICK_LIM.x, STICK_LIM.y, j / 18.0)
+			_pose()
+			var l := global_transform.affine_inverse() * tip_point()
+			out.append(Vector2(Vector2(l.x, l.z).length(), l.y))
+	swing = keep.x
+	boom = keep.y
+	stick = keep.z
+	att = keep.w
+	_pose()
+	return out
+
+func _reachable(tab: PackedVector2Array, r: float, h: float) -> bool:
+	for q in tab:
+		if absf(q.x - r) < 0.4 and absf(q.y - h) < 0.4:
+			return true
+	return false
+
+func _container_point() -> Vector3:
+	if aim_kind == "hopper":
+		return Station.HOPPER_AT + Vector3.UP * 1.5
+	# the nearest part of the bed to the machine (the arm is short, the truck is long)
+	var p := truck.to_local(global_position)
+	return truck.to_global(Vector3(clampf(p.x, -0.7, 0.7), 1.5, clampf(p.z, -0.4, 2.0)))
+
+## Casts a ray from the middle of the screen and decides what the arm should do about it.
+func _aim_update() -> void:
+	if _reach_dig.is_empty():
+		_reach_dig = _build_reach(0.1)
+		_reach_carry = _build_reach(-1.1)
+	aim_kind = ""
+	aim_point = Vector3.INF
+	var from := cam.global_position
+	var q := PhysicsRayQueryParameters3D.create(from, from - cam.global_basis.z * 60.0, 1 | 8 | 16)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit:
+		aim_point = hit["position"]
+		var col: Object = hit["collider"]
+		if truck != null and col == truck:
+			aim_kind = "truck"
+		elif Vector2(aim_point.x - Station.HOPPER_AT.x, aim_point.z - Station.HOPPER_AT.z).length() < 2.6 and aim_point.y > Station.HOPPER_AT.y + 0.4:
+			aim_kind = "hopper"
+		elif not (col is CollisionObject3D) or (col as CollisionObject3D).get_collision_layer_value(1):
+			aim_kind = "ground"
 		else:
-			att = move_toward(att, ATT_LIM.y, float(SPEC["curl_speed"]) * delta)
+			aim_kind = ""
+	aim_state = 1
+	if aim_kind == "ground" and store.space() <= 0.001:
+		aim_state = 2
+	elif aim_kind == "ground":
+		var r := _radial(aim_point)
+		var h := aim_point.y - global_position.y
+		var ok := r > 2.0 and _reachable(_reach_dig, r + 0.15, h + 0.2) and _reachable(_reach_dig, r, h - 0.3)
+		ok = ok and not _in_chassis(aim_point + Vector3.UP * 0.5) and not _in_truck(aim_point + Vector3.UP * 0.5)
+		if ok:
+			aim_state = 2 if store.space() <= 0.001 else 0
+	elif aim_kind == "truck" or aim_kind == "hopper":
+		var c := _container_point()
+		if store.total() > 1e-4 and _reachable(_reach_carry, _radial(c), 2.0):
+			aim_state = 0
+	_show_marker()
+
+func _show_marker() -> void:
+	if _marker == null:
+		_marker = MeshInstance3D.new()
+		var t := TorusMesh.new()
+		t.inner_radius = 0.62
+		t.outer_radius = 0.78
+		t.rings = 24
+		t.ring_segments = 6
+		_marker.mesh = t
+		_marker_mat = StandardMaterial3D.new()
+		_marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_marker_mat.no_depth_test = false
+		_marker.material_override = _marker_mat
+		_marker.top_level = true
+		_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_marker)
+	if not occupied or aim_kind == "":
+		_marker.hide()
 		return
-	if _closing:
-		att = move_toward(att, -0.6, float(SPEC["curl_speed"]) * delta)
-		_closing = att > -0.6
+	var colour := [Color(0.25, 0.9, 0.35, 0.6), Color(0.95, 0.25, 0.2, 0.55), Color(1.0, 0.6, 0.15, 0.6)][aim_state] as Color
+	_marker_mat.albedo_color = colour
+	_marker.global_position = (aim_point if aim_kind == "ground" else _container_point() * Vector3(1, 0, 1) + Vector3(0, aim_point.y, 0)) + Vector3.UP * 0.07
+	_marker.scale = Vector3.ONE * (1.0 if aim_kind == "ground" else 1.7)
+	_marker.show()
+
+# ------------------------------------------------------------------ the arm's own movements
+
+## Swings the upper body toward a world point. Returns what is left to turn (radians).
+func _swing_to(p: Vector3, delta: float) -> float:
+	var goal: float
+	var l := global_transform.affine_inverse() * p
+	var lt := global_transform.affine_inverse() * tip_point()
+	var b := Vector2(l.x, l.z).angle()
+	if Vector2(lt.x, lt.z).length() > 1.8:
+		goal = swing + wrapf(Vector2(lt.x, lt.z).angle() - b, -PI, PI)         # trust where the bucket really is
+	else:
+		goal = -PI * 0.5 - b
+	var err := wrapf(goal - swing, -PI, PI)
+	swing = wrapf(swing + clampf(err * 7.0 * delta, -SWING_PACE * delta, SWING_PACE * delta), -PI, PI)
+	return absf(err)
+
+## Reaches the cutting edge out or in until it is `r` from the turntable. Returns what is left (metres).
+func _reach_to(r: float, delta: float) -> float:
+	var err := r - _radial(tip_point())
+	_move_wrist(Vector2(clampf(err * 5.0 * delta, -2.6 * delta, 2.6 * delta), 0.0))
+	return absf(err)
+
+func _to(phase: int) -> void:
+	_phase = phase
+	_job_t = 0.0
+
+func _cycle_done() -> void:
+	var gain := store.total() - _gain0
+	job = 0
+	if gain < 0.01 and _exhausted_check():
+		_exhausted = true
+		said.emit("Nothing more to scoop there")
+
+func _exhausted_check() -> bool:
+	return store.space() > 0.001
+
+func _start_dig() -> void:
+	if store.space() <= 0.001:
+		said.emit("Bucket full: aim at the truck or hopper and right-click")
+		return
+	if aim_kind != "ground":
+		said.emit("Aim at the ground to dig")
+		return
+	if aim_state != 0:
+		said.emit("Out of reach: drive closer, or aim nearer")
+		return
+	_target = aim_point
+	job = 1
+	_to(0)
+	_job_total = 0.0
+	_gain0 = store.total()
+	_want_dig = 0.0
+
+func _start_unload() -> void:
+	if store.total() < 1e-4:
+		said.emit("The bucket is empty")
+		return
+	if aim_kind != "truck" and aim_kind != "hopper":
+		said.emit("Aim at the truck or hopper, then right-click")
+		return
+	if aim_state != 0:
+		said.emit("Out of reach: drive closer")
+		return
+	_target = _container_point()
+	job = 2
+	_to(0)
+	_job_total = 0.0
+	_empty_t = 0.0
+	_want_unload = 0.0
+
+## One tick of whatever the arm is doing for the player.
+func _job_step(delta: float, slow: float) -> void:
+	_job_t += delta
+	_job_total += delta
+	var tip := tip_point()
+	if _job_total > 14.0:
+		job = 0
+		return
+	if job == 1:
+		var ground := _target.y          # the surface that was aimed at (the next scoop aims at the new one)
+		var depth := ground - tip.y
+		match _phase:
+			0:     # swing round, reach out, teeth down
+				var serr := _swing_to(_target, delta)
+				var rerr := _reach_to(_radial(_target) + 0.15, delta)
+				att = move_toward(att, 0.1, float(SPEC["curl_speed"]) * delta)
+				if _wrist().y < 1.9 or (serr > 0.2 and tip.y < global_position.y + 1.6):
+					_move_wrist(Vector2(0.0, LIFT_PACE * delta))
+				if serr < 0.04 and rerr < 0.12 and absf(att - 0.1) < 0.05 and _wrist().y > 1.7:
+					_home = Vector2(_wrist().x, maxf(_wrist().y, 2.2))
+					_to(1)
+				elif _job_t > 4.0:
+					said.emit("Can't get the bucket there")
+					job = 0
+			1:     # lower onto the surface
+				var v := 2.4 if tip.y - ground > 0.6 else 1.3
+				_move_wrist(Vector2(0.0, -v * delta * slow))
+				if depth > 0.4:
+					_dig_x0 = _wrist().x
+					_to(2)
+				elif _job_t > 3.0:
+					_to(3)
+			2:     # drag it in, curling
+				att = move_toward(att, -1.2, 1.0 * delta * slow)
+				_move_wrist(Vector2(-1.2 * delta * slow, -0.35 * delta if depth < 0.55 else 0.2 * delta))
+				if att <= -1.15 or _wrist().x < _dig_x0 - 1.5 or _radial(tip) < 2.3 or store.space() < 0.001 or _job_t > 3.2:
+					_to(3)
+			3:     # lift the load clear
+				att = move_toward(att, -1.1, float(SPEC["curl_speed"]) * delta)
+				if depth > -0.5:
+					_move_wrist(Vector2(0.0, 2.6 * delta))
+				else:
+					_toward(_home, 2.6, delta)
+				if _wrist().distance_to(_home) < 0.12 or _job_t > 4.5:
+					_cycle_done()
+	else:
+		match _phase:
+			0:     # bring the load up and in close
+				att = move_toward(att, -1.1, float(SPEC["curl_speed"]) * delta)
+				_move_wrist(Vector2(0.0, LIFT_PACE * delta))
+				if _wrist().y > 2.2 or boom >= BOOM_MAX - 0.02 or _job_t > 1.8:
+					_to(1)
+			1:     # swing to the container
+				att = move_toward(att, -1.1, float(SPEC["curl_speed"]) * delta)
+				if _wrist().y < 2.1:
+					_move_wrist(Vector2(0.0, LIFT_PACE * delta))
+				if _swing_to(_target, delta) < 0.05:
+					_to(2)
+				elif _job_t > 4.0:
+					_to(4)
+			2:     # reach out over it
+				_swing_to(_target, delta)
+				if _wrist().y < 2.1:
+					_move_wrist(Vector2(0.0, LIFT_PACE * delta))
+				var rerr := _reach_to(_radial(_target), delta)
+				var now_r := _radial(tip)
+				_stall = _stall + delta if absf(now_r - _last_r) < 0.002 else 0.0
+				_last_r = now_r
+				# the arm is at the end of its reach: the open bucket's lip swings further out than the closed one, so near enough will do
+				if rerr < 0.15 or (rerr < 0.5 and _stall > 0.3):
+					_to(3)
+				elif _job_t > 3.0:
+					said.emit("Can't reach over it from here")
+					_to(4)
+			3:     # open the bucket (main.gd lets the load fall once it is open and over the container)
+				att = move_toward(att, ATT_LIM.y, 0.9 * delta)
+				if store.total() < 1e-4:
+					_empty_t += delta
+				if (_empty_t > 0.45 and att > SPILL) or _job_t > 6.0 or (att >= ATT_LIM.y - 0.01 and _job_t > 3.0 and store.total() > 1e-4 and _empty_t == 0.0 and _job_t > 4.0):
+					_to(4)
+			4:     # back to the resting pose
+				att = move_toward(att, -0.6, float(SPEC["curl_speed"]) * delta)
+				_toward(READY, 2.6, delta)
+				if (_wrist().distance_to(READY) < 0.15 and absf(att + 0.6) < 0.05) or _job_t > 2.5:
+					job = 0
+
+## With nothing to do the arm lets the crosshair lead the turntable.
+func _idle(delta: float) -> void:
+	_want_dig = maxf(_want_dig - delta, 0.0)
+	_want_unload = maxf(_want_unload - delta, 0.0)
 	if not dig_held:
-		_rearm = true
-	elif _stroke == 0 and _rearm:
-		_stroke = 1
-		_stroke_time = 0.0
-		_rearm = false
-		_closing = false
-		_home = Vector2(_wrist().x, maxf(_wrist().y, 2.2))
-	if _stroke == 0:
-		return
-	_stroke_time += delta
-	if (_stroke < 3 and not dig_held) or (_stroke == 2 and (att <= -1.15 or _wrist().x < 2.1 or store.space() < 0.001 or _stroke_time > 3.0)):
-		_stroke = 3
-		_stroke_time = 0.0
-	var ground := _ground(tip)
-	var depth := (global_position.y if is_nan(ground) else ground) - tip.y
-	match _stroke:
-		1:
-			att = move_toward(att, 0.1, float(SPEC["curl_speed"]) * delta)     # teeth down, not open far enough to spill
-			_move_wrist(Vector2(0.0, -1.5 * delta * slow))
-			if depth > 0.4 or _stroke_time > 2.5:
-				_stroke = 2
-				_stroke_time = 0.0
-		2:
-			att = move_toward(att, -1.2, 1.0 * delta * slow)
-			_move_wrist(Vector2(-1.2 * delta * slow, -0.2 * delta if depth < 0.4 else 0.2 * delta))
-		3:
-			att = move_toward(att, -1.1, float(SPEC["curl_speed"]) * delta)
-			# straight up out of the hole first, then back to where the dig began
-			if depth > -0.5:
-				_move_wrist(Vector2(0.0, 2.2 * delta))
-			else:
-				_toward(_home, 2.2, delta)
-			if _wrist().distance_to(_home) < 0.12 or _stroke_time > 2.5:
-				_stroke = 0
+		_exhausted = false
+	if _want_unload > 0.0:
+		_start_unload()
+		_want_unload = 0.0
+	elif _want_dig > 0.0 or (dig_held and not _exhausted and store.space() > 0.001):
+		_start_dig()
+		if job == 0:
+			_want_dig = 0.0
+			_exhausted = dig_held
+	att = move_toward(att, -0.6, float(SPEC["curl_speed"]) * delta * 0.6) if att < -0.6 else att
+	if follow_aim and job == 0 and aim_kind != "" and _radial(aim_point) > 1.6:
+		_swing_to(aim_point, delta)
 
 func _work_arm(delta: float) -> void:
 	var was := Vector4(swing, boom, stick, att)
 	var slow: float = SPEC["dig_slow"] if cutting else 1.0
-	var by_hand := absf(arm_in["boom"]) + absf(arm_in["stick"]) + absf(arm_in["curl"]) > 0.0
+	var by_hand := absf(arm_in["swing"]) + absf(arm_in["boom"]) + absf(arm_in["stick"]) + absf(arm_in["curl"]) > 0.0
 	if by_hand:
-		_stroke = 0
-		_closing = false
-	swing = wrapf(swing + clampf(float(arm_in["swing"]) * float(SPEC["swing_speed"]) * delta + mouse.x * -0.003, -0.04, 0.04) * slow, -PI, PI)
+		job = 0
+	swing = wrapf(swing + float(arm_in["swing"]) * float(SPEC["swing_speed"]) * delta * slow, -PI, PI)
 	boom = clampf(boom + float(arm_in["boom"]) * float(SPEC["boom_speed"]) * delta * slow, BOOM_MIN, BOOM_MAX)
 	stick = clampf(stick + float(arm_in["stick"]) * float(SPEC["stick_speed"]) * delta * slow, STICK_LIM.x, STICK_LIM.y)
 	att = clampf(att + float(arm_in["curl"]) * float(SPEC["curl_speed"]) * delta * slow, ATT_LIM.x, ATT_LIM.y)
 	var before := _depth()
 	var tip_was := tip_point()
 	var centre_was := _bucket_centre()
-	var out := 0.0
-	var up := 0.0
-	if assist:
-		out = clampf(mouse.y * -0.005, -0.08, 0.08)           # (the old way: the mouse reaches, one button digs)
-		_home.x += out
-	else:
-		up = clampf(mouse.y * 0.004, -0.05, 0.05)              # forward (negative) is down, back is up
-		var step := clampf(reach_pending, -4.0 * delta, 4.0 * delta)
-		reach_pending -= step
-		out = step
-	mouse = Vector2.ZERO
-	if out != 0.0 or up != 0.0:
-		_move_wrist(Vector2(out, up))
-	if occupied and assist and not by_hand:
-		_auto(delta, slow)
+	if occupied and not by_hand:
+		_aim_update()
+		if job != 0:
+			_job_step(delta, slow)
+		else:
+			_idle(delta)
 	_pose()
 	cutting = false
 	var moved := was != Vector4(swing, boom, stick, att) or absf(speed) > 0.1
@@ -336,12 +586,12 @@ func _work_arm(delta: float) -> void:
 		return
 	var tip := tip_point()
 	# into the machine or the truck: refused, but a move that takes the bucket back out is always allowed
-	var centre := Vector2(global_position.x, global_position.z)
 	var mid := _bucket_centre()
-	if (_in_chassis(tip) or _in_chassis(mid)) and Vector2(tip.x, tip.z).distance_to(centre) < Vector2(tip_was.x, tip_was.z).distance_to(centre) - 0.001:
+	if (_in_chassis(tip) and not _in_chassis(tip_was)) or (_in_chassis(mid) and not _in_chassis(centre_was)):
 		_refuse(was)
 		return
-	if (_in_truck(tip) and not _in_truck(tip_was)) or (_in_truck(mid) and not _in_truck(centre_was)):
+	var over_it := job == 2 and _phase >= 3          # the bucket is already over the truck bed, opening
+	if not over_it and ((_in_truck(tip) and not _in_truck(tip_was)) or (_in_truck(mid) and not _in_truck(centre_was))):
 		_refuse(was)
 		return
 	var depth := _depth()
@@ -361,9 +611,8 @@ func _refuse(was: Vector4) -> void:
 	stick = was.z
 	att = was.w
 	_pose()
-	if _stroke == 1 or _stroke == 2:
-		_stroke = 3
-		_stroke_time = 0.0
+	if job == 1 and (_phase == 1 or _phase == 2):
+		_to(3)
 
 ## Takes out what the bucket's box passes through since the last tick.
 func _bite(delta: float) -> float:
@@ -410,6 +659,8 @@ func _physics_process(delta: float) -> void:
 		speed = move_toward(speed, 0.0, 6.0 * delta)
 	_yaw_rate = move_toward(_yaw_rate, -spin * float(SPEC["turn"]), 5.0 * delta)     # tracks turn it on the spot
 	rotation.y += _yaw_rate * delta
+	if occupied:
+		cam_yaw += _yaw_rate * delta
 	var heading := -global_basis.z
 	var was := global_position
 	if is_on_floor():
@@ -459,30 +710,29 @@ func _animate_tracks(delta: float, travel: float) -> void:
 
 # ------------------------------------------------------------------ cameras
 
-## The driver's eyes, or a chase view over the right shoulder that swings with the upper body, so the bucket stays in sight.
+## The driver's eyes, or an orbit view around the machine; the mouse turns either one, and the arm follows the crosshair.
 func _view(delta: float) -> Transform3D:
 	var c: Dictionary = get_meta("cab")
-	var yaw := global_basis * Basis(Vector3.UP, swing)
+	var yaw := Basis(Vector3.UP, cam_yaw)
 	if cab_view:
 		var eye: Vector3 = (c["ref"] as Node3D).to_global(c["eye"])
-		return Transform3D(yaw * Basis.from_euler(Vector3(-0.25 + look.y, 0.0, 0.0)), eye)
-	var pivot := Transform3D(yaw, global_position + Vector3.UP * 2.0)
-	var want := Vector3(2.6, 2.6, 4.6)
+		return Transform3D(yaw * Basis(Vector3.RIGHT, -cam_pitch), eye)
+	var pivot := global_position + Vector3.UP * 2.0
+	var want := yaw * Basis(Vector3.RIGHT, -cam_pitch) * Vector3(0.0, 0.0, 1.0) * zoom
 	var ball := SphereShape3D.new()
 	ball.radius = 0.32
 	var q := PhysicsShapeQueryParameters3D.new()
 	q.shape = ball
-	q.transform = Transform3D(Basis.IDENTITY, pivot.origin)
-	q.motion = pivot * want - pivot.origin
+	q.transform = Transform3D(Basis.IDENTITY, pivot)
+	q.motion = want
 	q.collision_mask = 1
 	var fr := get_world_3d().direct_space_state.cast_motion(q)
-	var reach := want.length()
+	var reach := zoom
 	if fr.size() == 2 and fr[0] < 1.0:
-		reach = maxf(reach * fr[0], 1.8)
+		reach = maxf(zoom * fr[0], 1.8)
 	_arm = reach if reach < _arm else lerpf(_arm, reach, 1.0 - exp(-7.0 * delta))
-	var at := pivot * (want.normalized() * _arm)
-	var target := pivot * Vector3(0.0, -1.6, -3.0)
-	return Transform3D(Basis.looking_at(target - at), at)
+	var at := pivot + want.normalized() * _arm
+	return Transform3D(Basis.looking_at(pivot - at), at)
 
 func _camera(delta: float) -> void:
 	if not occupied and _out == null:
