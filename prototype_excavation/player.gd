@@ -10,6 +10,7 @@ var _lag := 0.0      ## the eye catches up after a step instead of jumping with 
 
 func _init() -> void:
 	var shape := CollisionShape3D.new()
+	collision_layer = 32      # its own layer: on the ground's layer the truck stood on the player as if they were terrain
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.3
 	cap.height = 1.7

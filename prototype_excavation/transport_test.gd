@@ -368,6 +368,7 @@ func motor() -> void:
 	key(KEY_W, false)
 	check("cannot climb a 2 m quarry wall", top < -1.5 and d.position.y > -2.3, "highest %.2f" % top)
 
+	await uneven_exits()
 	await park(Vector3(-9, 0.05, 16), 0.0)
 	main.use("", true)
 	await frames(60)
@@ -425,3 +426,27 @@ func drive_cost() -> void:
 	key(KEY_W, false)
 	key(KEY_A, false)
 	check("frame cost while driving", total / count < 10.0, "avg %.2f ms, worst %.2f ms" % [total / count, worst])
+
+## Parked askew on broken ground: stepping out must leave the truck where it is and the player beside it, standing.
+func uneven_exits() -> void:
+	var d: Dumper = main.dumper
+	var p: CharacterBody3D = main.player
+	var bad := []
+	main.use("", true)
+	await frames(60)
+	# one set of wheels on the lip of the ramp cut, on the rough strip, on the ramp itself
+	for spot: Array in [[Vector3(4.2, 0.1, 4), 0.0], [Vector3(6, -0.7, 5), 0.0], [Vector3(-9.6, 0.1, -1), 0.4]]:
+		p.position = Vector3(20, 0.1, 10)
+		main.use_dumper()
+		await park(spot[0], spot[1])
+		await frames(15)      # the boarding move has to finish before climbing out
+		var before := d.position
+		main.leave_dumper()
+		await frames(75)
+		var ok: bool = not d.occupied and d.position.distance_to(before) < 0.25 and p.is_on_floor() and d.gap(p.position) > 0.2
+		if not ok:
+			bad.append([spot[0], d.position.snappedf(0.01), before.snappedf(0.01), d.to_local(p.position).snappedf(0.01), d.occupied])
+	check("getting out on uneven ground leaves the truck put and you beside it", bad.is_empty(), str(bad))
+	p.position = d.position + Vector3(-2.3, 1.0, 0)
+	main.use_dumper()
+	await frames(60)

@@ -219,7 +219,7 @@ func _build_feedback() -> void:
 	for i in 36:
 		var r := RigidBody3D.new()
 		r.collision_layer = 2
-		r.collision_mask = 1
+		r.collision_mask = 1 | 32
 		var s := CollisionShape3D.new()
 		var sh := SphereShape3D.new()
 		sh.radius = 0.06
@@ -532,23 +532,31 @@ func leave_dumper() -> void:
 	if not driving() or dumper.boarding():
 		return
 	var b := dumper.global_basis
-	var found := dumper.position + Vector3.UP * 2.0
-	for off: Vector3 in [-b.x * 1.9, b.x * 1.9, b.z * 3.2, -b.z * 3.2]:
-		var at := dumper.position + off + Vector3.UP * 0.6
-		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.6, at + Vector3.DOWN * 3.0, 1)
-		var ground := get_world_3d().direct_space_state.intersect_ray(down)
-		if not ground or ground["position"].y > dumper.position.y + 1.0:
-			continue
-		var spot: Vector3 = ground["position"] + Vector3.UP * 0.05
-		player.collision_mask = 1 | 8 | 16
-		if not player.test_move(Transform3D(Basis(), spot), Vector3.UP * 0.02):
-			found = spot
+	# beside the cab first, then further out: on broken ground the near spots can be a bank or a drop
+	var found := Vector3.INF
+	player.collision_mask = 1 | 8 | 16
+	for far: float in [0.0, 0.8, 1.8]:
+		for off: Vector3 in [-b.x * (1.9 + far), b.x * (1.9 + far), b.z * (3.2 + far), -b.z * (3.2 + far)]:
+			var at := dumper.position + Vector3(off.x, 0.0, off.z)
+			var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 2.5, at + Vector3.DOWN * 3.0, 1)
+			var ground := get_world_3d().direct_space_state.intersect_ray(down)
+			if not ground or ground["position"].y > dumper.position.y + 1.8:
+				continue
+			var spot: Vector3 = ground["position"] + Vector3.UP * 0.15      # clear of a sloping floor; gravity sets them down
+			if not player.test_move(Transform3D(Basis(), spot), Vector3.UP * 0.02):
+				found = spot
+				break
+		if found != Vector3.INF:
 			break
+	if found == Vector3.INF:
+		say("No room to climb out here")
+		player.collision_mask = 0
+		return
 	pouring = false
 	player.position = found
 	player.velocity = Vector3.ZERO
 	player.rotation.y = dumper.rotation.y
-	player.collision_layer = 1
+	player.collision_layer = 32
 	player.collision_mask = 1 | 8 | 16
 	player.driving = false
 	player.frozen = bench != null
