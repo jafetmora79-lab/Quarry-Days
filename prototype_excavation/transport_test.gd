@@ -1283,7 +1283,7 @@ func mh_test() -> void:
 	var s2 := ind.add_belt(cn.b, ind.in_port(C))
 	check("a corner joins what comes before and after it by itself", s1.dst_kind == "belt" and s1.dst_belt == cn and cn.dst_belt == s2 and cn.src_belts.has(s1) and s2.dst_kind == "crusher" and s1.src_machine == R, "%s %s" % [s1.dst_kind, s2.dst_kind])
 	var dot := ind.dir_at(cn, 0.05).dot(ind.dir_at(cn, cn.length - 0.05))
-	check("a right corner turns a quarter and leaves to the right", absf(dot) < 0.1 and cn.b.x > cn.a.x + 0.9 and absf(cn.b.z - cn.a.z) > 0.9 and ind.pos_at(cn, cn.length).distance_to(cn.b) < 1e-6, "dot %.2f, exit %.2f right" % [dot, cn.b.x - cn.a.x])
+	check("a right corner turns a quarter and leaves to the right", absf(dot) < 0.2 and cn.b.x > cn.a.x + 1.9 and absf(cn.b.z - cn.a.z) > 0.9 and ind.pos_at(cn, cn.length).distance_to(cn.b) < 1e-6, "dot %.2f, exit %.2f right" % [dot, cn.b.x - cn.a.x])
 	var lc := ind.add_corner(Vector3(0, 5, 0), Vector3(0, 0, -1), false)
 	check("a left corner leaves to the left", lc.b.x < lc.a.x - 0.9 and ind.pos_at(lc, lc.length).distance_to(lc.b) < 1e-6 and ind.pos_at(lc, 0.0).distance_to(lc.a) < 1e-6)
 	ind.remove(lc)
@@ -1302,7 +1302,7 @@ func mh_test() -> void:
 			worst = maxf(worst, absf(stone_equivalent() - tot))
 		if R.store.total() < 1e-9 and s1.packets.is_empty() and cn.packets.is_empty() and s2.packets.is_empty() and not C.working and C.store.total() < 1e-9:
 			break
-	check("material rides the curve (parcels are drawn along it)", curve_seen and off_path < 2.0 and cn.multi.multimesh.visible_instance_count >= 0, "furthest %.2f m from the corner's entry" % off_path)
+	check("material rides the curve (parcels are drawn along it)", curve_seen and off_path < 3.1 and cn.multi.multimesh.visible_instance_count >= 0, "furthest %.2f m from the corner's entry" % off_path)
 	check("through the corner into the crusher, all of it", absf(C.out.amounts[Economy.AGGREGATE] - 1.9) < 1e-6 and absf(C.rejects.total() - 0.2) < 1e-6 and worst < 1e-6, "aggregate %.3f, rejects %.3f, drift %.1e" % [C.out.amounts[Economy.AGGREGATE], C.rejects.total(), worst])
 	# ---- collision
 	var q1 := ind.pos_at(s1, 1.5)

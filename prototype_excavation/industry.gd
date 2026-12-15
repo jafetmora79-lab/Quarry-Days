@@ -20,8 +20,10 @@ var crush_ratio := 0.95         ## m3 of aggregate per m3 of stone
 var stone := [Geology.BEDROCK]  ## what the crusher takes; everything else goes to its reject bin
 
 const SPACING := 0.6            ## m between parcels on a belt
-const PIECE := 2.13             ## length of the belt model
-const BELT_TOP := 0.32          ## height of its top surface above the model's base
+const PIECE := 2.0              ## length of one kit module, port to port
+const BELT_TOP := 0.265         ## height of the belt surface above a kit module's base
+const CURVE_R := 2.0            ## centreline radius of the kit curves
+const KIT := "res://assets/conveyor_kit/"
 const MIN_LEN := 1.5
 const MAX_LEN := 40.0
 const MAX_SLOPE := 0.7          ## rise over run
@@ -72,6 +74,7 @@ class Belt extends RefCounted:
 	var cum: Array = []
 	var tray: MaterialStore           ## material tipped straight onto the belt, waiting for a gap at tray_d
 	var tray_d := 0.5
+	var uvk := 2.0                    ## belt texture tiles per metre travelled (follows the module stretch)
 
 var eco: Economy
 var main: Node
@@ -91,17 +94,16 @@ var _valid := false
 var _ghost: MeshInstance3D
 var _ghost2: MeshInstance3D
 var _ghost_mat: StandardMaterial3D
-var _belt_scene: PackedScene
 var _tmp := MaterialStore.new(1.0e9)
-var _scroll_axis := 1
-var _scroll_sign := 1.0
+var _scroll_axis := 0              ## kit belts: texture u runs along the flow, so the picture moves by a falling offset
+var _scroll_sign := -1.0
+var _kit := {}
 var _label_clock := 0.0
 var _box := BoxMesh.new()
 var _post_mat := StandardMaterial3D.new()
 var _stone_mat := StandardMaterial3D.new()
 
 func _ready() -> void:
-	_belt_scene = load("res://assets/equipment/EQP_QD_belt.glb")
 	_box.size = Vector3.ONE * 0.24
 	_stone_mat.vertex_color_use_as_albedo = true
 	_stone_mat.roughness = 1.0
@@ -127,31 +129,16 @@ func _ready() -> void:
 	add_child(_ghost2)
 	_ghost.hide()
 	_ghost2.hide()
-	_find_scroll()
 
-## Which way the belt picture has to move, read from the model's own texture coordinates.
-func _find_scroll() -> void:
-	var piece := _belt_scene.instantiate()
-	for mi: MeshInstance3D in piece.find_children("Body_Belt*", "MeshInstance3D", true, false):
-		var arr := (mi.mesh as ArrayMesh).surface_get_arrays(0)
-		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
-		if v.is_empty() or uv.is_empty():
-			continue
-		var lo := 0
-		var hi := 0
-		for i in v.size():
-			if v[i].z < v[lo].z:
-				lo = i
-			if v[i].z > v[hi].z:
-				hi = i
-		var d := uv[hi] - uv[lo]
-		_scroll_axis = 0 if absf(d.x) > absf(d.y) else 1
-		_scroll_sign = signf(d.x if _scroll_axis == 0 else d.y)
-		if _scroll_sign == 0.0:
-			_scroll_sign = 1.0
-		break
-	piece.free()
+func _kit_piece(name: String) -> Node3D:
+	if not _kit.has(name):
+		_kit[name] = load(KIT + name + ".glb")
+	return (_kit[name] as PackedScene).instantiate() as Node3D
+
+## A kit module's local +X is the flow; this turns it to run along `dir` (pitch included) with its In port at `at` on the belt surface.
+func _kit_xf(dir: Vector3, at: Vector3, stretch := 1.0) -> Transform3D:
+	var b := Basis.looking_at(dir, Vector3.UP) * Basis(Vector3.UP, PI / 2.0)
+	return Transform3D(b * Basis.from_scale(Vector3(stretch, 1.0, 1.0)), at - b.y * BELT_TOP)
 
 # ------------------------------------------------------------------ the world
 
@@ -319,7 +306,7 @@ func add_belt(a: Vector3, b: Vector3) -> Belt:
 	relink()
 	return bt
 
-## A 90-degree corner: entered at `entry` going `fwd`, it turns right or left and leaves one metre to the side.
+## A 90-degree corner (kit curve, 2 m radius): entered at `entry` going `fwd`, it turns right or left and leaves 2 m ahead and 2 m to the side.
 func add_corner(entry: Vector3, fwd: Vector3, right: bool) -> Belt:
 	var bt := Belt.new()
 	bt.id = next_id
@@ -327,7 +314,7 @@ func add_corner(entry: Vector3, fwd: Vector3, right: bool) -> Belt:
 	bt.kind = "right" if right else "left"
 	bt.fwd = Vector3(fwd.x, 0.0, fwd.z).normalized()
 	bt.a = entry
-	bt.b = entry + bt.fwd + _side(bt)
+	bt.b = entry + (bt.fwd + _side(bt)) * CURVE_R
 	_set_path(bt)
 	belts.append(bt)
 	_build_belt(bt)
@@ -343,14 +330,11 @@ func _set_path(bt: Belt) -> void:
 	if bt.kind == "straight":
 		bt.pts = [bt.a, bt.b]
 	else:
-		var mid := bt.a + bt.fwd
-		var p0 := mid - bt.fwd * 0.3
-		var p2 := mid + _side(bt) * 0.3
-		bt.pts = [bt.a, p0]
-		for t: float in [0.25, 0.5, 0.75]:
-			bt.pts.append(p0.lerp(mid, t).lerp(mid.lerp(p2, t), t))
-		bt.pts.append(p2)
-		bt.pts.append(bt.b)
+		bt.pts = [bt.a]
+		for k in range(1, 13):
+			var th := deg_to_rad(7.5 * k)
+			bt.pts.append(bt.a + (bt.fwd * sin(th) + _side(bt) * (1.0 - cos(th))) * CURVE_R)
+		bt.pts[12] = bt.b
 	bt.cum = [0.0]
 	for i in range(1, bt.pts.size()):
 		bt.cum.append(float(bt.cum[i - 1]) + ((bt.pts[i] as Vector3) - (bt.pts[i - 1] as Vector3)).length())
@@ -423,44 +407,36 @@ func _build_belt(bt: Belt) -> void:
 	if bt.kind == "straight":
 		var n := maxi(1, roundi(bt.length / PIECE))
 		var sc := bt.length / (n * PIECE)
-		var basis := Basis.looking_at(bt.dir, Vector3.UP)
-		var up := basis.y
+		bt.uvk = 1.0 / (0.5 * sc)
 		for i in n:
-			var piece := _belt_scene.instantiate() as Node3D
-			piece.transform = Transform3D(basis * Basis.from_scale(Vector3(1.0, 1.0, sc)), bt.a + bt.dir * ((i + 0.5) * PIECE * sc) - up * BELT_TOP)
-			_dress(piece)
+			var piece := _kit_piece("straight")
+			piece.transform = _kit_xf(bt.dir, bt.a + bt.dir * (i * PIECE * sc), sc)
 			root.add_child(piece)
 			_own_belt_surface(bt, piece)
+			if i > 0:
+				_joint(root, bt.dir, bt.a + bt.dir * (i * PIECE * sc))
 	else:
-		var piece := (load("res://assets/equipment/EQP_QD_belt_%s.glb" % bt.kind) as PackedScene).instantiate() as Node3D
-		piece.transform = Transform3D(Basis.looking_at(bt.fwd, Vector3.UP), bt.a + bt.fwd - Vector3.UP * BELT_TOP)
-		_dress(piece)
+		var piece := _kit_piece("curve90_r" if bt.kind == "right" else "curve90")
+		piece.transform = _kit_xf(bt.fwd, bt.a)
 		root.add_child(piece)
 		_own_belt_surface(bt, piece)
-	# trestles under the belt wherever it is clear of the ground
-	var t := 0.8
+	_joint(root, end_dir(bt), bt.b)
+	# adjustable kit supports under the belt wherever it is clear of the ground
+	var t := 1.0
 	while t < bt.length - 0.3:
 		var p := pos_at(bt, t)
-		var tb := Basis.looking_at(dir_at(bt, t), Vector3.UP)
 		var gy := ground_y(p.x, p.z)
 		var h := p.y - BELT_TOP - (gy if not is_nan(gy) else p.y)
 		if h > 0.12:
-			for side in [-0.45, 0.45]:
-				var post := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(0.12, h, 0.12)
-				post.mesh = bm
-				post.material_override = _post_mat
-				post.position = Vector3(p.x, gy + h * 0.5, p.z) + tb.x * side
-				root.add_child(post)
-			var bar := MeshInstance3D.new()
-			var bm2 := BoxMesh.new()
-			bm2.size = Vector3(1.05, 0.1, 0.1)
-			bar.mesh = bm2
-			bar.material_override = _post_mat
-			bar.transform = Transform3D(tb, p - Vector3.UP * (BELT_TOP + 0.05))
-			root.add_child(bar)
-		t += 3.0
+			var sup := _kit_piece("adjustable_support")
+			var d := dir_at(bt, t)
+			d.y = 0.0
+			sup.transform = _kit_xf(d.normalized(), Vector3(p.x, p.y, p.z))
+			(sup.find_child("Post", true, false) as Node3D).position.y = -0.12
+			(sup.find_child("Post", true, false) as Node3D).scale.y = h - 0.16
+			(sup.find_child("Foot", true, false) as Node3D).position.y = -h
+			root.add_child(sup)
+		t += PIECE
 	_collide(bt, root)
 	# the parcels: one pooled box each
 	var mm := MultiMesh.new()
@@ -475,6 +451,12 @@ func _build_belt(bt: Belt) -> void:
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mmi)
 	bt.multi = mmi
+
+## One reusable joint bracket where two modules meet.
+func _joint(root: Node3D, dir: Vector3, at: Vector3) -> void:
+	var j := _kit_piece("joint_bracket")
+	j.transform = _kit_xf(dir, at)
+	root.add_child(j)
 
 func _draw_parcels(bt: Belt) -> void:
 	var mm := bt.multi.multimesh
@@ -500,7 +482,7 @@ func _parcel(mm: MultiMesh, i: int, at: Vector3, dir: Vector3, amounts: PackedFl
 
 ## Each belt gets its own copy of the moving surface, so it can scroll by itself.
 func _own_belt_surface(bt: Belt, piece: Node3D) -> void:
-	for mi: MeshInstance3D in piece.find_children("Body_Belt*", "MeshInstance3D", true, false):
+	for mi: MeshInstance3D in piece.find_children("Belt*", "MeshInstance3D", true, false):
 		var m0 := mi.get_active_material(0)
 		if m0 is StandardMaterial3D:
 			var m1 := m0.duplicate() as StandardMaterial3D
@@ -518,18 +500,18 @@ func _collide(bt: Belt, root: Node3D) -> void:
 		body.transform = Transform3D(Basis.looking_at(bt.dir, Vector3.UP), (bt.a + bt.b) * 0.5 - drop)
 		var sh := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(1.05, 0.34, bt.length)
+		box.size = Vector3(1.0, 0.34, bt.length)
 		sh.shape = box
 		body.add_child(sh)
 	else:
-		body.transform = Transform3D(Basis.looking_at(bt.fwd, Vector3.UP), bt.a + bt.fwd - drop)
-		var sgn := 1.0 if bt.kind == "right" else -1.0
-		for spec: Array in [[Vector3(1.0, 0.34, 1.5), Vector3(0, 0, 0.25)], [Vector3(1.0, 0.34, 1.0), Vector3(sgn * 0.5, 0, 0)]]:
+		for k in range(1, bt.pts.size()):
+			var p0: Vector3 = bt.pts[k - 1]
+			var p1: Vector3 = bt.pts[k]
 			var sh := CollisionShape3D.new()
 			var box := BoxShape3D.new()
-			box.size = spec[0]
+			box.size = Vector3(1.0, 0.34, p0.distance_to(p1) + 0.05)
 			sh.shape = box
-			sh.position = spec[1]
+			sh.transform = Transform3D(Basis.looking_at((p1 - p0).normalized(), Vector3.UP), (p0 + p1) * 0.5 - drop)
 			body.add_child(sh)
 
 # ------------------------------------------------------------------ the flow
@@ -667,7 +649,7 @@ func _run_belt(bt: Belt, delta: float) -> void:
 	if not bt.packets.is_empty() or bt.multi.multimesh.visible_instance_count > 0 or bt.tray.total() > 1e-6:
 		_draw_parcels(bt)
 	if moved and not bt.mats.is_empty():
-		bt.scroll = fposmod(bt.scroll + belt_speed * delta * 0.5, 1000.0)
+		bt.scroll = fposmod(bt.scroll + belt_speed * delta * bt.uvk, 1000.0)
 		for m1: StandardMaterial3D in bt.mats:
 			if _scroll_axis == 0:
 				m1.uv1_offset.x = bt.scroll * _scroll_sign
@@ -996,7 +978,7 @@ func _corner_plan(p: Vector3) -> Dictionary:
 
 func corner_check(entry: Vector3, fwd: Vector3, right: bool) -> String:
 	var side := fwd.cross(Vector3.UP) * (1.0 if right else -1.0)
-	for q: Vector3 in [entry, entry + fwd, entry + fwd + side]:
+	for q: Vector3 in [entry, entry + fwd * CURVE_R, entry + (fwd + side) * CURVE_R]:
 		var gy := ground_y(q.x, q.z)
 		if is_nan(gy):
 			return "no ground here"
