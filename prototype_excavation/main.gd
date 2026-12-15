@@ -117,6 +117,7 @@ func _ready() -> void:
 	dumper.position = dumper_home()
 	digger = Digger.new(eco.digger, excavator)
 	add_child(digger)
+	digger.truck = dumper
 	digger.position = digger_home()
 	_load_state()
 	bucket.refresh()
@@ -643,15 +644,15 @@ func _run_digger(delta: float) -> void:
 	digger.turn = _key(KEY_D) - _key(KEY_A)
 	digger.braking = Input.is_physical_key_pressed(KEY_SPACE)
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	var scoop := float(captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
-	var open := float(captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
-	# left button digs, right button tips (digger.gd does the joint work); the keys move one joint each
-	digger.dig_held = scoop > 0.0 or auto_dig
-	digger.tip_held = open > 0.0 or auto_tip
+	var scoop := float((captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or auto_dig)
+	var open := float((captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) or auto_tip)
+	# left button curls the bucket in, right button opens it (T: the one-button dig and tip instead); keys move one joint each
+	digger.dig_held = digger.assist and scoop > 0.0
+	digger.tip_held = digger.assist and open > 0.0
 	digger.arm_in["swing"] = _key(KEY_LEFT) - _key(KEY_RIGHT)
 	digger.arm_in["boom"] = _key(KEY_UP) - _key(KEY_DOWN)
 	digger.arm_in["stick"] = clampf(_key(KEY_X) - _key(KEY_Z) + _key(KEY_F) - _key(KEY_R), -1.0, 1.0)
-	digger.arm_in["curl"] = clampf(_key(KEY_V) - _key(KEY_C), -1.0, 1.0)
+	digger.arm_in["curl"] = clampf(_key(KEY_V) - _key(KEY_C) + (0.0 if digger.assist else open - scoop), -1.0, 1.0)
 	player.position = digger.position
 
 ## An open bucket lets its load fall: into the truck bed or the hopper if that is what is under it, otherwise it stays put.
@@ -1182,7 +1183,7 @@ func _process(delta: float) -> void:
 	var aim := aimed()
 	var text := ""
 	if digger.occupied:
-		hud.text = "Excavator   bucket %d / %d L   %d fps\n\n[W S A D] tracks   [mouse] aim the bucket: swing and reach   hold [LMB] dig   hold [RMB] tip out\nby hand: arrows swing and boom, [R F] stick, [C V] bucket     [Tab] view   [E] get out   [K] to yard (debug)   F5 save" % [roundi(eco.digger.total() * 1000.0), roundi(eco.digger.capacity * 1000.0), Engine.get_frames_per_second()]
+		hud.text = "Excavator   bucket %d / %d L   %d fps\n\n[W S A D] tracks   [mouse] swing, forward lowers / back raises   [wheel] reach   hold [LMB] curl in   hold [RMB] open\nby hand: arrows swing and boom, [R F] stick, [C V] bucket   [T] %s   [Tab] view   [E] get out   [K] to yard (debug)   F5 save" % [roundi(eco.digger.total() * 1000.0), roundi(eco.digger.capacity * 1000.0), Engine.get_frames_per_second(), "one-button dig is ON (LMB digs, RMB tips)" if digger.assist else "one-button dig (assist) is off"]
 		if eco.digger.space() < 0.001:
 			text = "bucket full: swing to the truck and hold the right button"
 		elif eco.digger.total() > 0.0 and dumper.over_bed(digger.tip_point()):
@@ -1227,6 +1228,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e is InputEventMouseButton and e.pressed:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if digger.occupied and (e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			digger.wheel(1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
+			return
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			select(posmod(current + (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1), 4))
 		if ready_to_play and e.button_index == MOUSE_BUTTON_LEFT:
@@ -1253,6 +1257,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.physical_keycode:
 			KEY_E: use("", true)
 			KEY_TAB: ride().set_view(not ride().cab_view)
+			KEY_T:
+				if digger.occupied:
+					digger.assist = not digger.assist
+					say("One-button dig: left button digs, right button tips" if digger.assist else "Direct control: left button curls in, right button opens")
 			KEY_K:
 				if digger.occupied:
 					digger_to_yard()

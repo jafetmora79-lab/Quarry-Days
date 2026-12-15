@@ -337,22 +337,7 @@ func motor() -> void:
 	key(KEY_W, false)
 	check("crosses rough ground", d.position.z < -6.0 and lowest > -0.8 and highest < 0.35, "z %.1f, height %.2f..%.2f" % [d.position.z, lowest, highest])
 
-	# a player-built ramp: 3 m wide, 20 %
-	var pl: Planner = main.planner
-	pl.mode = Planner.RAMP
-	pl.place_stake(Vector3(6, 0, 10))
-	pl.place_stake(Vector3(6, -2, 0))
-	pl.mode = Planner.PLATFORM
-	pl.place_stake(Vector3(3, -2, 0.3))
-	pl.place_stake(Vector3(9, -2, -6))
-	for plan in pl.plans:
-		var rows: Array = pl._grid(plan)
-		for layer in 11:
-			for row: PackedVector2Array in rows:
-				for q in row:
-					main.excavator.dig(main.tools[0], Vector3(q.x, 0.2 - layer * 0.25, q.y), Basis(), 0.2, INF, Callable(pl, "floor_at"))
-			await get_tree().process_frame
-	await frames(90)
+	await build_ramp()
 	await park(Vector3(6, 0.05, 13), 0.0)
 	await drive_to(Vector3(6, -2, -3), 10.0)
 	check("drives down the ramp", d.position.y < -1.8 and d.position.z < -1.5, str(d.position.snappedf(0.01)))
@@ -637,7 +622,8 @@ func dig_test() -> void:
 	await frames(30)
 	check("tips into the hopper", e.digger.total() < 1e-3 and absf(e.hopper.total() + e.sold.total() - sold - 1.0) < 1e-3, "bucket %.2f, lip %.2f" % [e.digger.total(), g.tip_point().y])
 
-	# the mouse way: aim with motion, one held button to dig, one to tip
+	# the one-button assist mode (T)
+	g.assist = true
 	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
 	g.position = Vector3(-14, 0.05, 4)
 	g.rotation = Vector3.ZERO
@@ -684,12 +670,20 @@ func dig_test() -> void:
 	await frames(90)
 	check("right button tips it all into the truck and closes the bucket", e.digger.total() < 1e-3 and absf(e.dumper.total() - carried) < 1e-3 and absf(g.att + 0.6) < 0.05, "truck %.2f of %.2f" % [e.dumper.total(), carried])
 
+	g.assist = false
+	await direct_test()
+	await excavator_ramp()
+
 	# getting out, saving
 	await arm(0.0, 0.5, -0.5, -0.6)
+	key(KEY_SPACE, true)
+	await frames(40)
+	key(KEY_SPACE, false)
 	var at := g.position
 	main.use("", true)
 	await frames(60)
 	check("gets out beside it", not g.occupied and g.gap(p.position) < 3.0 and g.gap(p.position) > 0.2 and p.is_on_floor() and g.position.distance_to(at) < 0.25)
+	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
 	e.digger.add([0.7, 0.3, 0, 0, 0])
 	main.save()
 	at = g.position
@@ -700,3 +694,129 @@ func dig_test() -> void:
 	check("ownership, position and load reload", main.digger_owned and g.position.distance_to(at) < 0.1 and absf(e.digger.total() - 1.0) < 1e-9)
 	await frames(30)
 	await shot("parked")
+
+## A player-built ramp, 3 m wide and 20 %, down to a platform 2 m below the ground.
+func build_ramp() -> void:
+	var pl: Planner = main.planner
+	pl.mode = Planner.RAMP
+	pl.place_stake(Vector3(6, 0, 10))
+	pl.place_stake(Vector3(6, -2, 0))
+	pl.mode = Planner.PLATFORM
+	pl.place_stake(Vector3(3, -2, 0.3))
+	pl.place_stake(Vector3(9, -2, -6))
+	for plan in pl.plans:
+		var rows: Array = pl._grid(plan)
+		for layer in 11:
+			for row: PackedVector2Array in rows:
+				for q in row:
+					main.excavator.dig(main.tools[0], Vector3(q.x, 0.2 - layer * 0.25, q.y), Basis(), 0.2, INF, Callable(pl, "floor_at"))
+			await get_tree().process_frame
+	await frames(90)
+
+
+func in_chassis_or_truck(g: Digger) -> bool:
+	return g._in_chassis(g.tip_point()) or g._in_truck(g.tip_point())
+
+## Direct control: the mouse places the bucket, the wheel reaches, the buttons curl and open.
+func direct_test() -> void:
+	var g: Digger = main.digger
+	var e: Economy = main.eco
+	var d: Dumper = main.dumper
+	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	g.position = Vector3(-14, 0.05, 2)
+	g.rotation = Vector3.ZERO
+	d.position = Vector3(14, 0.05, 20)
+	await frames(30)
+	await arm(0.0, 0.35, -0.5, -0.2)
+	check("capacity is the real bucket times the game factor", absf(e.digger.capacity - Digger.PHYSICAL_VOLUME * Digger.CAPACITY_FACTOR) < 1e-9, "%.2f m3 real x %.0f = %.2f m3" % [Digger.PHYSICAL_VOLUME, Digger.CAPACITY_FACTOR, e.digger.capacity])
+	var w := g._wrist()
+	for i in 2:
+		g.wheel(1.0)
+	await frames(60)
+	check("wheel reaches out, bucket height held", g._wrist().x > w.x + 0.6 and absf(g._wrist().y - w.y) < 0.25, "%s -> %s" % [w, g._wrist()])
+	g.wheel(-1.0)
+	await frames(30)
+	var x1 := g._wrist().x
+	for i in 25:
+		g.turn_head(Vector2(0, -10))        # forward: down
+		await get_tree().physics_frame
+	var y_low := g.tip_point().y
+	check("mouse forward lowers the bucket, digging down", y_low < -0.3 and e.digger.total() > 0.05, "lip %.2f m, %.2f m3" % [y_low, e.digger.total()])
+	var lo := e.digger.total()
+	var had := held()
+	for k in 3:
+		main.auto_dig = true            # the left button: curls in
+		await frames(50)
+		main.auto_dig = false
+		for i in 12:
+			g.turn_head(Vector2(0, -10))
+			await get_tree().physics_frame
+		main.auto_tip = true            # the right button: opens
+		await frames(25)
+		main.auto_tip = false
+	check("curling in and lowering again digs into the material", e.digger.total() > lo + 0.12 and absf((held() - had) - (e.digger.total() - lo)) < 1e-6, "%.2f m3" % (e.digger.total() - lo))
+	# push hard into the ground, then withdraw
+	e.digger.add([e.digger.space(), 0, 0, 0, 0])
+	for i in 80:
+		g.turn_head(Vector2(0, -12))
+		await get_tree().physics_frame
+	var deepest := g.tip_point().y
+	for i in 60:
+		g.turn_head(Vector2(0, 12))
+		await get_tree().physics_frame
+	check("a full bucket pushed into the ground comes straight back out", g.tip_point().y > deepest + 0.8 and e.digger.total() <= e.digger.capacity + 1e-9, "from %.2f to %.2f" % [deepest, g.tip_point().y])
+	# keeps out of its own machine
+	await arm(0.0, 0.2, -0.3, -0.2)
+	for i in 6:
+		g.wheel(-1.0)
+	for i in 60:
+		g.turn_head(Vector2(0, -8))
+		await get_tree().physics_frame
+	check("bucket will not go into the excavator's body", not g._in_chassis(g.tip_point()), str((g.global_transform.affine_inverse() * g.tip_point()).snappedf(0.01)))
+	# truck: swing round to it, over the bed, open
+	await arm(0.0, 0.5, 0.0, -0.8)
+	var lip := g.tip_point()
+	var side := Basis(Vector3.UP, 0.0) * Vector3(-3.0, 0, 0)
+	d.position = Vector3(lip.x + side.x, 0.05, lip.z + side.z)
+	d.rotation = Vector3(0, PI * 0.5, 0)
+	g.swing = 0.0
+	await arm(0.0, 0.5, 0.0, -0.8)
+	await frames(20)
+	for i in 70:
+		g.turn_head(Vector2(-6, 0))
+		await get_tree().physics_frame
+	check("bucket will not go through the truck's side", not g._in_truck(g.tip_point()) or g._in_truck(lip), "lip in truck at swing %.2f" % g.swing)
+	e.dumper.amounts = PackedFloat64Array([e.dumper.capacity - 0.5, 0, 0, 0, 0])
+	g.swing = -1.5708 if false else g.swing
+	var loaded := e.digger.total()
+	await arm(g.swing, 0.85, 0.3, -0.8)
+	# put the truck's bed under the bucket wherever it ended up
+	var tl := g.tip_point()
+	d.position = Vector3(tl.x, 0.05, tl.z) + Basis(Vector3.UP, g.global_rotation.y) * Vector3(0, 0, 0)
+	d.rotation = Vector3(0, g.global_rotation.y + g.swing + PI * 0.5, 0)
+	await frames(30)
+	var before := held()
+	main.auto_tip = true
+	await frames(180)
+	main.auto_tip = false
+	check("opening over the bed puts only what fits into the truck", absf(e.dumper.total() - e.dumper.capacity) < 1e-3 and absf(e.digger.total() - (loaded - 0.5)) < 1e-3, "truck %.2f, kept in bucket %.2f of %.2f" % [e.dumper.total(), e.digger.total(), loaded])
+	check("material conserved", absf(held() - before) < 1e-6)
+	await arm(0.0, 0.5, -0.5, -0.6)
+
+## The excavator down and up the player-built ramp.
+func excavator_ramp() -> void:
+	var g: Digger = main.digger
+	await build_ramp()
+	main.dumper.position = Vector3(14, 0.05, 20)
+	g.position = Vector3(6, 0.05, 13)
+	g.rotation = Vector3.ZERO
+	g.speed = 0.0
+	await arm(0.0, 0.5, -0.5, -0.6)
+	await frames(40)
+	await hold(KEY_W, 6.0)
+	check("excavator drives down the ramp", g.position.y < -1.7 and g.position.z < 0.5, str(g.position.snappedf(0.01)))
+	g.speed = 0.0
+	g.rotation = Vector3(0, PI, 0)
+	await frames(40)
+	await hold(KEY_W, 7.0)
+	check("excavator drives up the ramp", g.position.y > -0.2 and g.position.z > 8.0, str(g.position.snappedf(0.01)))

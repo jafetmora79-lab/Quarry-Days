@@ -5,7 +5,11 @@ extends CharacterBody3D
 ## Excavator.dig(), and what comes out goes into an ordinary MaterialStore (Economy.digger).
 
 ## All the balancing numbers.
-const SPEC := {"capacity": 2.5, "price": 0, "max_speed": 3.6, "reverse_speed": 2.6, "accel": 2.8, "brake": 10.0, "turn": 1.2,
+## The bucket's real size: about 0.85 m wide and roughly 0.35 m3 heaped. The game lets it hold CAPACITY_FACTOR times that, so a
+## shift is a few scoops rather than dozens.
+const PHYSICAL_VOLUME := 0.35
+const CAPACITY_FACTOR := 7.0
+const SPEC := {"capacity": PHYSICAL_VOLUME * CAPACITY_FACTOR, "price": 0, "max_speed": 3.6, "reverse_speed": 2.6, "accel": 2.8, "brake": 10.0, "turn": 1.2,
 	"swing_speed": 1.1, "boom_speed": 0.7, "stick_speed": 0.9, "curl_speed": 1.8,      # radians per second
 	"dig_speed": 60.0, "dig_slow": 0.55,     # voxels per second on soft ground; how much the arm slows while cutting
 	"power": [1.0, 0.8, 0.35, 0.6, 1.0]}     # per Geology material: dirt, gravel, bedrock, ore, topsoil
@@ -34,6 +38,9 @@ var att := -0.6
 var arm_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 per joint, from the keys and buttons
 var mouse := Vector2.ZERO   ## mouse movement waiting to be turned into swing and boom
 var cutting := false        ## the bucket is in the ground this tick
+var assist := false         ## T: the old one-button dig (left button) and tip (right button) instead of working the bucket directly
+var reach_pending := 0.0    ## wheel notches waiting to become reach, metres
+var truck: Node3D           ## the bucket is kept out of this (set by main.gd)
 var dig_held := false       ## left button: lower in, drag, curl, lift, by itself
 var tip_held := false       ## right button: raise clear and open
 var _stroke := 0            ## 0 none, 1 going in, 2 dragging, 3 coming back up
@@ -154,9 +161,13 @@ func set_view(cab: bool) -> void:
 	cab_view = cab
 	look = Vector2(0.0, 0.0 if cab else -0.38)
 
-## The mouse aims the bucket: sideways swings the upper body, forward reaches out, back draws in.
+## Mouse: sideways swings the upper body; forward lowers the bucket and back raises it (assist mode: reach out and in).
 func turn_head(by: Vector2) -> void:
 	mouse += by
+
+## Wheel: out (+1) or in (-1), 40 cm a notch, worked by boom and stick together.
+func wheel(dir: float) -> void:
+	reach_pending = clampf(reach_pending + dir * 0.4, -3.0, 3.0)
 
 func refresh() -> void:
 	var f := store.fraction()
@@ -195,10 +206,23 @@ func _depth() -> float:
 		d += _solid(p)
 	return d
 
+## Is any part of the cutting edge, or the middle of the bucket, in ground?
+func _contact() -> float:
+	return _depth() + _solid(_bucket_centre())
+
 ## The arm may not bring the bucket into the machine itself.
 func _in_chassis(at: Vector3) -> bool:
 	var p := global_transform.affine_inverse() * at
 	return absf(p.x) < HALF.x + 0.15 and absf(p.z) < HALF.z + 0.15 and p.y < 2.6
+
+## The truck's cab and sides (the open bed, from above, is the way in).
+func _in_truck(at: Vector3) -> bool:
+	if truck == null:
+		return false
+	var p := truck.global_transform.affine_inverse() * at
+	if absf(p.x) > 1.35 or absf(p.z) > 2.6 or p.y > 2.25 or p.y < -0.5:
+		return false
+	return not (absf(p.x) < 1.0 and p.z > -0.7 and p.z < 2.3 and p.y > 1.2)
 
 func _bucket_centre() -> Vector3:
 	return rig.bucket.global_transform * (_tip_local * 0.75)
@@ -289,12 +313,21 @@ func _work_arm(delta: float) -> void:
 	att = clampf(att + float(arm_in["curl"]) * float(SPEC["curl_speed"]) * delta * slow, ATT_LIM.x, ATT_LIM.y)
 	var before := _depth()
 	var tip_was := tip_point()
-	var reach := clampf(mouse.y * -0.005, -0.08, 0.08)
+	var centre_was := _bucket_centre()
+	var out := 0.0
+	var up := 0.0
+	if assist:
+		out = clampf(mouse.y * -0.005, -0.08, 0.08)           # (the old way: the mouse reaches, one button digs)
+		_home.x += out
+	else:
+		up = clampf(mouse.y * 0.004, -0.05, 0.05)              # forward (negative) is down, back is up
+		var step := clampf(reach_pending, -4.0 * delta, 4.0 * delta)
+		reach_pending -= step
+		out = step
 	mouse = Vector2.ZERO
-	if reach != 0.0:
-		_move_wrist(Vector2(reach, 0.0))
-		_home.x += reach
-	if occupied and not by_hand:
+	if out != 0.0 or up != 0.0:
+		_move_wrist(Vector2(out, up))
+	if occupied and assist and not by_hand:
 		_auto(delta, slow)
 	_pose()
 	cutting = false
@@ -302,19 +335,24 @@ func _work_arm(delta: float) -> void:
 	if not moved:
 		return
 	var tip := tip_point()
-	# into the machine: refused, but a move that takes the bucket back out is always allowed
+	# into the machine or the truck: refused, but a move that takes the bucket back out is always allowed
 	var centre := Vector2(global_position.x, global_position.z)
-	if _in_chassis(tip) and Vector2(tip.x, tip.z).distance_to(centre) < Vector2(tip_was.x, tip_was.z).distance_to(centre) - 0.001:
+	var mid := _bucket_centre()
+	if (_in_chassis(tip) or _in_chassis(mid)) and Vector2(tip.x, tip.z).distance_to(centre) < Vector2(tip_was.x, tip_was.z).distance_to(centre) - 0.001:
+		_refuse(was)
+		return
+	if (_in_truck(tip) and not _in_truck(tip_was)) or (_in_truck(mid) and not _in_truck(centre_was)):
 		_refuse(was)
 		return
 	var depth := _depth()
-	if depth <= 0.0 or att > SPILL:
+	if _contact() <= 0.0 or att > SPILL:
 		_last_mouth = Vector3.INF
 		return
 	cutting = true
 	var took := _bite(delta) if store.space() > 0.001 else 0.0
-	# ground the bucket could not take (full, protected) stops it going any deeper
-	if took <= 0.0 and depth > before + 0.15 and depth > 0.6 and tip.y < tip_was.y - 0.001:      # never on the way up
+	# ground the bucket could not take (full, protected) or cuts too slowly (rock) stops it going any deeper; never on the way up
+	var now := _depth()
+	if tip.y < tip_was.y - 0.001 and ((took <= 0.0 and depth > before + 0.15 and depth > 0.6) or now > 2.4):
 		_refuse(was)
 
 func _refuse(was: Vector4) -> void:
