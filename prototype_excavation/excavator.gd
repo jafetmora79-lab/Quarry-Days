@@ -19,11 +19,12 @@ func _init(t: Node, g: Geology) -> void:
 	tool = t.get_voxel_tool()
 	tool.channel = VoxelBuffer.CHANNEL_SDF
 
-## Bites with `dt` seconds' worth of `digger` at `center`. Returns {"removed": PackedFloat32Array (m3 per material),
-## "total": m3, "blocked": material or -1, "ready": bool}. Only ground that was solid and is now gone is counted.
-func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float) -> Dictionary:
-	var removed := PackedFloat32Array([0, 0, 0, 0])
-	var res := {"removed": removed, "total": 0.0, "blocked": -1, "ready": true}
+## Bites with `dt` seconds' worth of `digger` at `center`, taking at most `limit` m3 (the room left in whatever receives it).
+## Returns {"removed": PackedFloat64Array (m3 per material), "total": m3, "blocked": material or -1, "capped": bool, "ready": bool}.
+## Only ground that was solid and is now gone is counted, measured from the values the terrain actually stores.
+func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float, limit := INF) -> Dictionary:
+	var removed := PackedFloat64Array([0, 0, 0, 0])
+	var res := {"removed": removed, "total": 0.0, "blocked": -1, "capped": false, "ready": true}
 	var reach := digger.radius * 1.6 + 3.0 * VOXEL
 	var lo := Vector3i(((center - Vector3.ONE * reach) / VOXEL).floor())
 	var hi := Vector3i(((center + Vector3.ONE * reach) / VOXEL).ceil())
@@ -35,6 +36,8 @@ func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float) -> Dictionar
 	tool.copy(lo, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
 	var step := digger.speed * digger.strength * dt
 	var changed := false
+	var plan: Array = []     # voxels that lose material: [x, y, z, old, new, solid share lost, material]
+	var planned := 0.0
 	for z in size.z:
 		for y in size.y:
 			for x in size.x:
@@ -65,13 +68,33 @@ func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float) -> Dictionar
 					continue
 				# deep voxels hold large negative values: start from just under the surface, so a face opens at once
 				var now := minf(target, maxf(old, -1.0) + step * bite)
-				buffer.set_voxel_f(now, x, y, z, VoxelBuffer.CHANNEL_SDF)
-				changed = true
-				var gone := clampf(0.5 - old, 0.0, 1.0) - clampf(0.5 - now, 0.0, 1.0)
-				if gone > 0.0:
-					var v := gone * VOXEL * VOXEL * VOXEL
-					removed[m] += v
-					res["total"] += v
+				var share := clampf(0.5 - old, 0.0, 1.0) - clampf(0.5 - now, 0.0, 1.0)
+				plan.append([x, y, z, old, now, maxf(share, 0.0), m])
+				planned += maxf(share, 0.0) * VOXEL * VOXEL * VOXEL
+	# If it would not all fit, every voxel gives up the same fraction, so a partial bite has the same shape as a full one.
+	var part := 1.0
+	if planned > limit:
+		part = maxf(0.0, limit) / planned
+		res["capped"] = true
+	var total := 0.0
+	for c: Array in plan:
+		var old: float = c[3]
+		var now: float = c[4]
+		if part < 1.0 and c[5] > 0.0:
+			now = 0.5 - (clampf(0.5 - old, 0.0, 1.0) - c[5] * part)
+		buffer.set_voxel_f(now, c[0], c[1], c[2], VoxelBuffer.CHANNEL_SDF)
+		var stored := buffer.get_voxel_f(c[0], c[1], c[2], VoxelBuffer.CHANNEL_SDF)
+		var v := (clampf(0.5 - old, 0.0, 1.0) - clampf(0.5 - stored, 0.0, 1.0)) * VOXEL * VOXEL * VOXEL
+		if total + v > limit + 1e-9:     # rounding in the stored value must never overfill
+			buffer.set_voxel_f(old, c[0], c[1], c[2], VoxelBuffer.CHANNEL_SDF)
+			res["capped"] = true
+			# writing a stored value back can land one rounding step off: count that too, so nothing goes missing
+			v = (clampf(0.5 - old, 0.0, 1.0) - clampf(0.5 - buffer.get_voxel_f(c[0], c[1], c[2], VoxelBuffer.CHANNEL_SDF), 0.0, 1.0)) * VOXEL * VOXEL * VOXEL
+			changed = true
+		changed = true
+		removed[c[6]] += v
+		total += v
+	res["total"] = total
 	if changed:
 		tool.paste(lo, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
 		last_box = AABB(lo, size)

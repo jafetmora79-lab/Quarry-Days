@@ -1,0 +1,69 @@
+class_name Economy
+extends RefCounted
+## Money, stores, prices and the four temporary upgrades. All the tuning numbers are here.
+## (Brush size and strength are on DigTool; hardness is DigTool.power; capacities are below.)
+
+const PRICES := [10.0, 20.0, 30.0, 150.0]      ## $ per m3: dirt, gravel, bedrock, copper ore
+const HOPPER_CAPACITY := 4.0                   ## m3 waiting to be sold
+const POUR_RATE := 4.0                         ## m3/s, bucket into hopper
+const TIP_SECONDS := 0.25                      ## the shovel is busy this long while it empties
+const UPGRADES := {
+	"shovel": {"name": "Shovel size", "unit": "L", "values": [0.5, 0.8, 1.2, 1.7, 2.4], "costs": [30, 80, 180, 400]},
+	"speed": {"name": "Digging speed", "unit": "x", "values": [1.0, 1.3, 1.6, 2.0, 2.5], "costs": [40, 110, 250, 550]},
+	"bucket": {"name": "Bucket size", "unit": "L", "values": [2.0, 3.0, 4.5, 6.5, 9.0], "costs": [40, 100, 220, 480]},
+	"selling": {"name": "Selling speed", "unit": "L/s", "values": [0.5, 0.8, 1.3, 2.0, 3.2], "costs": [30, 80, 180, 400]},
+}
+
+var money := 0.0
+var levels := {"shovel": 0, "speed": 0, "bucket": 0, "selling": 0}
+var hand := MaterialStore.new(0.5)             ## what is on the shovel
+var bucket := MaterialStore.new(2.0)
+var hopper := MaterialStore.new(HOPPER_CAPACITY)
+var sold := MaterialStore.new(1.0e12)
+
+func _init() -> void:
+	apply()
+
+func value(key: String) -> float:
+	return UPGRADES[key]["values"][levels[key]]
+
+## Next price in dollars, or -1 at the top level.
+func cost(key: String) -> int:
+	var costs: Array = UPGRADES[key]["costs"]
+	return costs[levels[key]] if levels[key] < costs.size() else -1
+
+func buy(key: String) -> bool:
+	var c := cost(key)
+	if c < 0 or money + 1e-9 < c:
+		return false
+	money -= c
+	levels[key] += 1
+	apply()
+	return true
+
+func apply() -> void:
+	hand.capacity = value("shovel")
+	bucket.capacity = value("bucket")
+
+## The hopper works through what is in it. Returns the dollars earned this step.
+func sell(dt: float) -> float:
+	var part := hopper.move_to(sold, value("selling") * dt)
+	var earned := 0.0
+	for m in 4:
+		earned += part[m] * PRICES[m]
+	money += earned
+	return earned
+
+func to_dict() -> Dictionary:
+	return {"money": money, "levels": levels, "hand": Array(hand.amounts), "bucket": Array(bucket.amounts),
+		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts)}
+
+func from_dict(d: Dictionary) -> void:
+	money = d["money"]
+	for k in levels:
+		levels[k] = int(d["levels"][k])
+	hand.amounts = PackedFloat64Array(d["hand"])
+	bucket.amounts = PackedFloat64Array(d["bucket"])
+	hopper.amounts = PackedFloat64Array(d["hopper"])
+	sold.amounts = PackedFloat64Array(d["sold"])
+	apply()
