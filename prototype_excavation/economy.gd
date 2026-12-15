@@ -20,7 +20,9 @@ const UPGRADES := {
 var money := 0.0
 var levels := {"shovel": 0, "speed": 0, "bucket": 0, "selling": 0}
 var hand := MaterialStore.new(0.5)             ## what is on the shovel
-var bucket := MaterialStore.new(2.0)
+const BUCKETS := 3                              ## buckets available while testing (the final game starts with three and sells more)
+var buckets: Array[MaterialStore] = [MaterialStore.new(2.0), MaterialStore.new(2.0), MaterialStore.new(2.0)]
+var bucket: MaterialStore = buckets[0]          ## the one in use: main.gd points this at the selected bucket
 var hopper := MaterialStore.new(HOPPER_CAPACITY)
 var sold := MaterialStore.new(1.0e12)
 var barrow := MaterialStore.new(BARROW_CAPACITY)
@@ -49,7 +51,8 @@ func buy(key: String) -> bool:
 
 func apply() -> void:
 	hand.capacity = value("shovel")
-	bucket.capacity = value("bucket")
+	for b in buckets:
+		b.capacity = value("bucket")
 
 ## The hopper works through what is in it. Returns the dollars earned this step.
 func sell(dt: float) -> float:
@@ -61,7 +64,7 @@ func sell(dt: float) -> float:
 	return earned
 
 func to_dict() -> Dictionary:
-	return {"money": money, "levels": levels, "hand": Array(hand.amounts), "bucket": Array(bucket.amounts),
+	return {"money": money, "levels": levels, "hand": Array(hand.amounts), "bucket": Array(buckets[0].amounts), "buckets": buckets.map(func(b: MaterialStore) -> Array: return Array(b.amounts)),
 		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts), "barrow": Array(barrow.amounts), "dumper": Array(dumper.amounts), "digger": Array(digger.amounts)}
 
 func from_dict(d: Dictionary) -> void:
@@ -72,7 +75,10 @@ func from_dict(d: Dictionary) -> void:
 	for k in levels:
 		levels[k] = int(d["levels"][k])
 	hand.amounts = PackedFloat64Array(d["hand"])
-	bucket.amounts = PackedFloat64Array(d["bucket"])
+	buckets[0].amounts = PackedFloat64Array(d["bucket"])
+	if d.has("buckets"):
+		for i in mini(buckets.size(), (d["buckets"] as Array).size()):
+			buckets[i].amounts = PackedFloat64Array(d["buckets"][i])
 	hopper.amounts = PackedFloat64Array(d["hopper"])
 	sold.amounts = PackedFloat64Array(d["sold"])
 	if d.has("dumper"):
@@ -81,6 +87,6 @@ func from_dict(d: Dictionary) -> void:
 		digger.amounts = PackedFloat64Array(d["digger"])
 	if d.has("barrow"):
 		barrow.amounts = PackedFloat64Array(d["barrow"])
-	for s: MaterialStore in [hand, bucket, hopper, sold, dumper, digger, barrow]:
+	for s: MaterialStore in [hand, hopper, sold, dumper, digger, barrow] + buckets:
 		s._fit(6)
 	apply()

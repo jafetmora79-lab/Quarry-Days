@@ -29,7 +29,8 @@ const BELT_H := 0.45            ## default height of a free belt end above the g
 const SNAP := 2.2               ## the crosshair this close (plan view) to a port takes the belt end to it
 const MODELS := {"receiver": "res://assets/equipment/EQP_QD_hopper.glb", "crusher": "res://assets/equipment/EQP_QD_crusher.glb"}
 const SIZES := {"receiver": Vector3(1.6, 1.25, 1.6), "crusher": Vector3(1.9, 1.85, 2.0)}
-const NAMES := ["Receiving hopper", "Rock crusher", "Conveyor", "Remove"]
+const NAMES := ["Receiving hopper", "Rock crusher", "Conveyor", "Remove", "Left corner", "Right corner"]
+const TRAY_CAP := 0.5           ## m3 a belt takes at the point where material is tipped on, before it rides away
 
 class Machine extends RefCounted:
 	var id := 0
@@ -65,6 +66,12 @@ class Belt extends RefCounted:
 	var rr := 0
 	var moving := false
 	var scroll := 0.0
+	var kind := "straight"            ## "straight", or "left" / "right": a 90-degree corner
+	var fwd := Vector3.FORWARD        ## corner: the way it is entered
+	var pts: Array = []               ## the path material follows
+	var cum: Array = []
+	var tray: MaterialStore           ## material tipped straight onto the belt, waiting for a gap at tray_d
+	var tray_d := 0.5
 
 var eco: Economy
 var main: Node
@@ -190,6 +197,12 @@ func ground_y(x: float, z: float) -> float:
 func receivers() -> Array:
 	return machines.filter(func(m: Machine) -> bool: return m.kind == "receiver")
 
+func belt_by_id(i: int) -> Belt:
+	for bt in belts:
+		if bt.id == i:
+			return bt
+	return null
+
 func machine_by_id(i: int) -> Machine:
 	for m in machines:
 		if m.id == i:
@@ -300,12 +313,72 @@ func add_belt(a: Vector3, b: Vector3) -> Belt:
 	next_id += 1
 	bt.a = a
 	bt.b = b
-	bt.length = a.distance_to(b)
-	bt.dir = (b - a) / maxf(bt.length, 0.001)
+	_set_path(bt)
 	belts.append(bt)
 	_build_belt(bt)
 	relink()
 	return bt
+
+## A 90-degree corner: entered at `entry` going `fwd`, it turns right or left and leaves one metre to the side.
+func add_corner(entry: Vector3, fwd: Vector3, right: bool) -> Belt:
+	var bt := Belt.new()
+	bt.id = next_id
+	next_id += 1
+	bt.kind = "right" if right else "left"
+	bt.fwd = Vector3(fwd.x, 0.0, fwd.z).normalized()
+	bt.a = entry
+	bt.b = entry + bt.fwd + _side(bt)
+	_set_path(bt)
+	belts.append(bt)
+	_build_belt(bt)
+	relink()
+	return bt
+
+func _side(bt: Belt) -> Vector3:
+	return bt.fwd.cross(Vector3.UP) * (1.0 if bt.kind == "right" else -1.0)
+
+func _set_path(bt: Belt) -> void:
+	if bt.tray == null:
+		bt.tray = MaterialStore.new(TRAY_CAP)
+	if bt.kind == "straight":
+		bt.pts = [bt.a, bt.b]
+	else:
+		var mid := bt.a + bt.fwd
+		var p0 := mid - bt.fwd * 0.3
+		var p2 := mid + _side(bt) * 0.3
+		bt.pts = [bt.a, p0]
+		for t: float in [0.25, 0.5, 0.75]:
+			bt.pts.append(p0.lerp(mid, t).lerp(mid.lerp(p2, t), t))
+		bt.pts.append(p2)
+		bt.pts.append(bt.b)
+	bt.cum = [0.0]
+	for i in range(1, bt.pts.size()):
+		bt.cum.append(float(bt.cum[i - 1]) + ((bt.pts[i] as Vector3) - (bt.pts[i - 1] as Vector3)).length())
+	bt.length = bt.cum.back()
+	bt.dir = ((bt.pts[1] as Vector3) - (bt.pts[0] as Vector3)).normalized()
+
+func _seg(bt: Belt, d: float) -> int:
+	var i := 0
+	while i < bt.pts.size() - 2 and d > float(bt.cum[i + 1]):
+		i += 1
+	return i
+
+## Where a parcel d metres along the belt is (the belt's top surface), and which way it is going.
+func pos_at(bt: Belt, d: float) -> Vector3:
+	if bt.kind == "straight":
+		return bt.a + bt.dir * d
+	var i := _seg(bt, d)
+	var l := float(bt.cum[i + 1]) - float(bt.cum[i])
+	return (bt.pts[i] as Vector3).lerp(bt.pts[i + 1], clampf((d - float(bt.cum[i])) / maxf(l, 1e-6), 0.0, 1.0))
+
+func dir_at(bt: Belt, d: float) -> Vector3:
+	if bt.kind == "straight":
+		return bt.dir
+	var i := _seg(bt, d)
+	return ((bt.pts[i + 1] as Vector3) - (bt.pts[i] as Vector3)).normalized()
+
+func end_dir(bt: Belt) -> Vector3:
+	return dir_at(bt, bt.length - 0.01)
 
 ## Works out what every belt is joined to, from where the ends are.
 func relink() -> void:
@@ -347,26 +420,28 @@ func _build_belt(bt: Belt) -> void:
 	var root := Node3D.new()
 	add_child(root)
 	bt.node = root
-	var n := maxi(1, roundi(bt.length / PIECE))
-	var sc := bt.length / (n * PIECE)
-	var basis := Basis.looking_at(bt.dir, Vector3.UP)
-	var up := basis.y
-	for i in n:
-		var piece := _belt_scene.instantiate() as Node3D
-		piece.transform = Transform3D(basis * Basis.from_scale(Vector3(1.0, 1.0, sc)), bt.a + bt.dir * ((i + 0.5) * PIECE * sc) - up * BELT_TOP)
+	if bt.kind == "straight":
+		var n := maxi(1, roundi(bt.length / PIECE))
+		var sc := bt.length / (n * PIECE)
+		var basis := Basis.looking_at(bt.dir, Vector3.UP)
+		var up := basis.y
+		for i in n:
+			var piece := _belt_scene.instantiate() as Node3D
+			piece.transform = Transform3D(basis * Basis.from_scale(Vector3(1.0, 1.0, sc)), bt.a + bt.dir * ((i + 0.5) * PIECE * sc) - up * BELT_TOP)
+			_dress(piece)
+			root.add_child(piece)
+			_own_belt_surface(bt, piece)
+	else:
+		var piece := (load("res://assets/equipment/EQP_QD_belt_%s.glb" % bt.kind) as PackedScene).instantiate() as Node3D
+		piece.transform = Transform3D(Basis.looking_at(bt.fwd, Vector3.UP), bt.a + bt.fwd - Vector3.UP * BELT_TOP)
 		_dress(piece)
 		root.add_child(piece)
-		for mi: MeshInstance3D in piece.find_children("Body_Belt*", "MeshInstance3D", true, false):
-			var m0 := mi.get_active_material(0)
-			if m0 is StandardMaterial3D:
-				var m1 := m0.duplicate() as StandardMaterial3D
-				mi.material_override = m1
-				bt.mats.append(m1)
+		_own_belt_surface(bt, piece)
 	# trestles under the belt wherever it is clear of the ground
-	var right := basis.x
 	var t := 0.8
 	while t < bt.length - 0.3:
-		var p := bt.a + bt.dir * t
+		var p := pos_at(bt, t)
+		var tb := Basis.looking_at(dir_at(bt, t), Vector3.UP)
 		var gy := ground_y(p.x, p.z)
 		var h := p.y - BELT_TOP - (gy if not is_nan(gy) else p.y)
 		if h > 0.12:
@@ -376,16 +451,17 @@ func _build_belt(bt: Belt) -> void:
 				bm.size = Vector3(0.12, h, 0.12)
 				post.mesh = bm
 				post.material_override = _post_mat
-				post.position = Vector3(p.x, gy + h * 0.5, p.z) + right * side
+				post.position = Vector3(p.x, gy + h * 0.5, p.z) + tb.x * side
 				root.add_child(post)
 			var bar := MeshInstance3D.new()
 			var bm2 := BoxMesh.new()
 			bm2.size = Vector3(1.05, 0.1, 0.1)
 			bar.mesh = bm2
 			bar.material_override = _post_mat
-			bar.transform = Transform3D(basis, p - up * (BELT_TOP + 0.05))
+			bar.transform = Transform3D(tb, p - Vector3.UP * (BELT_TOP + 0.05))
 			root.add_child(bar)
 		t += 3.0
+	_collide(bt, root)
 	# the parcels: one pooled box each
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -402,22 +478,59 @@ func _build_belt(bt: Belt) -> void:
 
 func _draw_parcels(bt: Belt) -> void:
 	var mm := bt.multi.multimesh
-	var n := mini(bt.packets.size(), mm.instance_count)
-	mm.visible_instance_count = n
-	var up := Vector3.UP
+	var n := mini(bt.packets.size(), mm.instance_count - 1)
 	for i in n:
 		var pk: Array = bt.packets[i]
-		var amounts: PackedFloat64Array = pk[1]
-		var vol := 0.0
-		var best := 0
-		for k in amounts.size():
-			vol += amounts[k]
-			if amounts[k] > amounts[best]:
-				best = k
-		var s := clampf(pow(maxf(vol, 0.001) / 0.18, 1.0 / 3.0), 0.35, 1.3)
-		var p: Vector3 = bt.a + bt.dir * float(pk[0]) + up * (0.1 * s)
-		mm.set_instance_transform(i, Transform3D(Basis.looking_at(bt.dir, up) * Basis.from_scale(Vector3(s, s * 0.7, s)), p))
-		mm.set_instance_color(i, Economy.MATERIAL_COLORS[best])
+		_parcel(mm, i, pos_at(bt, float(pk[0])), dir_at(bt, float(pk[0])), pk[1])
+	if bt.tray.total() > 0.005:
+		_parcel(mm, n, pos_at(bt, bt.tray_d), dir_at(bt, bt.tray_d), bt.tray.amounts)
+		n += 1
+	mm.visible_instance_count = n
+
+func _parcel(mm: MultiMesh, i: int, at: Vector3, dir: Vector3, amounts: PackedFloat64Array) -> void:
+	var vol := 0.0
+	var best := 0
+	for k in amounts.size():
+		vol += amounts[k]
+		if amounts[k] > amounts[best]:
+			best = k
+	var s := clampf(pow(maxf(vol, 0.001) / 0.18, 1.0 / 3.0), 0.35, 1.3)
+	mm.set_instance_transform(i, Transform3D(Basis.looking_at(dir, Vector3.UP) * Basis.from_scale(Vector3(s, s * 0.7, s)), at + Vector3.UP * (0.1 * s)))
+	mm.set_instance_color(i, Economy.MATERIAL_COLORS[best])
+
+## Each belt gets its own copy of the moving surface, so it can scroll by itself.
+func _own_belt_surface(bt: Belt, piece: Node3D) -> void:
+	for mi: MeshInstance3D in piece.find_children("Body_Belt*", "MeshInstance3D", true, false):
+		var m0 := mi.get_active_material(0)
+		if m0 is StandardMaterial3D:
+			var m1 := m0.duplicate() as StandardMaterial3D
+			mi.material_override = m1
+			bt.mats.append(m1)
+
+## Cheap solid boxes along the belt, so nobody walks through it. No mesh collision.
+func _collide(bt: Belt, root: Node3D) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 8
+	body.collision_mask = 0
+	root.add_child(body)
+	var drop := Vector3.UP * (BELT_TOP - 0.17)
+	if bt.kind == "straight":
+		body.transform = Transform3D(Basis.looking_at(bt.dir, Vector3.UP), (bt.a + bt.b) * 0.5 - drop)
+		var sh := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(1.05, 0.34, bt.length)
+		sh.shape = box
+		body.add_child(sh)
+	else:
+		body.transform = Transform3D(Basis.looking_at(bt.fwd, Vector3.UP), bt.a + bt.fwd - drop)
+		var sgn := 1.0 if bt.kind == "right" else -1.0
+		for spec: Array in [[Vector3(1.0, 0.34, 1.5), Vector3(0, 0, 0.25)], [Vector3(1.0, 0.34, 1.0), Vector3(sgn * 0.5, 0, 0)]]:
+			var sh := CollisionShape3D.new()
+			var box := BoxShape3D.new()
+			box.size = spec[0]
+			sh.shape = box
+			sh.position = spec[1]
+			body.add_child(sh)
 
 # ------------------------------------------------------------------ the flow
 
@@ -540,6 +653,9 @@ func _run_belt(bt: Belt, delta: float) -> void:
 		if left < 1e-9:
 			bt.packets.pop_front()
 			moved = true
+	# material tipped straight onto the belt joins it where it was tipped, as soon as there is a gap
+	if _feed_tray(bt):
+		moved = true
 	# in at the start
 	var room := bt.packets.is_empty() or float((bt.packets.back() as Array)[0]) >= SPACING
 	if room:
@@ -548,7 +664,7 @@ func _run_belt(bt: Belt, delta: float) -> void:
 			bt.packets.push_back([0.0, got])
 			moved = true
 	bt.moving = moved
-	if not bt.packets.is_empty() or bt.multi.multimesh.visible_instance_count > 0:
+	if not bt.packets.is_empty() or bt.multi.multimesh.visible_instance_count > 0 or bt.tray.total() > 1e-6:
 		_draw_parcels(bt)
 	if moved and not bt.mats.is_empty():
 		bt.scroll = fposmod(bt.scroll + belt_speed * delta * 0.5, 1000.0)
@@ -557,6 +673,74 @@ func _run_belt(bt: Belt, delta: float) -> void:
 				m1.uv1_offset.x = bt.scroll * _scroll_sign
 			else:
 				m1.uv1_offset.y = bt.scroll * _scroll_sign
+
+## ---- direct loading: tipping material onto a belt anywhere along it
+
+## The spot of belt the ray from `from` along `dir` passes through, nearest first: {belt, d, along}, or {}.
+func aim_belt(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
+	var best := {}
+	var bd := INF
+	for bt in belts:
+		var d := 0.3
+		while d < bt.length - 0.1:
+			var q := pos_at(bt, d) - from
+			var along := q.dot(dir)
+			if along > 0.0 and along < reach and along < bd and (q - dir * along).length() < 0.6:
+				bd = along
+				best = {"belt": bt, "d": d, "along": along}
+			d += 0.3
+	return best
+
+## The belt within `r` (plan view) under a point such as an excavator's bucket lip: {belt, d}, or {}.
+func belt_under(p: Vector3, r: float) -> Dictionary:
+	var best := {}
+	var bd := r
+	for bt in belts:
+		var d := 0.3
+		while d < bt.length - 0.1:
+			var q := pos_at(bt, d)
+			var h := Vector2(q.x - p.x, q.z - p.z).length()
+			if h < bd:
+				bd = h
+				best = {"belt": bt, "d": d}
+			d += 0.3
+	return best
+
+## The belt's loading tray at distance d, or null while it is still taking a load somewhere else along the belt.
+func tray_for(bt: Belt, d: float) -> MaterialStore:
+	if bt.tray.total() > 0.02 and absf(bt.tray_d - d) > 0.9:
+		return null
+	if bt.tray.total() <= 0.02:
+		bt.tray_d = clampf(d, 0.3, bt.length - 0.3)
+	return bt.tray
+
+func belt_of_tray(s: MaterialStore) -> Belt:
+	for bt in belts:
+		if bt.tray == s:
+			return bt
+	return null
+
+func tray_mouth(s: MaterialStore) -> Vector3:
+	var bt := belt_of_tray(s)
+	return pos_at(bt, bt.tray_d) + Vector3(0, 0.3, 0) if bt else Vector3.INF
+
+## Moves tipped material onto the belt as parcels, wherever there is a gap at the tip point. Returns true if it did.
+func _feed_tray(bt: Belt) -> bool:
+	if bt.tray.total() < 1e-9:
+		return false
+	var d := bt.tray_d
+	var idx := 0
+	while idx < bt.packets.size() and float((bt.packets[idx] as Array)[0]) > d:
+		idx += 1
+	if idx > 0 and float((bt.packets[idx - 1] as Array)[0]) - d < SPACING:
+		return false
+	if idx < bt.packets.size() and d - float((bt.packets[idx] as Array)[0]) < SPACING:
+		return false
+	var got := _take(bt.tray, chunk())
+	if got.size() == 0:
+		return false
+	bt.packets.insert(idx, [d, got])
+	return true
 
 ## Takes the next parcel from whatever feeds this belt, or an empty array.
 func _pull(bt: Belt) -> PackedFloat64Array:
@@ -587,6 +771,7 @@ func inventory() -> float:
 		if m.kind == "crusher":
 			t += m.out.total() + m.rejects.total()
 	for bt in belts:
+		t += bt.tray.total()
 		for pk: Array in bt.packets:
 			for v in (pk[1] as PackedFloat64Array):
 				t += v
@@ -606,7 +791,8 @@ func to_dict() -> Dictionary:
 		var pk: Array = []
 		for p: Array in bt.packets:
 			pk.append([p[0], Array(p[1])])
-		bs.append({"a": [bt.a.x, bt.a.y, bt.a.z], "b": [bt.b.x, bt.b.y, bt.b.z], "packets": pk})
+		bs.append({"a": [bt.a.x, bt.a.y, bt.a.z], "b": [bt.b.x, bt.b.y, bt.b.z], "kind": bt.kind, "fwd": [bt.fwd.x, bt.fwd.y, bt.fwd.z],
+			"tray": Array(bt.tray.amounts), "tray_d": bt.tray_d, "packets": pk})
 	return {"machines": ms, "belts": bs, "next_id": next_id}
 
 func clear_all() -> void:
@@ -637,7 +823,16 @@ func from_dict(d: Dictionary) -> void:
 	for bd: Dictionary in d.get("belts", []):
 		var a: Array = bd["a"]
 		var b: Array = bd["b"]
-		var bt := add_belt(Vector3(a[0], a[1], a[2]), Vector3(b[0], b[1], b[2]))
+		var bt: Belt
+		if str(bd.get("kind", "straight")) != "straight":
+			var f: Array = bd["fwd"]
+			bt = add_corner(Vector3(a[0], a[1], a[2]), Vector3(f[0], f[1], f[2]), bd["kind"] == "right")
+		else:
+			bt = add_belt(Vector3(a[0], a[1], a[2]), Vector3(b[0], b[1], b[2]))
+		if bd.has("tray"):
+			bt.tray.amounts = PackedFloat64Array(bd["tray"])
+			bt.tray._fit(6)
+			bt.tray_d = float(bd["tray_d"])
 		for pk: Array in bd["packets"]:
 			var am := PackedFloat64Array(pk[1])
 			am.resize(6)
@@ -648,11 +843,13 @@ func from_dict(d: Dictionary) -> void:
 # ------------------------------------------------------------------ building: the temporary interface
 
 func hud_text() -> String:
-	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove      now: %s\n" % NAMES[tool]
+	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove  [5] left corner  [6] right corner      now: %s\n" % NAMES[tool]
 	if tool == 2:
 		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   a belt joins whatever it ends at\n" % lift
 	elif tool == 3:
 		t += "[LMB] remove what you are pointing at (its load is sold)\n"
+	elif tool >= 4:
+		t += "[LMB] place   [R] turn (free corners)   [wheel] raise or lower   at an outlet or a belt end it joins by itself\n"
 	else:
 		t += "[LMB] place   [R] turn\n"
 	return t + _status
@@ -666,7 +863,7 @@ func toggle(on: bool) -> void:
 func handle_input(e: InputEvent) -> bool:
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
-			KEY_1, KEY_2, KEY_3, KEY_4:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 				tool = e.physical_keycode - KEY_1
 				start_point = Vector3.INF
 				return true
@@ -725,6 +922,19 @@ func _preview() -> void:
 			_ghost.global_transform = Transform3D(Basis.looking_at((ep - start_point).normalized() if len > 0.01 else Vector3.FORWARD, Vector3.UP), (start_point + ep) * 0.5)
 			_ghost.visible = true
 		_color(_valid)
+	elif tool >= 4:
+		var pl := _corner_plan(p)
+		var f: Vector3 = pl["fwd"]
+		var e: Vector3 = pl["entry"]
+		var why := corner_check(e, f, tool == 5)
+		_valid = why == ""
+		_status = "Corner: %s%s" % ["fits" if _valid else why, " (joined on)" if pl["snapped"] else ""]
+		(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, 1.5)
+		_ghost.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), e + f * 0.75)
+		_ghost.visible = true
+		_ghost2.global_position = e + f + f.cross(Vector3.UP) * (1.0 if tool == 5 else -1.0)
+		_ghost2.visible = true
+		_color(_valid)
 	else:
 		var tgt := _remove_target(p)
 		_status = "Pointing at: %s" % tgt["name"] if tgt["name"] != "" else "Nothing here"
@@ -758,6 +968,41 @@ func _end_point(p: Vector3, as_start: bool) -> Dictionary:
 	if best != Vector3.INF:
 		return {"p": best, "snapped": true}
 	return {"p": p + Vector3(0, BELT_H + lift, 0), "snapped": false}
+
+## Where a corner would go: at an outlet or a belt end if the crosshair is near one (it takes that direction), else free.
+func _corner_plan(p: Vector3) -> Dictionary:
+	var bd := SNAP
+	var entry := p + Vector3(0, BELT_H + lift, 0)
+	var fwd: Vector3 = Basis(Vector3.UP, yaw) * Vector3(0, 0, -1)
+	var snapped := false
+	for m in machines:
+		var c := out_port(m)
+		var d := Vector2(c.x - p.x, c.z - p.z).length()
+		if d < bd:
+			bd = d
+			entry = c
+			fwd = _xf(m).basis * Vector3(0, 0, -1)
+			snapped = true
+	for bt in belts:
+		var d := Vector2(bt.b.x - p.x, bt.b.z - p.z).length()
+		if d < bd:
+			bd = d
+			entry = bt.b
+			fwd = end_dir(bt)
+			fwd.y = 0.0
+			fwd = fwd.normalized()
+			snapped = true
+	return {"entry": entry, "fwd": fwd, "snapped": snapped}
+
+func corner_check(entry: Vector3, fwd: Vector3, right: bool) -> String:
+	var side := fwd.cross(Vector3.UP) * (1.0 if right else -1.0)
+	for q: Vector3 in [entry, entry + fwd, entry + fwd + side]:
+		var gy := ground_y(q.x, q.z)
+		if is_nan(gy):
+			return "no ground here"
+		if gy > q.y - BELT_TOP - 0.1:
+			return "the ground is in the way: raise it"
+	return ""
 
 func belt_check(a: Vector3, b: Vector3) -> String:
 	var len := a.distance_to(b)
@@ -825,6 +1070,13 @@ func click() -> void:
 				return
 			add_belt(start_point, ep)
 			start_point = ep
+	elif tool >= 4:
+		var pl := _corner_plan(p)
+		var why := corner_check(pl["entry"], pl["fwd"], tool == 5)
+		if why != "":
+			said.emit("Can't place the corner: %s" % why)
+			return
+		add_corner(pl["entry"], pl["fwd"], tool == 5)
 	else:
 		var tgt := _remove_target(p)
 		if tgt["name"] != "":
@@ -842,11 +1094,13 @@ func _remove_target(p: Vector3) -> Dictionary:
 			best = m
 			name = "Receiving hopper" if m.kind == "receiver" else "Rock crusher"
 	for bt in belts:
-		var d := _seg_dist(p, bt.a, bt.b)
+		var d := INF
+		for i in range(bt.pts.size() - 1):
+			d = minf(d, _seg_dist(p, bt.pts[i], bt.pts[i + 1]))
 		if d < minf(bd, 1.2):
 			bd = d
 			best = bt
-			name = "Conveyor"
+			name = "Conveyor" if bt.kind == "straight" else "Conveyor corner"
 	return {"obj": best, "name": name}
 
 func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
@@ -870,6 +1124,7 @@ func remove(obj: Object) -> void:
 		var bt := obj as Belt
 		for pk: Array in bt.packets:
 			held.add(pk[1])
+		held.add(bt.tray.amounts)
 		bt.node.queue_free()
 		belts.erase(bt)
 	for k in held.amounts.size():

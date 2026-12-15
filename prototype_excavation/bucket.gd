@@ -20,8 +20,19 @@ var _swing_speed := 0.0
 var _yaw := 0.0
 var _tilt := 0.0
 
-func _init(s: MaterialStore) -> void:
+var tag: Label3D
+
+func _init(s: MaterialStore, number := 1) -> void:
 	store = s
+	tag = Label3D.new()
+	tag.text = str(number)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.font_size = 40
+	tag.pixel_size = 0.004
+	tag.outline_size = 10
+	tag.no_depth_test = true
+	tag.position = Vector3(0, 0.78, 0)
+	add_child(tag)
 	body = Node3D.new()
 	add_child(body)
 	set_tier(0)
@@ -74,6 +85,7 @@ func _process(delta: float) -> void:
 		_handle.rotation.x = move_toward(_handle.rotation.x, rest, delta * 7.0)
 
 func _physics_process(delta: float) -> void:
+	tag.visible = not carried
 	if carried or not is_inside_tree():
 		return
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.35, 0), global_position + Vector3(0, -12, 0), 1)

@@ -29,7 +29,10 @@ var current := 0
 var mined := PackedFloat64Array([0, 0, 0, 0, 0])
 var eco := Economy.new()
 var station: Station
-var bucket: Bucket
+var bucket: Bucket                     ## the selected bucket (the one carried, last aimed at or last filled)
+var buckets: Array[Bucket] = []
+var aim_belt_hit := {}
+var pour_stall := 0.0
 var barrow: Barrow
 var dumper: Dumper
 var dumper_owned := false
@@ -104,9 +107,13 @@ func _ready() -> void:
 	_build_hud()
 	station = Station.new()
 	add_child(station)
-	bucket = Bucket.new(eco.bucket)
-	add_child(bucket)
-	bucket.position = Site.bucket_at()
+	for i in Economy.BUCKETS:
+		var b := Bucket.new(eco.buckets[i], i + 1)
+		add_child(b)
+		b.position = Site.bucket_at() + Vector3(0.9 * i, 0.0, 0.0)
+		buckets.append(b)
+	bucket = buckets[0]
+	eco.bucket = bucket.store
 	planner = Planner.new()
 	add_child(planner)
 	barrow = Barrow.new(eco.barrow)
@@ -127,7 +134,7 @@ func _ready() -> void:
 	industry.said.connect(say)
 	digger.position = digger_home()
 	_load_state()
-	bucket.refresh()
+	refresh_buckets()
 	barrow.refresh()
 	dumper.refresh()
 	digger.refresh()
@@ -457,9 +464,16 @@ func _work(delta: float) -> void:
 		pending_sale = 0.0
 		sale_clock = 0.0
 	if pouring:
-		if not _pour_allowed() or pour_from.total() < 1e-6 or (pour_to != eco.hopper and pour_to.space() < 1e-6):
+		var on_belt := industry.belt_of_tray(pour_to) != null
+		if not _pour_allowed() or pour_from.total() < 1e-6 or (pour_to != eco.hopper and not on_belt and pour_to.space() < 1e-6):
 			pouring = false
+		elif on_belt and pour_to.space() < 1e-6:
+			pour_stall += delta                         # the belt takes it as fast as it can; if it is backed up the load stays in its container
+			if pour_stall > 2.5:
+				pouring = false
+				say("The belt is backed up")
 		else:
+			pour_stall = 0.0
 			var mat := pour_from.main_material()
 			var moved := pour_from.move_to(pour_to, Economy.POUR_RATE * delta)
 			pour_clock -= delta
@@ -470,6 +484,19 @@ func _work(delta: float) -> void:
 			refresh_containers()
 	barrow.tipping = pouring and pour_from == barrow.store
 	dumper.tipping = pouring and pour_from == dumper.store
+
+## The container a click on this target tips into: a hopper, or the belt where the crosshair is.
+func target_store(key: String) -> MaterialStore:
+	var h := hopper_by_key(key)
+	if not h.is_empty():
+		return h["store"]
+	if key.begins_with("bt:"):
+		var bt := industry.belt_by_id(int(key.substr(3)))
+		if bt == null:
+			return null
+		var d: float = aim_belt_hit["d"] if not aim_belt_hit.is_empty() and aim_belt_hit["belt"] == bt else bt.length * 0.5
+		return industry.tray_for(bt, d)
+	return null
 
 ## Every hopper material can be poured into: the Cash Hopper and the receiving hoppers.
 func hoppers() -> Array:
@@ -502,8 +529,11 @@ func nearest_hopper(p: Vector3) -> Dictionary:
 
 ## Where material leaves or enters a container.
 func mouth_of(s: MaterialStore) -> Vector3:
-	if s == eco.bucket:
-		return bucket.mouth()
+	var pb := bucket_of(s)
+	if pb != null:
+		return pb.mouth()
+	if industry.belt_of_tray(s) != null:
+		return industry.tray_mouth(s)
 	if s == eco.digger:
 		return digger.mouth()
 	if s == eco.barrow:
@@ -515,8 +545,44 @@ func mouth_of(s: MaterialStore) -> Vector3:
 		return h["at"] + Vector3(0, 1.25, 0)
 	return station.mouth()
 
+func _bucket_hud() -> String:
+	var lines: Array = []
+	for i in buckets.size():
+		lines.append("%sBucket %d%s  %s" % [">" if buckets[i] == bucket else "", i + 1, " (carried)" if buckets[i].carried else "", _fill(buckets[i].store)])
+	return "\n".join(lines)
+
+func refresh_buckets() -> void:
+	for b in buckets:
+		b.refresh()
+
+func bucket_of(s: MaterialStore) -> Bucket:
+	for b in buckets:
+		if b.store == s:
+			return b
+	return null
+
+## Makes this the selected bucket (a bucket in the hands stays selected until it is put down).
+func select_bucket(b: Bucket) -> void:
+	if bucket != null and bucket.carried:
+		return
+	bucket = b
+	eco.bucket = b.store
+
+## The nearest bucket standing within reach, preferring one with room.
+func reach_bucket(need_space: bool) -> Bucket:
+	var best: Bucket = null
+	var bd := 2.6
+	for b in buckets:
+		if b.carried or (need_space and b.store.space() <= 0.004):
+			continue
+		var d := player.position.distance_to(b.position)
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
 func refresh_containers() -> void:
-	bucket.refresh()
+	refresh_buckets()
 	barrow.refresh()
 	dumper.refresh()
 	digger.refresh()
@@ -525,7 +591,7 @@ func refresh_containers() -> void:
 func start_pour(from: MaterialStore, to: MaterialStore) -> void:
 	if from.total() < 1e-6:
 		say("It is empty")
-	elif to != eco.hopper and to.space() < 1e-6:
+	elif to != eco.hopper and to.space() < 1e-6 and industry.belt_of_tray(to) == null:
 		say("No room")
 	else:
 		pour_from = from
@@ -538,12 +604,14 @@ func _pour_allowed() -> bool:
 		if not barrow.held:
 			return false
 		at = barrow.position
-	elif pour_from == eco.bucket and not bucket.carried:
+	elif bucket_of(pour_from) != null and not bucket_of(pour_from).carried:
 		return false
 	elif pour_from == eco.dumper:
 		var hp: Vector3 = hopper_of(pour_to).get("at", Station.HOPPER_AT)
 		return dumper.occupied and backed_up(hp) and dumper.position.distance_to(hp) < TIP_REACH and absf(dumper.speed) < 0.3
 	var hh := hopper_of(pour_to)
+	if hh.is_empty() and industry.belt_of_tray(pour_to) != null:
+		hh = {"at": industry.tray_mouth(pour_to)}
 	var target: Vector3 = hh["at"] if not hh.is_empty() else dumper.position
 	if not hh.is_empty():
 		return at.distance_to(target) < 3.8
@@ -692,6 +760,12 @@ func _run_digger(delta: float) -> void:
 	digger.arm_in["boom"] = _key(KEY_UP) - _key(KEY_DOWN)
 	digger.arm_in["stick"] = clampf(_key(KEY_X) - _key(KEY_Z) + _key(KEY_F) - _key(KEY_R), -1.0, 1.0)
 	digger.arm_in["curl"] = clampf(_key(KEY_V) - _key(KEY_C), -1.0, 1.0)
+	digger.drop_points.clear()
+	for bt in industry.belts:
+		var dd := 0.5
+		while dd < bt.length - 0.2:
+			digger.drop_points.append(industry.pos_at(bt, dd))
+			dd += 0.9
 	digger.hopper_points.clear()
 	for h: Dictionary in hoppers():
 		digger.hopper_points.append(h["at"])
@@ -711,6 +785,10 @@ func _spill(delta: float) -> void:
 			var cash: bool = h["key"] == "hopper"
 			if Vector2(lip.x - h["at"].x, lip.z - h["at"].z).length() < (1.2 if cash else 1.1) and lip.y > h["at"].y + (1.2 if cash else 0.9):
 				to = h["store"]
+		if to == null:
+			var bu := industry.belt_under(lip, 0.9)
+			if not bu.is_empty() and lip.y > industry.pos_at(bu["belt"], bu["d"]).y + 0.3:
+				to = industry.tray_for(bu["belt"], bu["d"])
 	_spill_clock -= delta
 	if to == null or to.space() < 1e-6:
 		if _spill_clock <= 0.0:
@@ -776,7 +854,14 @@ func strike(tool: DigTool, point: Vector3, dir: Vector3, dt: float) -> Dictionar
 	return res
 
 func bucket_in_reach() -> bool:
-	return not bucket.carried and player.position.distance_to(bucket.position) < 2.6
+	if bucket.carried:
+		return false
+	var b := reach_bucket(true)
+	if b == null:
+		b = reach_bucket(false)
+	if b != null:
+		select_bucket(b)
+	return b != null
 
 func barrow_in_reach() -> bool:
 	return not barrow.held and player.position.distance_to(barrow.position) < 2.4
@@ -802,13 +887,14 @@ func tip(where: String) -> bool:
 		return false
 	var to: MaterialStore = {"bucket": eco.bucket, "barrow": eco.barrow, "hopper": eco.hopper, "dumper": eco.dumper}.get(where)
 	if to == null:
-		to = hopper_by_key(where).get("store")
+		to = target_store(where)
 	if to == null:
+		say("The belt is still taking the last load: give it a moment" if where.begins_with("bt:") else "Nothing there")
 		return false
 	var mat := eco.hand.main_material()
 	var moved := eco.hand.move_to(to)
 	if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] <= 0.0:
-		say("The %s is full" % where)
+		say("No room on the belt there" if where.begins_with("bt:") else "The %s is full" % where)
 		return false
 	tip_time = Economy.TIP_SECONDS
 	var from: Vector3 = player.cam.global_transform * Vector3(0.22, -0.3, -0.85)
@@ -1020,8 +1106,9 @@ func aimed() -> String:
 	var from := cam.global_position
 	var dir := -cam.global_basis.z
 	var things := {}
-	if not bucket.carried:
-		things["bucket"] = [bucket.position + Vector3(0, 0.22, 0), 0.34, 3.2]
+	for i in buckets.size():
+		if not buckets[i].carried:
+			things["bucket:%d" % i] = [buckets[i].position + Vector3(0, 0.22, 0), 0.34, 3.2]
 	if not barrow.held:
 		things["barrow"] = [barrow.position + Vector3(0, 0.45, 0), 0.55, 2.8]
 	if not driving():
@@ -1043,10 +1130,32 @@ func aimed() -> String:
 		if along > 0.0 and along < t[2] + t[1] and along < nearest and (from + dir * along).distance_to(t[0]) < t[1]:
 			best = k
 			nearest = along
+	aim_belt_hit = {}
+	if not driving() and industry.belts.size() > 0:
+		var bh := industry.aim_belt(from, dir, 4.5)
+		if not bh.is_empty() and float(bh["along"]) < nearest:
+			aim_belt_hit = bh
+			return "bt:%d" % bh["belt"].id
+	if best.begins_with("bucket:"):
+		select_bucket(buckets[int(best.substr(7))])
+		return "bucket"
 	return best
 
 ## E or left click on something.
 func use(target: String, with_e: bool) -> void:
+	if target.begins_with("bt:") and not with_e and not driving():
+		var store := target_store(target)
+		if store == null:
+			say("The belt is still taking the last load: give it a moment")
+		elif barrow.held:
+			start_pour(eco.barrow, store)
+		elif bucket.carried:
+			start_pour(eco.bucket, store)
+		elif eco.hand.total() > 1e-6:
+			tip(target)
+		else:
+			say("Tip a shovelful, a bucket or a barrow of material onto the belt")
+		return
 	if digger.occupied:
 		if with_e:
 			if absf(digger.speed) > 0.8:
@@ -1129,13 +1238,21 @@ func use(target: String, with_e: bool) -> void:
 
 func _buy(key: String) -> void:
 	if eco.buy(key):
-		bucket.refresh()
+		refresh_buckets()
 		_play("sell", 1.0, true)
 		say("%s upgraded" % Economy.UPGRADES[key]["name"])
 	elif eco.cost(key) < 0:
 		say("Already at the top level")
 	else:
 		say("Not enough money: $%d" % eco.cost(key))
+
+## B brings the selected bucket to you; if it is already here, the next one.
+func fetch_bucket() -> void:
+	var spot := player.position - player.global_basis.z * 1.0 + Vector3(0, 0.6, 0)
+	if Vector2(bucket.position.x - spot.x, bucket.position.z - spot.z).length() < 1.4:
+		select_bucket(buckets[(buckets.find(bucket) + 1) % buckets.size()])
+	place_bucket(spot)
+	say("Bucket %d" % (buckets.find(bucket) + 1))
 
 func place_bucket(at: Variant = null) -> void:
 	if at == null:
@@ -1206,8 +1323,9 @@ func _process(delta: float) -> void:
 	gear.current = current
 	gear.visible = not bucket.carried and not barrow.held and not driving()
 	gear.set_tiers(eco.levels["shovel"], eco.levels["speed"])
-	bucket.set_tier(eco.levels["bucket"])
-	bucket.pouring = pouring
+	for b in buckets:
+		b.set_tier(eco.levels["bucket"])
+		b.pouring = pouring and b == bucket
 	var raking := current == Equipment.RAKE and ready_to_play and not bucket.carried
 	var on_ground: Variant = null
 	if raking:
@@ -1221,8 +1339,8 @@ func _process(delta: float) -> void:
 		hud.text = "Preparing the ground..."
 		return
 	station.refresh(eco, pending_sale, delta)
-	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nBarrow  %s\nTruck  %s\nExcavator  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
-		" (carried)" if bucket.carried else "", _fill(eco.bucket), _fill(eco.barrow), _fill(eco.dumper), _fill(eco.digger), _fill(eco.hopper)]
+	load_hud.text = "$%d\nShovel  %s\n%s\nBarrow  %s\nTruck  %s\nExcavator  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
+		_bucket_hud(), _fill(eco.barrow), _fill(eco.dumper), _fill(eco.digger), _fill(eco.hopper)]
 	var head: String = Equipment.NAMES[current]
 	var keys := "[LMB] dig   [RMB] tip shovel"
 	if current == Equipment.RAKE:
@@ -1262,6 +1380,8 @@ func _process(delta: float) -> void:
 		text = "E  take the handles" + ("      click  pour the bucket in" if bucket.carried else ("      click  tip shovel in" if eco.hand.total() > 1e-6 else ""))
 	elif aim == "bucket":
 		text = "E  pick up" + ("      click  tip shovel in" if eco.hand.total() > 1e-6 else "")
+	elif aim.begins_with("bt:"):
+		text = "click  tip onto the belt"
 	elif aim.begins_with("cr:"):
 		text = "E  empty its aggregate and rejects into the Cash Hopper"
 	elif aim == "hopper" or aim.begins_with("rh:"):
@@ -1362,7 +1482,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				say("Wheelbarrow sent back to the yard")
 		KEY_B:
 			if ready_to_play and not bucket.carried:
-				place_bucket(player.position - player.global_basis.z * 1.0 + Vector3(0, 0.6, 0))
+				fetch_bucket()
 		KEY_1: select(0)
 		KEY_2: select(1)
 		KEY_3: select(2)
@@ -1396,10 +1516,14 @@ func _foot_position() -> Array:
 
 func save() -> Object:
 	var f := FileAccess.open(save_state, FileAccess.WRITE)
-	var at: Vector3 = player.position - player.global_basis.z * 0.8 + Vector3(0, 0.5, 0) if bucket.carried else bucket.position
+	var spots: Array = []
+	for b in buckets:
+		var sp: Vector3 = player.position - player.global_basis.z * 0.8 + Vector3(0, 0.5, 0) if b.carried else b.position
+		spots.append([sp.x, sp.y, sp.z])
+	var at := Vector3(spots[0][0], spots[0][1], spots[0][2])
 	f.store_string(JSON.stringify({"mined": Array(mined), "pos": _foot_position(),
 		"yaw": player.rotation.y, "radius": [tools[0].radius, tools[1].radius], "strength": [tools[0].strength, tools[1].strength],
-		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z], "digger_owned": digger_owned, "digger_at": [digger.position.x, digger.position.y, digger.position.z, digger.rotation.y], "dumper_owned": dumper_owned, "dumper_at": [dumper.position.x, dumper.position.y, dumper.position.z, dumper.rotation.y], "barrow_at": [barrow.position.x, barrow.position.y, barrow.position.z, barrow.rotation.y], "industry": industry.to_dict(), "tool": current, "rake_level": rake_level, "rake_locked": rake_locked,
+		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z], "bucket_spots": spots, "bucket_sel": buckets.find(bucket), "digger_owned": digger_owned, "digger_at": [digger.position.x, digger.position.y, digger.position.z, digger.rotation.y], "dumper_owned": dumper_owned, "dumper_at": [dumper.position.x, dumper.position.y, dumper.position.z, dumper.rotation.y], "barrow_at": [barrow.position.x, barrow.position.y, barrow.position.z, barrow.rotation.y], "industry": industry.to_dict(), "tool": current, "rake_level": rake_level, "rake_locked": rake_locked,
 		"survey": planner.to_dict()}, "", true, true))
 	f.close()
 	var roads := FileAccess.open(save_state.replace("state.json", "road_data.json"), FileAccess.WRITE)
@@ -1415,7 +1539,13 @@ func _load_state() -> void:
 		return
 	mined = PackedFloat64Array(d["mined"])
 	eco.from_dict(d["economy"])
-	bucket.position = Vector3(d["bucket_at"][0], d["bucket_at"][1] + 0.05, d["bucket_at"][2])
+	if d.has("bucket_spots"):
+		for i in mini(buckets.size(), (d["bucket_spots"] as Array).size()):
+			var sp: Array = d["bucket_spots"][i]
+			buckets[i].position = Vector3(sp[0], sp[1] + 0.05, sp[2])
+		select_bucket(buckets[clampi(int(d.get("bucket_sel", 0)), 0, buckets.size() - 1)])
+	else:
+		buckets[0].position = Vector3(d["bucket_at"][0], d["bucket_at"][1] + 0.05, d["bucket_at"][2])
 	player.position = Vector3(d["pos"][0], d["pos"][1] + 0.1, d["pos"][2])
 	player.rotation.y = d["yaw"]
 	while mined.size() < 5:

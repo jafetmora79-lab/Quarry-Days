@@ -22,10 +22,12 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args() and "--ind" not in OS.get_cmdline_user_args() and "--look" not in OS.get_cmdline_user_args():
+	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args() and "--ind" not in OS.get_cmdline_user_args() and "--look" not in OS.get_cmdline_user_args() and "--mh" not in OS.get_cmdline_user_args():
 		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
-		if "--look" in OS.get_cmdline_user_args():
+		if "--mh" in OS.get_cmdline_user_args():
+			await mh_test()
+		elif "--look" in OS.get_cmdline_user_args():
 			await ind_look()
 		elif "--ind" in OS.get_cmdline_user_args():
 			await ind_test()
@@ -1079,21 +1081,264 @@ func ind_test() -> void:
 ## Pictures of a built line, for looking at (needs a window): --trans --look
 func ind_look() -> void:
 	var ind: Industry = main.industry
-	var e: Economy = main.eco
 	var p: CharacterBody3D = main.player
 	p.frozen = true
 	ind.cash_in = Station.HOPPER_AT + Vector3(0, 1.5, 0)
-	var R := ind.add_machine("receiver", Vector3(-10, ind.ground_y(-10, -4), -4), PI * 0.5)
-	var C := ind.add_machine("crusher", Vector3(-2, ind.ground_y(-2, -4), -4), PI * 0.5)
-	ind.add_belt(ind.out_port(R), ind.in_port(C))
-	ind.add_belt(ind.out_port(C), Vector3(1.0, 0.5, 4.0))
+	var R := ind.add_machine("receiver", Vector3(-14, ind.ground_y(-14, -10), -10), 0.0)
+	var s1 := ind.add_belt(ind.out_port(R), ind.out_port(R) + Vector3(0, 0, -3.0))
+	var cn := ind.add_corner(s1.b, ind.end_dir(s1), true)
+	var C := ind.add_machine("crusher", Vector3(cn.b.x + 3.5, ind.ground_y(cn.b.x + 3.5, cn.b.z), cn.b.z), 0.0)
+	ind.add_belt(cn.b, ind.in_port(C))
+	var lc := ind.add_corner(Vector3(-20, ind.ground_y(-20, -6) + 0.6, -6), Vector3(1, 0, 0), false)
+	var st := ind.add_belt(lc.b, lc.b + Vector3(0, 0, -4.0))
+	ind.tray_for(st, 2.0).add([0, 0, 0.4, 0, 0])
 	R.store.add([0.5, 0.3, 4.0, 0.2, 0])
-	await run_for(9.0)
 	for i in 3:
-		var at: Vector3 = [Vector3(-6, 5.5, 5.5), Vector3(-14, 3.0, 2.0), Vector3(-1.5, 2.2, 3.5)][i]
-		var to: Vector3 = [Vector3(-6, 0.8, -4), Vector3(-9, 0.8, -4), Vector3(-2, 0.8, -4)][i]
+		main.buckets[i].position = Vector3(-16 + 1.0 * i, ind.ground_y(-16, -2) + 0.05, -2)
+	main.buckets[0].store.add([0, 0, 1.2, 0, 0])
+	main.buckets[2].store.add([0.8, 0, 0, 0, 0])
+	main.refresh_buckets()
+	await run_for(6.0)
+	for i in 3:
+		var at: Vector3 = [Vector3(-9, 4.5, -2.5), Vector3(-20, 3.0, -1.0), Vector3(-17, 3.2, 3.0)][i]
+		var to: Vector3 = [Vector3(-12, 0.8, -13), Vector3(-19, 0.6, -8), Vector3(-16, 0.3, -2)][i]
 		p.position = at
 		p.cam.global_position = at
 		p.cam.look_at(to)
 		await frames(5)
 		await shot("ind_%d" % i)
+
+# ------------------------------------------------------------------ Phase 5A.1: buckets, direct loading, corners, collision
+
+func all_buckets() -> float:
+	var t := 0.0
+	for b: Bucket in main.buckets:
+		t += b.store.total()
+	return t
+
+func mh_test() -> void:
+	var ind: Industry = main.industry
+	var e: Economy = main.eco
+	var p: CharacterBody3D = main.player
+	var g: Digger = main.digger
+	var B: Array = main.buckets
+	p.frozen = false
+	await frames(30)
+	ind.cash_in = Station.HOPPER_AT + Vector3(0, 1.5, 0)
+	# ---- three independent buckets
+	check("three buckets, each with its own container", B.size() == 3 and e.buckets.size() == 3 and B[0].store != B[1].store and B[1].store != B[2].store and B[0].store != B[2].store)
+	check("they stand apart on the ground", B[0].position.distance_to(B[1].position) > 0.5 and B[1].position.distance_to(B[2].position) > 0.5)
+	p.position = B[1].position + Vector3(0.3, 0.1, 1.3)
+	await frames(10)
+	main.select_bucket(B[0])
+	e.hand.add([0, 0, 0.4, 0, 0])
+	main.tip_time = 0.0
+	main.tip("bucket")
+	main.select_bucket(B[1])
+	e.hand.add([0.7, 0, 0, 0, 0])
+	main.tip_time = 0.0
+	main.tip("bucket")
+	check("fill one, leave it, fill another: contents are independent", absf(B[0].store.total() - 0.4) < 1e-9 and absf(B[1].store.total() - 0.7) < 1e-9 and B[2].store.total() < 1e-9 and absf(B[0].store.amounts[Geology.BEDROCK] - 0.4) < 1e-9 and absf(B[1].store.amounts[Geology.DIRT] - 0.7) < 1e-9)
+	B[2].store.capacity = 0.5
+	e.hand.add([0, 0, 0.5, 0, 0])
+	main.select_bucket(B[2])
+	main.tip_time = 0.0
+	main.tip("bucket")
+	check("each bucket has its own capacity", absf(B[2].store.total() - 0.5) < 1e-9 and absf(e.hand.total() - 0.0) < 1e-9 or e.hand.total() < 1e-9, "bucket 3 %.2f m3 of %.2f" % [B[2].store.total(), B[2].store.capacity])
+	B[2].store.capacity = e.value("bucket")
+	B[2].store.clear()
+	e.hand.clear()
+	# the shovel fills whichever nearby bucket has room
+	B[0].store.amounts = PackedFloat64Array([0, 0, B[0].store.capacity, 0, 0, 0])
+	e.hand.add([0, 0, 0.3, 0, 0])
+	main.select_bucket(B[0])
+	main.tip_time = 0.0
+	var b1_before: float = B[1].store.total()
+	main._full()
+	check("a full shovel goes into the nearby bucket that has room", absf(B[1].store.total() - b1_before - 0.3) < 1e-9 and absf(B[0].store.total() - B[0].store.capacity) < 1e-9, "bucket 2 now %.2f" % B[1].store.total())
+	B[0].store.clear()
+	B[0].store.add([0, 0, 0.4, 0, 0])
+	# pick up and carry one
+	main.select_bucket(B[1])
+	var before := all_buckets()
+	main.use("bucket", true)
+	check("any bucket can be picked up", B[1].carried and not B[0].carried and main.bucket == B[1])
+	p.position = Vector3(-9, 0.5, 6)
+	await frames(30)
+	main.place_bucket(p.position + Vector3(1.0, 0.2, 0.0))
+	await frames(30)
+	check("and carried across and set down, contents and the others untouched", not B[1].carried and B[1].position.distance_to(p.position) < 3.0 and absf(B[1].store.total() - 1.0) < 1e-9 and absf(B[0].store.total() - 0.4) < 1e-9 and absf(all_buckets() - before) < 1e-9)
+	# recovery brings the selected bucket back without duplicating or losing anything
+	main.select_bucket(B[2])
+	B[2].store.add([0, 0.2, 0, 0, 0])
+	B[2].position = Vector3(20, 0.2, 20)
+	before = all_buckets()
+	p.position = Vector3(-5, 0.5, 8)
+	main.fetch_bucket()
+	check("recovery fetches the selected bucket", main.bucket == B[2] and Vector2(B[2].position.x - p.position.x, B[2].position.z - p.position.z).length() < 2.0 and absf(all_buckets() - before) < 1e-9, "%.2f m away" % B[2].position.distance_to(p.position))
+	main.fetch_bucket()
+	check("pressed again it brings the next one, still no loss or duplicate", main.bucket == B[0] and Vector2(B[0].position.x - p.position.x, B[0].position.z - p.position.z).length() < 2.0 and absf(all_buckets() - before) < 1e-9 and B[2].position.distance_to(p.position) < 3.0)
+	# save and restore each one
+	var snap := []
+	for b: Bucket in B:
+		snap.append([b.store.amounts.duplicate(), b.position])
+	var sel: int = B.find(main.bucket)
+	main.save()
+	for b: Bucket in B:
+		b.store.clear()
+		b.position = Vector3(30, 5, 30)
+	main.select_bucket(B[1])
+	main._load_state()
+	await frames(3)
+	var same := true
+	for i in 3:
+		for k in 5:
+			same = same and absf(B[i].store.amounts[k] - (snap[i][0] as PackedFloat64Array)[k]) < 1e-9
+		same = same and Vector2(B[i].position.x - (snap[i][1] as Vector3).x, B[i].position.z - (snap[i][1] as Vector3).z).length() < 0.05
+	check("each bucket saves and restores on its own (contents, place, selection)", same and B.find(main.bucket) == sel)
+	for b: Bucket in B:
+		b.store.clear()
+	# ---- direct loading on a belt with no hopper
+	var gy := ind.ground_y(-8, -6)
+	var b1 := ind.add_belt(Vector3(-11, gy + 0.55, -6), Vector3(-5, gy + 0.55, -6))
+	check("a belt stands on its own (no hopper)", ind.machines.is_empty() and b1.length > 5.9)
+	p.position = Vector3(-8.0, gy + 0.1, -4.4)
+	await frames(10)
+	e.hand.add([0, 0, 0.4, 0, 0])
+	main.aim_belt_hit = {"belt": b1, "d": 3.0}
+	main.tip_time = 0.0
+	main.tip("bt:%d" % b1.id)
+	check("shovel tips onto the belt", absf(b1.tray.total() - 0.4) < 1e-9 and e.hand.total() < 1e-9, "%.2f m3" % b1.tray.total())
+	await frames(4)
+	var first: Array = b1.packets[0] if not b1.packets.is_empty() else [-1.0]
+	check("it enters at the place it was tipped (3 m along)", not b1.packets.is_empty() and absf(float(first[0]) - 3.0) < 0.25, "parcel at %.2f m" % float(first[0]))
+	await run_for(6.0)
+	var head: float = float((b1.packets[0] as Array)[0]) if not b1.packets.is_empty() else -1.0
+	check("and rides toward the end, conserved", absf(ind.inventory() - 0.4) < 1e-9 and head > 5.8, "head at %.2f of %.2f, belt holds %.3f" % [head, b1.length, ind.inventory()])
+	ind.clear_all()
+	await frames(5)
+	b1 = ind.add_belt(Vector3(-11, gy + 0.55, -6), Vector3(-5, gy + 0.55, -6))
+	# bucket
+	main.select_bucket(B[0])
+	B[0].store.add([0, 0, 0.4, 0, 0])
+	main.use("bucket", true)
+	main.aim_belt_hit = {"belt": b1, "d": 2.0}
+	main.use("bt:%d" % b1.id, false)
+	var guard := 0
+	while main.pouring and guard < 600:
+		await get_tree().physics_frame
+		guard += 1
+	check("a carried bucket pours onto the belt", B[0].store.total() < 1e-6 and absf(ind.inventory() - 0.4) < 1e-6, "belt holds %.3f, bucket %.3f" % [ind.inventory(), B[0].store.total()])
+	main.place_bucket(p.position + Vector3(1.2, 0.2, 0.0))
+	await run_for(8.0)
+	# wheelbarrow: more than the belt can take; the rest stays in the barrow
+	e.barrow.add([0, 0, 3.5, 0, 0])
+	main.barrow.held = true
+	main.barrow.position = Vector3(-8.0, gy + 0.05, -4.6)
+	var inv0 := ind.inventory()
+	main.aim_belt_hit = {"belt": b1, "d": 3.0}
+	main.use("bt:%d" % b1.id, false)
+	await run_for(12.0)
+	main.barrow.held = false
+	var onbelt := ind.inventory() - inv0
+	check("a full belt backs up: what it cannot take stays in the barrow", onbelt > 0.3 and onbelt < 1.4 and e.barrow.total() > 2.0 and absf(onbelt + e.barrow.total() - 3.5) < 1e-6, "belt took %.2f, barrow keeps %.2f" % [onbelt, e.barrow.total()])
+	e.barrow.clear()
+	# the excavator
+	ind.clear_all()
+	await frames(5)
+	var ex := Vector3(8, 0, 8)
+	ex.y = ind.ground_y(ex.x, ex.z)
+	g.position = ex + Vector3(0, 0.05, 0)
+	g.rotation = Vector3(0, -PI * 0.5, 0)
+	g.job = 0
+	var bx := ex.x + 3.1
+	var b2 := ind.add_belt(Vector3(bx, ex.y + 1.0, ex.z - 4.0), Vector3(bx, ex.y + 1.0, ex.z + 4.0))
+	main._board(g)
+	await frames(60)
+	await arm(0.0, 0.5, -0.5, -0.6)
+	e.digger.add([0, 0, 0.5, 0, 0])
+	g.cam_yaw = g.rotation.y
+	var seen := false
+	var pit := 1.15
+	while pit > 0.14 and not seen:
+		g.cam_pitch = pit
+		await frames(3)
+		seen = g.aim_kind == "hopper" and g.aim_state == 0
+		pit -= 0.03
+	check("excavator can aim at a belt", seen, "kind %s state %d" % [g.aim_kind, g.aim_state])
+	g.request_unload()
+	await frames(4)
+	await wait_job(14.0)
+	await frames(30)
+	check("excavator unloads straight onto it", absf(ind.inventory() - 0.5) < 1e-3 and e.digger.total() < 1e-3, "belt holds %.3f, bucket %.3f" % [ind.inventory(), e.digger.total()])
+	main.leave_vehicle()
+	await frames(30)
+	ind.clear_all()
+	await frames(5)
+	# ---- curves: hopper, belt, right corner, inclined belt up into the crusher
+	var R := ind.add_machine("receiver", Vector3(-14, ind.ground_y(-14, -10), -10), 0.0)
+	var s1 := ind.add_belt(ind.out_port(R), ind.out_port(R) + Vector3(0, 0, -3.0))
+	var cn := ind.add_corner(s1.b, ind.end_dir(s1), true)
+	var C := ind.add_machine("crusher", Vector3(cn.b.x + 3.5, ind.ground_y(cn.b.x + 3.5, cn.b.z), cn.b.z), 0.0)
+	var s2 := ind.add_belt(cn.b, ind.in_port(C))
+	check("a corner joins what comes before and after it by itself", s1.dst_kind == "belt" and s1.dst_belt == cn and cn.dst_belt == s2 and cn.src_belts.has(s1) and s2.dst_kind == "crusher" and s1.src_machine == R, "%s %s" % [s1.dst_kind, s2.dst_kind])
+	var dot := ind.dir_at(cn, 0.05).dot(ind.dir_at(cn, cn.length - 0.05))
+	check("a right corner turns a quarter and leaves to the right", absf(dot) < 0.1 and cn.b.x > cn.a.x + 0.9 and absf(cn.b.z - cn.a.z) > 0.9 and ind.pos_at(cn, cn.length).distance_to(cn.b) < 1e-6, "dot %.2f, exit %.2f right" % [dot, cn.b.x - cn.a.x])
+	var lc := ind.add_corner(Vector3(0, 5, 0), Vector3(0, 0, -1), false)
+	check("a left corner leaves to the left", lc.b.x < lc.a.x - 0.9 and ind.pos_at(lc, lc.length).distance_to(lc.b) < 1e-6 and ind.pos_at(lc, 0.0).distance_to(lc.a) < 1e-6)
+	ind.remove(lc)
+	R.store.add([0, 0.2, 2.0, 0, 0])
+	var tot := stone_equivalent()
+	var worst := 0.0
+	var curve_seen := false
+	var off_path := 0.0
+	for i in 60 * 45:
+		await get_tree().physics_frame
+		for pk: Array in cn.packets:
+			curve_seen = true
+			var q := ind.pos_at(cn, float(pk[0]))
+			off_path = maxf(off_path, minf(Vector2(q.x - cn.a.x, q.z - cn.a.z).length(), 9.0))
+		if i % 20 == 0:
+			worst = maxf(worst, absf(stone_equivalent() - tot))
+		if R.store.total() < 1e-9 and s1.packets.is_empty() and cn.packets.is_empty() and s2.packets.is_empty() and not C.working and C.store.total() < 1e-9:
+			break
+	check("material rides the curve (parcels are drawn along it)", curve_seen and off_path < 2.0 and cn.multi.multimesh.visible_instance_count >= 0, "furthest %.2f m from the corner's entry" % off_path)
+	check("through the corner into the crusher, all of it", absf(C.out.amounts[Economy.AGGREGATE] - 1.9) < 1e-6 and absf(C.rejects.total() - 0.2) < 1e-6 and worst < 1e-6, "aggregate %.3f, rejects %.3f, drift %.1e" % [C.out.amounts[Economy.AGGREGATE], C.rejects.total(), worst])
+	# ---- collision
+	var q1 := ind.pos_at(s1, 1.5)
+	var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(q1 + Vector3(2.0, -0.1, 0), q1 + Vector3(-2.0, -0.1, 0), 8)
+	var hit_s: Dictionary = space.intersect_ray(ray)
+	var qc := ind.pos_at(cn, cn.length * 0.5)
+	var ray2 := PhysicsRayQueryParameters3D.create(qc + Vector3(0, 2.0, 0), qc + Vector3(0, -1.0, 0), 8)
+	var hit_c: Dictionary = space.intersect_ray(ray2)
+	check("belts and corners are solid (cheap boxes, layer 8)", not hit_s.is_empty() and not hit_c.is_empty() and hit_s["collider"] is StaticBody3D)
+	p.position = Vector3(q1.x + 1.3, ind.ground_y(q1.x, q1.z) + 0.1, q1.z)
+	await frames(10)
+	check("the player cannot walk through a belt", p.test_move(p.global_transform, Vector3(-1.4, 0, 0)))
+	# ---- save and reload: tray, parcels, corners, connections
+	R.store.add([0, 0, 1.0, 0, 0])
+	e.hand.clear()
+	var bt_tip := ind.add_belt(Vector3(-16, ind.ground_y(-16, -3) + 0.6, -3), Vector3(-10, ind.ground_y(-16, -3) + 0.6, -3))
+	var tray := ind.tray_for(bt_tip, 2.0)
+	tray.add([0, 0, 0.3, 0, 0])
+	await run_for(3.0)
+	var inv1 := ind.inventory()
+	var n_corner := 0
+	for bt: Industry.Belt in ind.belts:
+		n_corner += int(bt.kind != "straight")
+	var js := JSON.stringify(ind.to_dict())
+	ind.clear_all()
+	ind.from_dict(JSON.parse_string(js))
+	var kinds := 0
+	var tray_back := 0.0
+	var linked := 0
+	for bt: Industry.Belt in ind.belts:
+		kinds += int(bt.kind != "straight")
+		tray_back += bt.tray.total()
+		linked += int(bt.dst_kind != "")
+	check("reload: corners, connections, parcels and anything waiting to board come back", ind.belts.size() == 4 and kinds == n_corner and absf(ind.inventory() - inv1) < 1e-9 and linked >= 3, "%d belts, %d corner, inventory %.3f -> %.3f" % [ind.belts.size(), kinds, inv1, ind.inventory()])
+	var tot2 := stone_equivalent()
+	await run_for(15.0)
+	check("and it keeps working without a leak", absf(stone_equivalent() - tot2) < 1e-6)
+	ind.clear_all()

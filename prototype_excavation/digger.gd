@@ -42,6 +42,7 @@ var arm_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 
 var mouse := Vector2.ZERO   ## mouse movement waiting to be turned into swing and boom
 var cutting := false        ## the bucket is in the ground this tick
 var hopper_points: Array[Vector3] = []   ## the hoppers it may unload into (set by main.gd)
+var drop_points: Array[Vector3] = []     ## spots along conveyor belts it may unload onto (set by main.gd)
 var _hopper_pt := Vector3.INF
 var truck: Node3D           ## the bucket is kept out of this (set by main.gd)
 var dig_held := false       ## left button is down: keep digging scoop after scoop
@@ -322,6 +323,9 @@ func _hopper_under(p: Vector3) -> Vector3:
 		var r := 2.6 if is_equal_approx(h.x, Station.HOPPER_AT.x) and is_equal_approx(h.z, Station.HOPPER_AT.z) else 1.7
 		if Vector2(p.x - h.x, p.z - h.z).length() < r and p.y > h.y + 0.4:
 			return h
+	for q in drop_points:
+		if Vector2(p.x - q.x, p.z - q.z).length() < 0.9 and p.y > q.y - 0.25:
+			return q - Vector3(0, 0.6, 0)
 	return Vector3.INF
 
 func _container_point() -> Vector3:
