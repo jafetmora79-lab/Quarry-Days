@@ -34,7 +34,7 @@ var barrow: Barrow
 var dumper: Dumper
 var dumper_owned := false
 var pour_to: MaterialStore
-const TIP_REACH := 4.4       ## how near the hopper the dumper must be to tip into it
+const TIP_REACH := 5.4       ## how near the hopper the truck's middle must be to tip into it
 var pour_from: MaterialStore      ## the container being poured into the hopper
 var flyers: Array[MeshInstance3D] = []
 var next_flyer := 0
@@ -467,7 +467,7 @@ func refresh_containers() -> void:
 	barrow.refresh()
 	dumper.refresh()
 
-## The one way material moves between containers over time (bucket or barrow or dumper, into the dumper or the hopper).
+## The one way material moves between containers over time (bucket or barrow or dumper, into the dump truck or the hopper).
 func start_pour(from: MaterialStore, to: MaterialStore) -> void:
 	if from.total() < 1e-6:
 		say("It is empty")
@@ -489,36 +489,38 @@ func _pour_allowed() -> bool:
 	elif pour_from == eco.dumper:
 		return driving() and backed_up() and dumper.position.distance_to(Station.HOPPER_AT) < TIP_REACH and absf(dumper.speed) < 0.3
 	var target := Station.HOPPER_AT if pour_to == eco.hopper else dumper.position
-	return at.distance_to(target) < 3.8
+	if pour_to == eco.hopper:
+		return at.distance_to(target) < 3.8
+	return dumper.gap(at) < 1.8
 
-# ---------------------------------------------------------------- the dumper
+# ---------------------------------------------------------------- the dump truck
 
 func dumper_home() -> Vector3:
-	return Vector3(-9.0, 0.05, Site.yard_z() - 2.2)
+	return Vector3(-9.0, 0.05, Site.yard_z() - 3.2)
 
 func driving() -> bool:
 	return dumper.occupied
 
 func dumper_in_reach() -> bool:
-	return dumper_owned and not driving() and player.position.distance_to(dumper.position) < 3.2
+	return dumper_owned and not driving() and dumper.gap(player.position) < 1.8
 
 func use_dumper() -> void:
 	if not dumper_owned:
 		var price: int = Dumper.SPEC["price"]
 		if eco.money + 1e-9 < price:
-			say("The dumper costs $%d" % price)
+			say("The dump truck costs $%d" % price)
 			return
 		eco.money -= price
 		dumper_owned = true
 		_play("sell", 1.0, true)
-		say("The dumper is yours: E to climb aboard", 3.0)
+		say("The dump truck is yours: E to climb aboard", 3.0)
 		return
 	if bucket.carried or barrow.held:
 		say("Put that down first")
 		return
 	planner.cancel()
 	pouring = false
-	dumper.board()
+	dumper.board(player.cam.global_transform)
 	player.frozen = true
 	player.driving = true
 	player.visible = false
@@ -527,11 +529,11 @@ func use_dumper() -> void:
 
 ## Steps out beside the cab, wherever there is room.
 func leave_dumper() -> void:
-	if not driving():
+	if not driving() or dumper.boarding():
 		return
 	var b := dumper.global_basis
 	var found := dumper.position + Vector3.UP * 2.0
-	for off: Vector3 in [-b.x * 1.3, b.x * 1.3, b.z * 2.4, -b.z * 2.4]:
+	for off: Vector3 in [-b.x * 1.9, b.x * 1.9, b.z * 3.2, -b.z * 3.2]:
 		var at := dumper.position + off + Vector3.UP * 0.6
 		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.6, at + Vector3.DOWN * 3.0, 1)
 		var ground := get_world_3d().direct_space_state.intersect_ray(down)
@@ -542,7 +544,6 @@ func leave_dumper() -> void:
 		if not player.test_move(Transform3D(Basis(), spot), Vector3.UP * 0.02):
 			found = spot
 			break
-	dumper.leave()
 	pouring = false
 	player.position = found
 	player.velocity = Vector3.ZERO
@@ -552,7 +553,7 @@ func leave_dumper() -> void:
 	player.driving = false
 	player.frozen = bench != null
 	player.visible = true
-	player.cam.make_current()
+	dumper.leave(player.cam)
 
 ## The bed tips backwards, so the hopper has to be behind it.
 func backed_up() -> bool:
@@ -864,7 +865,7 @@ func aimed() -> String:
 	if not barrow.held:
 		things["barrow"] = [barrow.position + Vector3(0, 0.45, 0), 0.55, 2.8]
 	if not driving():
-		things["dumper"] = [dumper.position + Vector3(0, 0.9, 0), 1.3, 3.0]
+		things["dumper"] = [dumper.position + Vector3(0, 1.4, 0), 2.1, 4.5]
 	things["hopper"] = [Station.HOPPER_AT + Vector3(0, 0.95, 0), 0.8, 4.0]
 	for key in station.posts:
 		things["up:" + key] = [station.posts[key]["at"], 0.5, 3.4]     # (prefixed: "bucket" is also an upgrade)
@@ -897,10 +898,10 @@ func use(target: String, with_e: bool) -> void:
 			release_barrow()
 		elif barrow.position.distance_to(Station.HOPPER_AT) <= 3.4:
 			start_pour(eco.barrow, eco.hopper)
-		elif dumper_owned and barrow.position.distance_to(dumper.position) <= 3.0:
+		elif dumper_owned and dumper.gap(barrow.position) <= 1.6:
 			start_pour(eco.barrow, eco.dumper)
 		else:
-			say("Push it to the Cash Hopper or the dumper to tip it out")
+			say("Push it to the Cash Hopper or the dump truck to tip it out")
 	elif target.begins_with("up:"):
 		_buy(target.substr(3))
 	elif target == "dumper":
@@ -1040,7 +1041,7 @@ func _process(delta: float) -> void:
 		hud.text = "Preparing the ground..."
 		return
 	station.refresh(eco, pending_sale, delta)
-	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nBarrow  %s\nDumper  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
+	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nBarrow  %s\nTruck  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
 		" (carried)" if bucket.carried else "", _fill(eco.bucket), _fill(eco.barrow), _fill(eco.dumper), _fill(eco.hopper)]
 	var head: String = Equipment.NAMES[current]
 	var keys := "[LMB] dig   [RMB] tip shovel"
@@ -1056,17 +1057,17 @@ func _process(delta: float) -> void:
 		keys = "[LMB] stake   [RMB] remove   [V] type   [Z X] height   [T] set up level\n" + survey_text()
 	else:
 		head += "   size %.2f m   strength %d%%" % [tools[current].radius, roundi(tools[current].strength * 100.0)]
-	hud.text = "%s   %d fps   planned levels %s [G]\n\n%s\n[1] shovel [2] pickaxe [3] rake [4] survey   [E] bucket, upgrades   [B] fetch bucket   [N] wheelbarrow / [K] dumper to yard\n[ and ] size  - and = strength (testing)   F5 save   R new game (twice)   Esc frees the mouse" % [
+	hud.text = "%s   %d fps   planned levels %s [G]\n\n%s\n[1] shovel [2] pickaxe [3] rake [4] survey   [E] bucket, upgrades   [B] fetch bucket   [N] wheelbarrow / [K] truck to yard\n[ and ] size  - and = strength (testing)   F5 save   R new game (twice)   Esc frees the mouse" % [
 		head, Engine.get_frames_per_second(), "protected" if planner.assist else "ignored", keys]
 	var aim := aimed()
 	var text := ""
 	if driving():
-		hud.text = "Dumper   %.0f km/h   %d fps\n\n[W S] drive / reverse   [A D] steer   [Space] brake   [Tab] view   [E] get out\n[LMB] tip into the hopper   [K] send back to the yard (debug)   F5 save" % [absf(dumper.speed) * 3.6, Engine.get_frames_per_second()]
+		hud.text = "Dump Truck   %.0f km/h   %d fps\n\n[W S] drive / reverse   [A D] steer   [Space] brake   [Tab] view   [E] get out\n[LMB] tip into the hopper   [K] send back to the yard (debug)   F5 save" % [absf(dumper.speed) * 3.6, Engine.get_frames_per_second()]
 		if dumper.position.distance_to(Station.HOPPER_AT) < TIP_REACH:
 			text = "stop and click to tip" if backed_up() else "back up to the hopper to tip"
 	elif aim == "dumper":
 		var price: int = Dumper.SPEC["price"]
-		text = ("E  take the dumper (free while testing)" if price == 0 else "E  buy the dumper  $%d" % price) if not dumper_owned else "E  climb aboard" + ("      click  load it" if bucket.carried or eco.hand.total() > 1e-6 else "")
+		text = ("E  take the dump truck (free while testing)" if price == 0 else "E  buy the dump truck  $%d" % price) if not dumper_owned else "E  climb aboard" + ("      click  load it" if bucket.carried or eco.hand.total() > 1e-6 else "")
 	elif barrow.held:
 		text = "click  tip into the hopper      E  let go" if barrow.position.distance_to(Station.HOPPER_AT) < 3.4 else "E  let go      hold Space  lift"
 	elif aim == "barrow":
@@ -1121,10 +1122,10 @@ func _unhandled_input(e: InputEvent) -> void:
 	if driving():
 		match e.physical_keycode:
 			KEY_E: use("", true)
-			KEY_TAB: dumper.chase = not dumper.chase
+			KEY_TAB: dumper.set_view(not dumper.cab_view)
 			KEY_K:
 				dumper_to_yard()
-				say("Dumper sent back to the yard")
+				say("Dump truck sent back to the yard")
 			KEY_F5:
 				save()
 				say("Saved")
@@ -1140,7 +1141,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_K:
 			if ready_to_play:
 				dumper_to_yard()
-				say("Dumper sent back to the yard")
+				say("Dump truck sent back to the yard")
 		KEY_N:
 			if ready_to_play:
 				barrow_to_yard()
@@ -1172,11 +1173,11 @@ func select(i: int) -> void:
 	if planner:
 		planner.cancel()
 
-## Saved aboard, the player wakes beside the dumper.
+## Saved aboard, the player wakes beside the dump truck.
 func _foot_position() -> Array:
 	var p := player.position
 	if driving():
-		p = dumper.position - dumper.global_basis.x * 1.4 + Vector3.UP * 0.5
+		p = dumper.position - dumper.global_basis.x * 1.9 + Vector3.UP * 0.5
 	return [p.x, p.y, p.z]
 
 func save() -> Object:

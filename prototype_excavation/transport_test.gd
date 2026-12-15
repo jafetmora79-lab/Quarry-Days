@@ -265,7 +265,7 @@ func motor() -> void:
 	var p: CharacterBody3D = main.player
 	p.frozen = false
 	await frames(30)
-	p.position = d.position + Vector3(-2.0, 0.1, 0)
+	p.position = d.position + Vector3(-2.3, 0.1, 0)
 	main.use("dumper", true)
 	check("first E takes ownership (price %d)" % Dumper.SPEC["price"], main.dumper_owned and not d.occupied)
 
@@ -282,7 +282,7 @@ func motor() -> void:
 		await get_tree().physics_frame
 	main.bucket.carried = false
 	check("bucket loads it", absf(e.dumper.total() - 1.9) < 1e-6, "%.2f" % e.dumper.total())
-	main.barrow.position = d.position + Vector3(0, 0.05, 2.6)
+	main.barrow.position = d.position + Vector3(0, 0.05, 3.3)
 	main.barrow.held = true
 	main.start_pour(e.barrow, e.dumper)
 	for i in 90:
@@ -294,7 +294,14 @@ func motor() -> void:
 	main.use("dumper", true)
 	check("boards", d.occupied and get_viewport().get_camera_3d() == d.cam)
 	await park(Vector3(-9, 0.05, 16), 0.0)
-	await shot("cab")
+	await frames(30)
+	await shot("chase")
+	check("chase camera behind the full-size truck", d.cam.global_position.z - d.position.z > 6.0 and d.cam.global_position.y > 3.0)
+	d.set_view(true)
+	await frames(5)
+	var eye := d.cam.global_position - d.position
+	check("cab view from the driver's eyes", absf(eye.y - 1.78) < 0.12 and absf(eye.x + 0.46) < 0.1, str(eye.snappedf(0.01)))
+	d.set_view(false)
 	var from := d.position
 	await drive_to(Vector3(-9, 0, 6), 6.0)
 	check("drives forward", from.z - d.position.z > 8.0 and absf(d.speed) < 0.1, str(d.position.snappedf(0.01)))
@@ -307,9 +314,9 @@ func motor() -> void:
 	await frames(30)
 	key(KEY_SPACE, false)
 	check("brakes", absf(d.speed) < 0.05)
-	d.chase = true
-	await shot("chase")
-	d.chase = false
+	d.set_view(true)
+	await shot("cab")
+	d.set_view(false)
 
 	# rough ground: shallow shovel dabs all over its path
 	for i in 40:
@@ -363,15 +370,15 @@ func motor() -> void:
 
 	await park(Vector3(-9, 0.05, 16), 0.0)
 	main.use("", true)
-	await frames(30)
-	check("gets out beside it", not d.occupied and p.position.distance_to(d.position) < 3.0 and p.is_on_floor() and get_viewport().get_camera_3d() == p.cam)
-	p.position = d.position + Vector3(-2.0, 0.1, 0)
+	await frames(60)
+	check("gets out beside it", not d.occupied and d.gap(p.position) < 1.8 and p.is_on_floor() and get_viewport().get_camera_3d() == p.cam)
+	p.position = d.position + Vector3(-2.3, 0.1, 0)
 	main.use("dumper", true)
-	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 3.4), PI)
+	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 4.4), PI)
 	main.use("", false)
 	await frames(10)
 	check("no tipping nose-first", not main.pouring and e.dumper.total() > 3.8)
-	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 3.4), 0.0)
+	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 4.4), 0.0)
 	var money := e.money
 	main.use("", false)
 	await frames(50)
@@ -406,7 +413,10 @@ func drive_cost() -> void:
 	var total := 0.0
 	var worst := 0.0
 	var last := Time.get_ticks_usec()
-	for i in 300:
+	var count := 0
+	var began := Time.get_ticks_usec()
+	while Time.get_ticks_usec() - began < 5000000:
+		count += 1
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
 		total += (now - last) / 1000.0
@@ -414,4 +424,4 @@ func drive_cost() -> void:
 		last = now
 	key(KEY_W, false)
 	key(KEY_A, false)
-	check("frame cost while driving", total / 300.0 < 10.0, "avg %.2f ms, worst %.2f ms" % [total / 300.0, worst])
+	check("frame cost while driving", total / count < 10.0, "avg %.2f ms, worst %.2f ms" % [total / count, worst])
