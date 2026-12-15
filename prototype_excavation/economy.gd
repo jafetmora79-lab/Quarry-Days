@@ -23,6 +23,7 @@ var hopper := MaterialStore.new(HOPPER_CAPACITY)
 var sold := MaterialStore.new(1.0e12)
 var barrow := MaterialStore.new(BARROW_CAPACITY)
 var dumper := MaterialStore.new(Dumper.SPEC["capacity"])
+var digger := MaterialStore.new(Digger.SPEC["capacity"])
 
 func _init() -> void:
 	apply()
@@ -59,7 +60,7 @@ func sell(dt: float) -> float:
 
 func to_dict() -> Dictionary:
 	return {"money": money, "levels": levels, "hand": Array(hand.amounts), "bucket": Array(bucket.amounts),
-		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts), "barrow": Array(barrow.amounts), "dumper": Array(dumper.amounts)}
+		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts), "barrow": Array(barrow.amounts), "dumper": Array(dumper.amounts), "digger": Array(digger.amounts)}
 
 func from_dict(d: Dictionary) -> void:
 	for k in ["hand", "bucket", "hopper", "sold"]:
@@ -74,6 +75,8 @@ func from_dict(d: Dictionary) -> void:
 	sold.amounts = PackedFloat64Array(d["sold"])
 	if d.has("dumper"):
 		dumper.amounts = PackedFloat64Array(d["dumper"])
+	if d.has("digger"):
+		digger.amounts = PackedFloat64Array(d["digger"])
 	if d.has("barrow"):
 		barrow.amounts = PackedFloat64Array(d["barrow"])
 	apply()

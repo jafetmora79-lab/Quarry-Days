@@ -22,10 +22,12 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args():
+	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args():
 		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
-		if "--motor" in OS.get_cmdline_user_args():
+		if "--dig" in OS.get_cmdline_user_args():
+			await dig_test()
+		elif "--motor" in OS.get_cmdline_user_args():
 			await motor()
 		elif "--lift" in OS.get_cmdline_user_args():
 			await lift()
@@ -65,7 +67,7 @@ func key(code: Key, down: bool) -> void:
 
 func held() -> float:
 	var e: Economy = main.eco
-	return e.hand.total() + e.bucket.total() + e.barrow.total() + e.dumper.total() + e.hopper.total() + e.sold.total()
+	return e.hand.total() + e.bucket.total() + e.barrow.total() + e.dumper.total() + e.digger.total() + e.hopper.total() + e.sold.total()
 
 ## Holds W toward `to` with the real controls.
 func push_to(to: Vector3, secs: float) -> void:
@@ -441,7 +443,7 @@ func uneven_exits() -> void:
 		await park(spot[0], spot[1])
 		await frames(15)      # the boarding move has to finish before climbing out
 		var before := d.position
-		main.leave_dumper()
+		main.leave_vehicle()
 		await frames(75)
 		var ok: bool = not d.occupied and d.position.distance_to(before) < 0.25 and p.is_on_floor() and d.gap(p.position) > 0.2
 		if not ok:
@@ -450,3 +452,204 @@ func uneven_exits() -> void:
 	p.position = d.position + Vector3(-2.3, 1.0, 0)
 	main.use_dumper()
 	await frames(60)
+
+## Holds a key for `secs`.
+func hold(code: Key, secs: float) -> void:
+	key(code, true)
+	await frames(int(secs * 60))
+	key(code, false)
+
+## Sets the arm directly and lets it settle (the test's stand-in for working the joints into position).
+func arm(swing: float, boom: float, stick: float, att: float) -> void:
+	var g: Digger = main.digger
+	g.swing = swing
+	g.boom = boom
+	g.stick = stick
+	g.att = att
+	g._pose()
+	await frames(5)
+
+## Lowers the open bucket into the ground, scoops with the stick and the curl, and lifts: real key input throughout.
+func scoop_once() -> void:
+	var g: Digger = main.digger
+	await arm(g.swing, 0.3, 0.1, 0.2)
+	await hold(KEY_DOWN, 1.3)
+	key(KEY_Z, true)
+	await frames(40)
+	key(KEY_C, true)
+	await frames(50)
+	key(KEY_Z, false)
+	key(KEY_C, false)
+	await hold(KEY_UP, 1.4)
+
+func dig_test() -> void:
+	var g: Digger = main.digger
+	var e: Economy = main.eco
+	var p: CharacterBody3D = main.player
+	p.frozen = false
+	await frames(30)
+	p.position = g.position + Vector3(-2.0, 0.1, 0)
+	main.use("digger", true)
+	check("first E takes the excavator", main.digger_owned and not g.occupied)
+	main.use("digger", true)
+	await frames(60)
+	check("boards", g.occupied and get_viewport().get_camera_3d() == g.cam)
+
+	await park(Vector3(-9, 0.05, 16), 0.0)   # the truck stands aside while the excavator is tried
+	main.dumper.position = Vector3(12, 0.05, 16)
+	g.position = Vector3(-11, 0.05, 6)
+	g.rotation = Vector3.ZERO
+	await frames(40)
+	var from := g.position
+	await hold(KEY_W, 1.5)
+	await frames(30)
+	check("tracks drive forward", from.z - g.position.z > 3.0, str(g.position.snappedf(0.01)))
+	from = g.position
+	await hold(KEY_S, 1.2)
+	await frames(30)
+	check("reverses", g.position.z - from.z > 1.5)
+	var yaw := g.rotation.y
+	from = g.position
+	await hold(KEY_D, 1.0)
+	await frames(20)
+	check("turns on the spot", absf(angle_difference(yaw, g.rotation.y)) > 0.8 and g.position.distance_to(from) < 0.4, "%.2f rad" % angle_difference(yaw, g.rotation.y))
+
+	g.rotation.y = 0.0
+	await arm(0.0, 0.5, -0.2, -0.6)
+	var t0 := g.tip_point()
+	await hold(KEY_LEFT, 0.6)
+	check("upper body swings, tracks stay", g.swing > 0.4 and absf(g.rotation.y) < 0.01 and g.tip_point().distance_to(t0) > 1.0)
+	await arm(0.0, 0.3, -0.2, -0.6)
+	var pose := [g.boom, g.stick, g.att]
+	await hold(KEY_UP, 0.4)
+	check("boom alone", g.boom > pose[0] + 0.2 and g.stick == pose[1] and g.att == pose[2])
+	await hold(KEY_X, 0.3)
+	check("stick alone", g.stick > pose[1] + 0.2 and g.att == pose[2])
+	await hold(KEY_V, 0.3)
+	check("bucket alone", g.att > pose[2] + 0.3)
+
+	# empty air
+	var had := e.digger.total()
+	await arm(0.0, 0.8, 0.0, -0.4)
+	await hold(KEY_C, 0.5)
+	await hold(KEY_LEFT, 0.5)
+	await hold(KEY_RIGHT, 0.5)
+	check("nothing from empty air", e.digger.total() == had and not g.cutting)
+
+	# real digging
+	await arm(0.0, 0.6, 0.0, 0.2)
+	var made := held()
+	g.removed_total = 0.0
+	g.bite_ms.clear()
+	await scoop_once()
+	check("a scoop removes ground into the bucket", e.digger.total() > 0.15, "%.2f m3, lip reached %.2f m" % [e.digger.total(), g.tip_point().y])
+	check("bucket holds exactly what left the ground", absf((held() - made) - g.removed_total) < 1e-6 and absf(e.digger.total() - had - g.removed_total) < 1e-6)
+	await shot("scoop")
+	for i in 14:
+		if e.digger.space() < 0.001:
+			break
+		await arm(-0.6 + 0.2 * (i % 7), 0.6, 0.0, 0.2)
+		await scoop_once()
+	check("fills to capacity and no further", absf(e.digger.total() - e.digger.capacity) < 1e-3 and e.digger.total() <= e.digger.capacity + 1e-9, "%.3f" % e.digger.total())
+	var taken := g.removed_total
+	await arm(0.9, 0.6, 0.0, 0.2)
+	await scoop_once()
+	check("a full bucket takes nothing more", g.removed_total == taken)
+	var worst := 0.0
+	var total := 0.0
+	for ms: float in g.bite_ms:
+		worst = maxf(worst, ms)
+		total += ms
+	var avg := total / maxf(g.bite_ms.size(), 1)
+	check("cost of a bite", avg < 6.0 and worst < 16.0, "avg %.2f ms, worst %.2f ms over %d bites" % [avg, worst, g.bite_ms.size()])
+	var load := e.digger.total()
+	await hold(KEY_LEFT, 0.8)
+	await hold(KEY_UP, 0.5)
+	check("load kept while swinging and lifting", e.digger.total() == load)
+
+	# dumping: open with nothing underneath, then over the truck
+	await arm(0.0, 0.8, -0.2, -0.6)
+	await hold(KEY_V, 0.9)
+	check("open over open ground keeps the load", e.digger.total() == load)
+	await arm(0.0, 0.85, -0.2, -0.6)
+	var lip := g.tip_point()
+	var d: Dumper = main.dumper
+	main.dumper_owned = true
+	d.position = Vector3(lip.x - 0.9, 0.05, lip.z)      # bed centre under the lip, truck across the excavator's front
+	d.rotation = Vector3(0, PI * 0.5, 0)
+	await frames(30)
+	e.dumper.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	e.dumper.add([e.dumper.capacity - 1.0, 0, 0, 0, 0])
+	var before := held()
+	await arm(0.0, 0.85, -0.2, -0.6)
+	await hold(KEY_V, 2.0)
+	check("tips into the truck up to its room", absf(e.dumper.total() - e.dumper.capacity) < 1e-3 and absf(e.digger.total() - (load - 1.0)) < 1e-3, "truck %.2f, bucket %.2f" % [e.dumper.total(), e.digger.total()])
+	await shot("loading")
+	e.dumper.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	before = held()
+	await frames(90)
+	check("the rest follows into an emptied truck", e.digger.total() < 1e-3 and absf(e.dumper.total() - (load - 1.0)) < 1e-3)
+	check("material conserved", absf(held() - before) < 1e-6)
+
+	# reach, planned levels, the hopper, frame time
+	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	g.position = Vector3(-14, 0.05, -10)
+	g.rotation = Vector3.ZERO
+	await frames(30)
+	await arm(0.0, Digger.BOOM_MIN, 0.1, -0.2)
+	check("reaches well below its tracks", g.tip_point().y < -0.9, "lip %.2f m" % g.tip_point().y)
+	var pl: Planner = main.planner
+	pl.mode = Planner.PLATFORM
+	pl.place_stake(Vector3(-17, 0, -18))
+	pl.place_stake(Vector3(-9, 0, -8))
+	g.removed_total = 0.0
+	await arm(0.0, 0.6, 0.0, 0.2)
+	await scoop_once()
+	check("planned level is left alone", g.removed_total < 0.02, "%.3f m3" % g.removed_total)
+	pl.plans.clear()
+	g.position = Vector3(2, 0.05, -10)
+	await frames(30)
+	await arm(0.0, 0.6, 0.0, 0.2)
+	var frame_total := 0.0
+	var frame_worst := 0.0
+	var count := 0
+	var last := Time.get_ticks_usec()
+	key(KEY_DOWN, true)
+	key(KEY_Z, true)
+	var began := Time.get_ticks_usec()
+	while Time.get_ticks_usec() - began < 2000000:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		frame_total += (now - last) / 1000.0
+		frame_worst = maxf(frame_worst, (now - last) / 1000.0)
+		last = now
+		count += 1
+	key(KEY_DOWN, false)
+	key(KEY_Z, false)
+	check("frame time while digging", frame_total / count < 12.0 and frame_worst < 33.0, "avg %.2f ms, worst %.2f ms" % [frame_total / count, frame_worst])
+	await arm(0.0, 0.85, 0.3, -0.6)
+	e.digger.amounts = PackedFloat64Array([1, 0, 0, 0, 0])
+	var reach := g.tip_point() - g.position
+	g.position = Vector3(Station.HOPPER_AT.x - reach.x, 0.05, Station.HOPPER_AT.z - reach.z)
+	await frames(20)
+	var sold := e.hopper.total() + e.sold.total()
+	await hold(KEY_V, 1.5)
+	await frames(30)
+	check("tips into the hopper", e.digger.total() < 1e-3 and absf(e.hopper.total() + e.sold.total() - sold - 1.0) < 1e-3, "bucket %.2f, lip %.2f" % [e.digger.total(), g.tip_point().y])
+
+	# getting out, saving
+	await arm(0.0, 0.5, -0.5, -0.6)
+	var at := g.position
+	main.use("", true)
+	await frames(60)
+	check("gets out beside it", not g.occupied and g.gap(p.position) < 3.0 and g.gap(p.position) > 0.2 and p.is_on_floor() and g.position.distance_to(at) < 0.25)
+	e.digger.add([0.7, 0.3, 0, 0, 0])
+	main.save()
+	at = g.position
+	g.position = Vector3.ZERO
+	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	main.digger_owned = false
+	main._load_state()
+	check("ownership, position and load reload", main.digger_owned and g.position.distance_to(at) < 0.1 and absf(e.digger.total() - 1.0) < 1e-9)
+	await frames(30)
+	await shot("parked")

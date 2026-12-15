@@ -40,8 +40,8 @@ var _engine_on := false
 
 func _init(s: MaterialStore) -> void:
 	store = s
-	collision_layer = 16
-	collision_mask = 1 | 8
+	collision_layer = 16 | 64
+	collision_mask = 1 | 8 | 64
 	floor_max_angle = deg_to_rad(50.0)
 	floor_snap_length = 0.45
 	floor_constant_speed = true
@@ -90,6 +90,11 @@ func _ready() -> void:
 	var at := rig.model.find_child("Marker_BedLoad", true, false) as Node3D
 	pile = Pile.new(0.85, 0.45)
 	at.add_child(pile)
+
+## Is this point above the open bed (behind the cab)?
+func over_bed(at: Vector3) -> bool:
+	var p := global_transform.affine_inverse() * at
+	return absf(p.x) < 1.15 and p.z > -0.75 and p.z < 2.4 and p.y > 1.1
 
 ## How far a point is from the truck's footprint.
 func gap(at: Vector3) -> float:
