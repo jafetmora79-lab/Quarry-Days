@@ -28,7 +28,8 @@ func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float, limit := INF
 	var floors := {}     # one height per column
 	var far_sq := pow(digger.reach_radius() + 2.5 * VOXEL, 2.0)
 	var res := {"removed": removed, "total": 0.0, "blocked": -1, "capped": false, "ready": true}
-	var reach := digger.radius * 1.6 + 3.0 * VOXEL
+	# only as big as the shape can reach: the copy, the loop, the write back and the re-meshing all grow with this box
+	var reach := minf(digger.radius * 1.6, digger.reach_radius()) + 3.0 * VOXEL
 	var lo := Vector3i(((center - Vector3.ONE * reach) / VOXEL).floor())
 	var hi := Vector3i(((center + Vector3.ONE * reach) / VOXEL).ceil())
 	var size := hi - lo + Vector3i.ONE
@@ -43,10 +44,15 @@ func dig(digger: DigTool, center: Vector3, basis: Basis, dt: float, limit := INF
 	var planned := 0.0
 	for z in size.z:
 		for y in size.y:
-			for x in size.x:
+			# only the stretch of this row that lies inside the brush's reach
+			var rest := far_sq - pow((lo.y + y) * VOXEL - center.y, 2.0) - pow((lo.z + z) * VOXEL - center.z, 2.0)
+			if rest <= 0.0:
+				continue
+			var span := sqrt(rest)
+			var from := maxi(0, ceili((center.x - span) / VOXEL) - lo.x)
+			var to := mini(size.x, floori((center.x + span) / VOXEL) - lo.x + 1)
+			for x in range(from, to):
 				var p := Vector3(lo.x + x, lo.y + y, lo.z + z) * VOXEL
-				if (p - center).length_squared() > far_sq:     # (cheap: skips the corners of the box before the shape is asked)
-					continue
 				var d := digger.distance(p - center, basis) / VOXEL
 				if d > 2.5:
 					continue

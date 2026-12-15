@@ -30,6 +30,8 @@ var mined := PackedFloat64Array([0, 0, 0, 0, 0])
 var eco := Economy.new()
 var station: Station
 var bucket: Bucket
+var barrow: Barrow
+var pour_from: MaterialStore      ## the container being poured into the hopper
 var flyers: Array[MeshInstance3D] = []
 var next_flyer := 0
 var tip_time := 0.0
@@ -64,7 +66,8 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	var econ := "--econ" in args
 	var eng := "--eng" in args
-	var testing := "--bench" in args or econ or eng
+	var trans := "--trans" in args
+	var testing := "--bench" in args or econ or eng or trans
 	Site.engineering = not ("--bench" in args or econ or "--test-area" in args)
 	save_db = Site.save_db()
 	save_state = Site.save_state()
@@ -82,7 +85,7 @@ func _ready() -> void:
 	player = preload("res://player.gd").new()
 	add_child(player)
 	player.position = Site.start()
-	player.collision_mask = 1 | 8
+	player.collision_mask = 1 | 8 | 16
 	player.frozen = true
 	var viewer: Node = ClassDB.instantiate("VoxelViewer")
 	viewer.view_distance = 256
@@ -97,11 +100,14 @@ func _ready() -> void:
 	bucket.position = Site.bucket_at()
 	planner = Planner.new()
 	add_child(planner)
-	_build_props()
+	barrow = Barrow.new(eco.barrow)
+	add_child(barrow)
+	barrow.position = barrow_home()
 	_load_state()
 	bucket.refresh()
+	barrow.refresh()
 	if testing:
-		bench = load("res://eng_test.gd" if eng else ("res://econ_test.gd" if econ else "res://bench.gd")).new()
+		bench = load("res://transport_test.gd" if trans else ("res://eng_test.gd" if eng else ("res://econ_test.gd" if econ else "res://bench.gd"))).new()
 		bench.main = self
 		add_child(bench)
 	else:
@@ -264,25 +270,47 @@ func _build_feedback() -> void:
 	crumbs.mesh = crumb
 	add_child(crumbs)
 
-## The wheelbarrow waits in the yard for a later phase; it carries nothing yet.
-func _build_props() -> void:
-	var barrow := Equipment.model("wheelbarrow")
-	barrow.position = Vector3(6.6, 0.02, Site.yard_z() - 0.4)
-	barrow.rotation.y = 0.7
-	for m: MeshInstance3D in barrow.find_children("*", "MeshInstance3D", true, false):
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(barrow)
-	var body := StaticBody3D.new()
-	body.collision_layer = 8
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(0.8, 0.8, 1.5)
-	shape.shape = box
-	shape.position.y = 0.4
-	body.add_child(shape)
-	body.position = barrow.position
-	body.rotation = barrow.rotation
-	add_child(body)
+func barrow_home() -> Vector3:
+	return Vector3(6.6, 0.05, Site.yard_z() - 1.6)
+
+func barrow_to_yard() -> void:
+	release_barrow()
+	barrow.velocity = Vector3.ZERO
+	barrow.position = barrow_home()
+	barrow.rotation = Vector3.ZERO
+
+func grab_barrow() -> void:
+	if bucket.carried:
+		say("Put the bucket down first")
+		return
+	if player.position.distance_to(barrow.position) > 2.6:
+		return
+	planner.cancel()
+	barrow.held = true
+	barrow.stuck_for = 0.0
+	player.add_collision_exception_with(barrow)
+	player.rotation.y = atan2(-(barrow.position.x - player.position.x), -(barrow.position.z - player.position.z))
+	barrow.rotation.y = player.rotation.y
+
+func release_barrow() -> void:
+	if not barrow.held:
+		return
+	barrow.held = false
+	barrow.tipping = false
+	if pour_from == barrow.store:
+		pouring = false
+	player.remove_collision_exception_with(barrow)
+	player.speed_scale = 1.0
+
+## Pushing: slower when loaded, no running or jumping.
+func _push_barrow(delta: float) -> void:
+	player.speed_scale = 1.0
+	if not barrow.held:
+		return
+	player.speed_scale = 0.85 - 0.3 * barrow.store.fraction()
+	if not barrow.follow(player, delta):
+		release_barrow()
+		say("The wheelbarrow is stuck (N sends it back to the yard)", 3.0)
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -346,6 +374,9 @@ func _physics_process(delta: float) -> void:
 	if player.position.y < -14.0:
 		player.position = Vector3(0, 1.0, 2.0)
 		player.velocity = Vector3.ZERO
+	if barrow.position.y < -14.0:
+		barrow_to_yard()
+	_push_barrow(delta)
 	cooldown -= delta
 	sound_wait -= delta
 	tip_time -= delta
@@ -355,8 +386,9 @@ func _physics_process(delta: float) -> void:
 	working = holding and not bucket.carried and current != Equipment.SURVEY
 	if not (working and current == Equipment.RAKE):
 		stroking = false
-	if current == Equipment.SURVEY:
+	if current == Equipment.SURVEY or barrow.held:
 		holding = false
+		working = false
 	if holding and bucket.carried:
 		if cooldown <= 0.0:
 			cooldown = 1.0
@@ -370,15 +402,13 @@ func _physics_process(delta: float) -> void:
 			strike(tools[current], at, Vector3.DOWN, maxf(tools[current].interval, delta))
 	elif holding and cooldown <= 0.0 and tip_time <= 0.0:
 		var tool := tools[current]
-		# an oversized brush costs far more per bite, so it bites less often and takes correspondingly more each time
-		var every := tool.interval * maxf(1.0, pow(tool.radius / 0.6, 2.0))
-		cooldown = every
+		cooldown = tool.interval
 		var cam: Camera3D = player.cam
 		var dir := -cam.global_basis.z
 		var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position + dir * REACH, 1)
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		if hit:
-			strike(tool, hit["position"], dir, maxf(every, delta))
+			strike(tool, hit["position"], dir, maxf(tool.interval, delta))
 
 ## The hopper sells, and a pour that was started keeps running.
 func _work(delta: float) -> void:
@@ -391,17 +421,22 @@ func _work(delta: float) -> void:
 		pending_sale = 0.0
 		sale_clock = 0.0
 	if pouring:
-		if not bucket.carried or bucket.store.total() < 1e-6 or player.position.distance_to(Station.HOPPER_AT) > 3.6:
+		var from_barrow := pour_from == barrow.store
+		var holder_ok := barrow.held if from_barrow else bucket.carried
+		var near: Vector3 = barrow.position if from_barrow else player.position
+		if not holder_ok or pour_from.total() < 1e-6 or near.distance_to(Station.HOPPER_AT) > 3.6:
 			pouring = false
 		else:
-			var moved := bucket.store.move_to(eco.hopper, Economy.POUR_RATE * delta)
+			var mat := pour_from.main_material()
+			var moved := pour_from.move_to(eco.hopper, Economy.POUR_RATE * delta)
 			pour_clock -= delta
 			if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] > 0.0 and pour_clock <= 0.0:
 				pour_clock = 0.09
-				var mat := eco.hopper.main_material()
-				fly(bucket.mouth(), station.mouth(), mat, 3)
+				fly(barrow.mouth() if from_barrow else bucket.mouth(), station.mouth(), mat, 3)
 				_play("pour_dirt" if mat == 0 or mat == 4 else "pour_rock", 1.0 + randf() * 0.1)
 			bucket.refresh()
+			barrow.refresh()
+	barrow.tipping = pouring and pour_from == barrow.store
 
 ## One bite where the player (or the test) is aiming: dig no more than the shovel can still hold, load it, and show it.
 func strike(tool: DigTool, point: Vector3, dir: Vector3, dt: float) -> Dictionary:
@@ -443,10 +478,15 @@ func strike(tool: DigTool, point: Vector3, dir: Vector3, dt: float) -> Dictionar
 func bucket_in_reach() -> bool:
 	return not bucket.carried and player.position.distance_to(bucket.position) < 2.6
 
+func barrow_in_reach() -> bool:
+	return not barrow.held and player.position.distance_to(barrow.position) < 2.4
+
 ## The shovel is full: it empties itself into a bucket standing close by, otherwise it says so.
 func _full() -> void:
 	if bucket_in_reach() and eco.bucket.space() > 0.004:
 		tip("bucket")
+	elif barrow_in_reach() and eco.barrow.space() > 0.004:
+		tip("barrow")
 	elif sound_wait <= 0.0:
 		sound_wait = 0.5
 		if bucket_in_reach():
@@ -458,7 +498,7 @@ func _full() -> void:
 func tip(where: String) -> bool:
 	if tip_time > 0.0 or eco.hand.total() < 1e-6:
 		return false
-	var to: MaterialStore = eco.bucket if where == "bucket" else eco.hopper
+	var to: MaterialStore = {"bucket": eco.bucket, "barrow": eco.barrow, "hopper": eco.hopper}[where]
 	var mat := eco.hand.main_material()
 	var moved := eco.hand.move_to(to)
 	if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] <= 0.0:
@@ -466,9 +506,10 @@ func tip(where: String) -> bool:
 		return false
 	tip_time = Economy.TIP_SECONDS
 	var from: Vector3 = player.cam.global_transform * Vector3(0.22, -0.3, -0.85)
-	fly(from, bucket.mouth() if where == "bucket" else station.mouth(), mat, 8)
+	fly(from, bucket.mouth() if where == "bucket" else (barrow.mouth() if where == "barrow" else station.mouth()), mat, 8)
 	_play("pour_dirt" if mat == 0 or mat == 4 else "pour_rock", 1.1, true)
 	bucket.refresh()
+	barrow.refresh()
 	return true
 
 ## Cosmetic lumps thrown from one container to another.
@@ -676,6 +717,8 @@ func aimed() -> String:
 	var things := {}
 	if not bucket.carried:
 		things["bucket"] = [bucket.position + Vector3(0, 0.22, 0), 0.34, 3.2]
+	if not barrow.held:
+		things["barrow"] = [barrow.position + Vector3(0, 0.45, 0), 0.55, 2.8]
 	things["hopper"] = [Station.HOPPER_AT + Vector3(0, 0.95, 0), 0.8, 4.0]
 	for key in station.posts:
 		things["up:" + key] = [station.posts[key]["at"], 0.5, 3.4]     # (prefixed: "bucket" is also an upgrade)
@@ -691,18 +734,43 @@ func aimed() -> String:
 
 ## E or left click on something.
 func use(target: String, with_e: bool) -> void:
-	if target.begins_with("up:"):
+	if barrow.held:
+		if with_e:
+			release_barrow()
+		elif eco.barrow.total() < 1e-6:
+			say("The wheelbarrow is empty")
+		elif barrow.position.distance_to(Station.HOPPER_AT) > 3.4:
+			say("Push it to the Cash Hopper to tip it out")
+		else:
+			pour_from = eco.barrow
+			pouring = true
+	elif target.begins_with("up:"):
 		_buy(target.substr(3))
+	elif target == "barrow":
+		if with_e:
+			grab_barrow()
+		elif bucket.carried:
+			var moved := eco.bucket.move_to(eco.barrow)
+			if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] > 0.0:
+				fly(bucket.mouth(), barrow.mouth(), eco.barrow.main_material(), 8)
+				_play("pour_dirt", 1.0, true)
+				bucket.refresh()
+				barrow.refresh()
+			else:
+				say("Nothing to move" if eco.bucket.total() < 1e-6 else "The wheelbarrow is full")
+		else:
+			tip("barrow")
 	elif bucket.carried:
 		if target == "hopper":
 			if eco.bucket.total() < 1e-6:
 				say("The bucket is empty")
 			else:
+				pour_from = eco.bucket
 				pouring = true
 		elif with_e:
 			place_bucket()
 	elif target == "bucket":
-		if with_e:
+		if with_e and not barrow.held:
 			bucket.carried = true
 			bucket.reparent(player.cam, false)
 			bucket.position = Vector3(-0.55, -0.66, -1.0)
@@ -791,7 +859,7 @@ func _play(kind: String, pitch: float, at_once := false) -> void:
 func _process(delta: float) -> void:
 	var tk := sin(clampf(tip_time / Economy.TIP_SECONDS, 0.0, 1.0) * PI)
 	gear.current = current
-	gear.visible = not bucket.carried
+	gear.visible = not bucket.carried and not barrow.held
 	gear.set_tiers(eco.levels["shovel"], eco.levels["speed"])
 	bucket.set_tier(eco.levels["bucket"])
 	bucket.pouring = pouring
@@ -808,8 +876,8 @@ func _process(delta: float) -> void:
 		hud.text = "Preparing the ground..."
 		return
 	station.refresh(eco, pending_sale, delta)
-	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
-		" (carried)" if bucket.carried else "", _fill(eco.bucket), _fill(eco.hopper)]
+	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nBarrow  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
+		" (carried)" if bucket.carried else "", _fill(eco.bucket), _fill(eco.barrow), _fill(eco.hopper)]
 	var head: String = Equipment.NAMES[current]
 	var keys := "[LMB] dig   [RMB] tip shovel"
 	if current == Equipment.RAKE:
@@ -824,11 +892,15 @@ func _process(delta: float) -> void:
 		keys = "[LMB] stake   [RMB] remove   [V] type   [Z X] height   [T] set up level\n" + survey_text()
 	else:
 		head += "   size %.2f m   strength %d%%" % [tools[current].radius, roundi(tools[current].strength * 100.0)]
-	hud.text = "%s   %d fps   planned levels %s [G]\n\n%s\n[1] shovel [2] pickaxe [3] rake [4] survey   [E] bucket, upgrades   [B] fetch bucket\n[ and ] size  - and = strength (testing)   F5 save   R new game (twice)   Esc frees the mouse" % [
+	hud.text = "%s   %d fps   planned levels %s [G]\n\n%s\n[1] shovel [2] pickaxe [3] rake [4] survey   [E] bucket, upgrades   [B] fetch bucket   [N] wheelbarrow to yard\n[ and ] size  - and = strength (testing)   F5 save   R new game (twice)   Esc frees the mouse" % [
 		head, Engine.get_frames_per_second(), "protected" if planner.assist else "ignored", keys]
 	var aim := aimed()
 	var text := ""
-	if aim == "bucket":
+	if barrow.held:
+		text = "click  tip into the hopper      E  let go" if barrow.position.distance_to(Station.HOPPER_AT) < 3.4 else "E  let go"
+	elif aim == "barrow":
+		text = "E  take the handles" + ("      click  pour the bucket in" if bucket.carried else ("      click  tip shovel in" if eco.hand.total() > 1e-6 else ""))
+	elif aim == "bucket":
 		text = "E  pick up" + ("      click  tip shovel in" if eco.hand.total() > 1e-6 else "")
 	elif aim == "hopper":
 		if bucket.carried:
@@ -854,7 +926,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			select(posmod(current + (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1), 4))
 		if ready_to_play and e.button_index == MOUSE_BUTTON_LEFT:
 			var on := aimed()
-			if on != "":
+			if on != "" or barrow.held:
 				use(on, false)
 			elif current == Equipment.SURVEY:
 				survey_click()
@@ -864,6 +936,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			var at := aimed()
 			if at == "hopper":
 				tip("hopper")
+			elif at == "barrow":
+				tip("barrow")
 			elif bucket_in_reach() or at == "bucket":
 				tip("bucket")
 	if not (e is InputEventKey and e.pressed and not e.echo):
@@ -875,6 +949,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_E:
 			if ready_to_play:
 				use(aimed(), true)
+		KEY_N:
+			if ready_to_play:
+				barrow_to_yard()
+				say("Wheelbarrow sent back to the yard")
 		KEY_B:
 			if ready_to_play and not bucket.carried:
 				place_bucket(player.position - player.global_basis.z * 1.0 + Vector3(0, 0.6, 0))
@@ -907,7 +985,7 @@ func save() -> Object:
 	var at: Vector3 = player.position - player.global_basis.z * 0.8 + Vector3(0, 0.5, 0) if bucket.carried else bucket.position
 	f.store_string(JSON.stringify({"mined": Array(mined), "pos": [player.position.x, player.position.y, player.position.z],
 		"yaw": player.rotation.y, "radius": [tools[0].radius, tools[1].radius], "strength": [tools[0].strength, tools[1].strength],
-		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z], "tool": current, "rake_level": rake_level, "rake_locked": rake_locked,
+		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z], "barrow_at": [barrow.position.x, barrow.position.y, barrow.position.z, barrow.rotation.y], "tool": current, "rake_level": rake_level, "rake_locked": rake_locked,
 		"survey": planner.to_dict()}, "", true, true))
 	f.close()
 	var roads := FileAccess.open(save_state.replace("state.json", "road_data.json"), FileAccess.WRITE)
@@ -928,6 +1006,9 @@ func _load_state() -> void:
 	player.rotation.y = d["yaw"]
 	while mined.size() < 5:
 		mined.append(0.0)
+	if d.has("barrow_at"):
+		barrow.position = Vector3(d["barrow_at"][0], d["barrow_at"][1] + 0.05, d["barrow_at"][2])
+		barrow.rotation.y = d["barrow_at"][3]
 	rake_level = d.get("rake_level", 0.0)
 	rake_locked = d.get("rake_locked", false)
 	select(int(d.get("tool", 0)))

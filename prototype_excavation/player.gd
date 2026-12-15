@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 var cam: Camera3D
 var frozen := false
+var speed_scale := 1.0      ## below 1 while pushing the wheelbarrow (which also stops running and jumping)
 var _lag := 0.0      ## the eye catches up after a step instead of jumping with the body
 
 func _init() -> void:
@@ -33,11 +34,13 @@ func _physics_process(delta: float) -> void:
 	var i := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length()
 	var run := 6.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 3.8
+	if speed_scale < 1.0:
+		run = 3.8 * speed_scale
 	var wish := global_basis * Vector3(i.x, 0.0, i.y) * run
 	velocity.x = wish.x
 	velocity.z = wish.z
 	velocity.y -= 14.0 * delta
-	if is_on_floor() and Input.is_physical_key_pressed(KEY_SPACE):
+	if is_on_floor() and speed_scale >= 1.0 and Input.is_physical_key_pressed(KEY_SPACE):
 		velocity.y = 5.6
 	var flat := Vector3(velocity.x, 0.0, velocity.z) * delta
 	# Step up only onto a real ledge. A ramp also stops a flat probe, but it is walkable: move_and_slide climbs it.

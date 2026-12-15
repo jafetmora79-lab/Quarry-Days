@@ -5,6 +5,7 @@ extends RefCounted
 
 const PRICES := [10.0, 20.0, 30.0, 150.0, 10.0]      ## $ per m3: dirt, gravel, bedrock, copper ore, topsoil (as dirt)
 const HOPPER_CAPACITY := 4.0                   ## m3 waiting to be sold
+const BARROW_CAPACITY := 4.0                   ## m3: one full wheelbarrow fills the hopper
 const POUR_RATE := 4.0                         ## m3/s, bucket into hopper
 const TIP_SECONDS := 0.25                      ## the shovel is busy this long while it empties
 const UPGRADES := {
@@ -20,6 +21,7 @@ var hand := MaterialStore.new(0.5)             ## what is on the shovel
 var bucket := MaterialStore.new(2.0)
 var hopper := MaterialStore.new(HOPPER_CAPACITY)
 var sold := MaterialStore.new(1.0e12)
+var barrow := MaterialStore.new(BARROW_CAPACITY)
 
 func _init() -> void:
 	apply()
@@ -56,7 +58,7 @@ func sell(dt: float) -> float:
 
 func to_dict() -> Dictionary:
 	return {"money": money, "levels": levels, "hand": Array(hand.amounts), "bucket": Array(bucket.amounts),
-		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts)}
+		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts), "barrow": Array(barrow.amounts)}
 
 func from_dict(d: Dictionary) -> void:
 	for k in ["hand", "bucket", "hopper", "sold"]:
@@ -69,4 +71,6 @@ func from_dict(d: Dictionary) -> void:
 	bucket.amounts = PackedFloat64Array(d["bucket"])
 	hopper.amounts = PackedFloat64Array(d["hopper"])
 	sold.amounts = PackedFloat64Array(d["sold"])
+	if d.has("barrow"):
+		barrow.amounts = PackedFloat64Array(d["barrow"])
 	apply()
