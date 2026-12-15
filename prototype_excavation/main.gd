@@ -36,6 +36,8 @@ var dumper_owned := false
 var digger: Digger
 var digger_owned := false
 var _spill_clock := 0.0
+var auto_dig := false     ## tests stand in for the excavator's mouse buttons with these
+var auto_tip := false
 var pour_to: MaterialStore
 const TIP_REACH := 5.4       ## how near the hopper the truck's middle must be to tip into it
 var pour_from: MaterialStore      ## the container being poured into the hopper
@@ -643,11 +645,13 @@ func _run_digger(delta: float) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var scoop := float(captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	var open := float(captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
-	# left button scoops (curls and draws the stick in); right button opens the bucket; the keys move one joint each
+	# left button digs, right button tips (digger.gd does the joint work); the keys move one joint each
+	digger.dig_held = scoop > 0.0 or auto_dig
+	digger.tip_held = open > 0.0 or auto_tip
 	digger.arm_in["swing"] = _key(KEY_LEFT) - _key(KEY_RIGHT)
 	digger.arm_in["boom"] = _key(KEY_UP) - _key(KEY_DOWN)
-	digger.arm_in["stick"] = clampf(_key(KEY_X) - _key(KEY_Z) + _key(KEY_F) - _key(KEY_R) - scoop * 0.7, -1.0, 1.0)
-	digger.arm_in["curl"] = clampf(_key(KEY_V) - _key(KEY_C) + open - scoop, -1.0, 1.0)
+	digger.arm_in["stick"] = clampf(_key(KEY_X) - _key(KEY_Z) + _key(KEY_F) - _key(KEY_R), -1.0, 1.0)
+	digger.arm_in["curl"] = clampf(_key(KEY_V) - _key(KEY_C), -1.0, 1.0)
 	player.position = digger.position
 
 ## An open bucket lets its load fall: into the truck bed or the hopper if that is what is under it, otherwise it stays put.
@@ -1178,9 +1182,11 @@ func _process(delta: float) -> void:
 	var aim := aimed()
 	var text := ""
 	if digger.occupied:
-		hud.text = "Excavator   bucket %d / %d L   %d fps\n\n[W S A D] tracks   [mouse] swing and boom   hold [LMB] scoop   hold [RMB] tip out\n[R F] stick   [C V] bucket   arrows also work the arm   [Tab] view   [E] get out   [K] to yard (debug)   F5 save" % [roundi(eco.digger.total() * 1000.0), roundi(eco.digger.capacity * 1000.0), Engine.get_frames_per_second()]
+		hud.text = "Excavator   bucket %d / %d L   %d fps\n\n[W S A D] tracks   [mouse] aim the bucket: swing and reach   hold [LMB] dig   hold [RMB] tip out\nby hand: arrows swing and boom, [R F] stick, [C V] bucket     [Tab] view   [E] get out   [K] to yard (debug)   F5 save" % [roundi(eco.digger.total() * 1000.0), roundi(eco.digger.capacity * 1000.0), Engine.get_frames_per_second()]
 		if eco.digger.space() < 0.001:
 			text = "bucket full: swing to the truck and hold the right button"
+		elif eco.digger.total() > 0.0 and dumper.over_bed(digger.tip_point()):
+			text = "over the truck: hold the right button"
 		elif digger.cutting and digger.last_blocked == Geology.BEDROCK:
 			text = "hard rock: it cuts slowly"
 	elif driving():

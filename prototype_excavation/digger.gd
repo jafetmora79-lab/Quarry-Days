@@ -34,6 +34,13 @@ var att := -0.6
 var arm_in := {"swing": 0.0, "boom": 0.0, "stick": 0.0, "curl": 0.0}   ## -1..1 per joint, from the keys and buttons
 var mouse := Vector2.ZERO   ## mouse movement waiting to be turned into swing and boom
 var cutting := false        ## the bucket is in the ground this tick
+var dig_held := false       ## left button: lower in, drag, curl, lift, by itself
+var tip_held := false       ## right button: raise clear and open
+var _stroke := 0            ## 0 none, 1 going in, 2 dragging, 3 coming back up
+var _stroke_time := 0.0
+var _home := Vector2.ZERO   ## where the wrist was when the dig began (reach, height)
+var _rearm := true          ## the button has been let go since the last dig
+var _closing := false
 var removed_total := 0.0
 var bite_ms: Array = []     ## what each bite cost, for the performance check
 var last_blocked := -1
@@ -134,6 +141,9 @@ func leave(to: Camera3D) -> void:
 	braking = true
 	for k in arm_in:
 		arm_in[k] = 0.0
+	dig_held = false
+	tip_held = false
+	_stroke = 0
 	_from = cam.global_transform
 	_out = to
 	_blend = 0.0
@@ -144,7 +154,7 @@ func set_view(cab: bool) -> void:
 	cab_view = cab
 	look = Vector2(0.0, 0.0 if cab else -0.38)
 
-## The mouse works the arm: sideways swings the upper body, forward and back lowers and raises the boom.
+## The mouse aims the bucket: sideways swings the upper body, forward reaches out, back draws in.
 func turn_head(by: Vector2) -> void:
 	mouse += by
 
@@ -191,47 +201,134 @@ func _in_chassis(at: Vector3) -> bool:
 	return absf(p.x) < HALF.x + 0.15 and absf(p.z) < HALF.z + 0.15 and p.y < 2.6
 
 func _bucket_centre() -> Vector3:
-	return rig.bucket.global_transform * (_tip_local * 0.6)
+	return rig.bucket.global_transform * (_tip_local * 0.75)
+
+## The stick's end pin in the arm's own plane: x = reach forward, y = height.
+func _wrist() -> Vector2:
+	return ExcavatorKin.fk(boom, stick, 0.0)["W"]
+
+## Moves that pin by `by`, working boom and stick together, as far as their limits allow.
+func _move_wrist(by: Vector2) -> void:
+	var f := ExcavatorKin.fk(boom, stick, 0.0)
+	var w: Vector2 = f["W"]
+	var a := (w - ExcavatorKin.P0).orthogonal() * -1.0        # how the pin moves per radian of boom
+	var b := (w - (f["E"] as Vector2)).orthogonal() * -1.0    # ... and of stick
+	# damped least squares: stays calm when the arm is nearly straight
+	var m00 := a.x * a.x + b.x * b.x + 0.05
+	var m01 := a.x * a.y + b.x * b.y
+	var m11 := a.y * a.y + b.y * b.y + 0.05
+	var det := m00 * m11 - m01 * m01
+	var q := Vector2(m11 * by.x - m01 * by.y, m00 * by.y - m01 * by.x) / det
+	boom = clampf(boom + a.dot(q), BOOM_MIN, BOOM_MAX)
+	stick = clampf(stick + b.dot(q), STICK_LIM.x, STICK_LIM.y)
+
+func _toward(goal: Vector2, pace: float, delta: float) -> void:
+	_move_wrist((goal - _wrist()).limit_length(pace * delta))
+
+## The one-button dig, and the tidy-up after tipping. Every movement is the arm's own, so the bucket cuts what it passes through.
+func _auto(delta: float, slow: float) -> void:
+	var tip := tip_point()
+	var high := global_position.y + 1.7
+	if tip_held:
+		_stroke = 0
+		_closing = true
+		if tip.y < high:
+			_move_wrist(Vector2(0.0, 1.6 * delta))
+		else:
+			att = move_toward(att, ATT_LIM.y, float(SPEC["curl_speed"]) * delta)
+		return
+	if _closing:
+		att = move_toward(att, -0.6, float(SPEC["curl_speed"]) * delta)
+		_closing = att > -0.6
+	if not dig_held:
+		_rearm = true
+	elif _stroke == 0 and _rearm:
+		_stroke = 1
+		_stroke_time = 0.0
+		_rearm = false
+		_closing = false
+		_home = Vector2(_wrist().x, maxf(_wrist().y, 2.2))
+	if _stroke == 0:
+		return
+	_stroke_time += delta
+	if (_stroke < 3 and not dig_held) or (_stroke == 2 and (att <= -1.15 or _wrist().x < 2.1 or store.space() < 0.001 or _stroke_time > 3.0)):
+		_stroke = 3
+		_stroke_time = 0.0
+	var ground := _ground(tip)
+	var depth := (global_position.y if is_nan(ground) else ground) - tip.y
+	match _stroke:
+		1:
+			att = move_toward(att, 0.1, float(SPEC["curl_speed"]) * delta)     # teeth down, not open far enough to spill
+			_move_wrist(Vector2(0.0, -1.5 * delta * slow))
+			if depth > 0.4 or _stroke_time > 2.5:
+				_stroke = 2
+				_stroke_time = 0.0
+		2:
+			att = move_toward(att, -1.2, 1.0 * delta * slow)
+			_move_wrist(Vector2(-1.2 * delta * slow, -0.2 * delta if depth < 0.4 else 0.2 * delta))
+		3:
+			att = move_toward(att, -1.1, float(SPEC["curl_speed"]) * delta)
+			# straight up out of the hole first, then back to where the dig began
+			if depth > -0.5:
+				_move_wrist(Vector2(0.0, 2.2 * delta))
+			else:
+				_toward(_home, 2.2, delta)
+			if _wrist().distance_to(_home) < 0.12 or _stroke_time > 2.5:
+				_stroke = 0
 
 func _work_arm(delta: float) -> void:
 	var was := Vector4(swing, boom, stick, att)
 	var slow: float = SPEC["dig_slow"] if cutting else 1.0
-	swing = wrapf(swing + clampf(float(arm_in["swing"]) * float(SPEC["swing_speed"]) * delta + mouse.x * -0.004, -0.05, 0.05) * slow, -PI, PI)
-	boom = clampf(boom + clampf(float(arm_in["boom"]) * float(SPEC["boom_speed"]) * delta + mouse.y * -0.003, -0.03, 0.03) * slow, BOOM_MIN, BOOM_MAX)
+	var by_hand := absf(arm_in["boom"]) + absf(arm_in["stick"]) + absf(arm_in["curl"]) > 0.0
+	if by_hand:
+		_stroke = 0
+		_closing = false
+	swing = wrapf(swing + clampf(float(arm_in["swing"]) * float(SPEC["swing_speed"]) * delta + mouse.x * -0.003, -0.04, 0.04) * slow, -PI, PI)
+	boom = clampf(boom + float(arm_in["boom"]) * float(SPEC["boom_speed"]) * delta * slow, BOOM_MIN, BOOM_MAX)
 	stick = clampf(stick + float(arm_in["stick"]) * float(SPEC["stick_speed"]) * delta * slow, STICK_LIM.x, STICK_LIM.y)
 	att = clampf(att + float(arm_in["curl"]) * float(SPEC["curl_speed"]) * delta * slow, ATT_LIM.x, ATT_LIM.y)
-	mouse = Vector2.ZERO
 	var before := _depth()
+	var tip_was := tip_point()
+	var reach := clampf(mouse.y * -0.005, -0.08, 0.08)
+	mouse = Vector2.ZERO
+	if reach != 0.0:
+		_move_wrist(Vector2(reach, 0.0))
+		_home.x += reach
+	if occupied and not by_hand:
+		_auto(delta, slow)
 	_pose()
 	cutting = false
 	var moved := was != Vector4(swing, boom, stick, att) or absf(speed) > 0.1
 	if not moved:
 		return
 	var tip := tip_point()
-	if _in_chassis(tip):
-		swing = was.x
-		boom = was.y
-		stick = was.z
-		att = was.w
-		_pose()
+	# into the machine: refused, but a move that takes the bucket back out is always allowed
+	var centre := Vector2(global_position.x, global_position.z)
+	if _in_chassis(tip) and Vector2(tip.x, tip.z).distance_to(centre) < Vector2(tip_was.x, tip_was.z).distance_to(centre) - 0.001:
+		_refuse(was)
 		return
 	var depth := _depth()
 	if depth <= 0.0 or att > SPILL:
 		_last_mouth = Vector3.INF
 		return
 	cutting = true
-	if store.space() > 0.001:
-		_bite(delta)
-	# ground the bucket could not take (full, too hard, protected) stops it going any deeper
-	if _depth() > before + 0.15 and depth > 0.6:
-		swing = was.x
-		boom = was.y
-		stick = was.z
-		att = was.w
-		_pose()
+	var took := _bite(delta) if store.space() > 0.001 else 0.0
+	# ground the bucket could not take (full, protected) stops it going any deeper
+	if took <= 0.0 and depth > before + 0.15 and depth > 0.6 and tip.y < tip_was.y - 0.001:      # never on the way up
+		_refuse(was)
+
+func _refuse(was: Vector4) -> void:
+	swing = was.x
+	boom = was.y
+	stick = was.z
+	att = was.w
+	_pose()
+	if _stroke == 1 or _stroke == 2:
+		_stroke = 3
+		_stroke_time = 0.0
 
 ## Takes out what the bucket's box passes through since the last tick.
-func _bite(delta: float) -> void:
+func _bite(delta: float) -> float:
 	var centre := _bucket_centre()
 	var basis := rig.bucket.global_basis.orthonormalized()
 	var from := centre if _last_mouth == Vector3.INF or _last_mouth.distance_to(centre) > 0.8 else _last_mouth
@@ -253,6 +350,7 @@ func _bite(delta: float) -> void:
 	if took > 0.0:
 		removed_total += took
 		refresh()
+	return took
 
 # ------------------------------------------------------------------ driving
 

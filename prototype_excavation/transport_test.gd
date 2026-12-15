@@ -637,6 +637,53 @@ func dig_test() -> void:
 	await frames(30)
 	check("tips into the hopper", e.digger.total() < 1e-3 and absf(e.hopper.total() + e.sold.total() - sold - 1.0) < 1e-3, "bucket %.2f, lip %.2f" % [e.digger.total(), g.tip_point().y])
 
+	# the mouse way: aim with motion, one held button to dig, one to tip
+	e.digger.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	g.position = Vector3(-14, 0.05, 4)
+	g.rotation = Vector3.ZERO
+	await frames(30)
+	await arm(0.0, 0.35, -0.5, -0.6)
+	var w := g._wrist()
+	for i in 20:
+		g.turn_head(Vector2(0, -8))
+		await get_tree().physics_frame
+	var out := g._wrist()
+	for i in 20:
+		g.turn_head(Vector2(0, 8))
+		await get_tree().physics_frame
+	check("mouse forward reaches out, back draws in, height held", out.x > w.x + 0.4 and g._wrist().x < out.x - 0.4 and absf(out.y - w.y) < 0.15, "%s %s %s" % [w, out, g._wrist()])
+	for i in 20:
+		g.turn_head(Vector2(10, 0))
+		await get_tree().physics_frame
+	check("mouse right swings right", g.swing < -0.4, "%.2f" % g.swing)
+	var digs := []
+	for n in 3:
+		var had_before := e.digger.total()
+		var made_before := held()
+		main.auto_dig = true
+		await frames(330)
+		main.auto_dig = false
+		await frames(180)
+		digs.append(snappedf(e.digger.total() - had_before, 0.01))
+		for i in 12:
+			g.turn_head(Vector2(10, 0))
+			await get_tree().physics_frame
+	check("each held button digs by itself", digs[0] > 0.2 and digs[1] > 0.2, str(digs))
+	check("comes back up with the load", g._stroke == 0 and g.tip_point().y > 0.8 and g.att < -0.6 and e.digger.total() > 0.5, "lip %.2f, att %.2f, %.2f m3" % [g.tip_point().y, g.att, e.digger.total()])
+	d = main.dumper
+	e.dumper.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	var lip2 := g.tip_point()
+	var side := Basis(Vector3.UP, g.swing) * Vector3(-0.9, 0, 0)
+	d.position = Vector3(lip2.x + side.x, 0.05, lip2.z + side.z)
+	d.rotation = Vector3(0, PI * 0.5 + g.swing, 0)
+	await frames(30)
+	var carried := e.digger.total()
+	main.auto_tip = true
+	await frames(150)
+	main.auto_tip = false
+	await frames(90)
+	check("right button tips it all into the truck and closes the bucket", e.digger.total() < 1e-3 and absf(e.dumper.total() - carried) < 1e-3 and absf(g.att + 0.6) < 0.05, "truck %.2f of %.2f" % [e.dumper.total(), carried])
+
 	# getting out, saving
 	await arm(0.0, 0.5, -0.5, -0.6)
 	var at := g.position
