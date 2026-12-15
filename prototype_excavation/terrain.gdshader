@@ -3,7 +3,8 @@ render_mode cull_back;
 uniform sampler3D materials : filter_nearest, repeat_disable;
 uniform vec3 grid_min;
 uniform vec3 grid_size;
-uniform vec3 colors[4];
+uniform vec3 colors[5];
+uniform float half_size = 10.0;
 varying vec3 wp;
 varying vec3 wn;
 
@@ -44,7 +45,7 @@ void fragment() {
 	}
 	if (wp.y > -0.12 && wn.y > 0.75) {
 		c = vec3(0.28, 0.48, 0.19) * (0.8 + 0.3 * big + 0.2 * fine);
-		if (abs(wp.x) > 10.0 || abs(wp.z) > 10.0) {
+		if (abs(wp.x) > half_size || abs(wp.z) > half_size) {
 			c *= 0.75;
 		}
 	}

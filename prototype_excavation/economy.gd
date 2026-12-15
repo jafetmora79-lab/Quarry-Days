@@ -3,7 +3,7 @@ extends RefCounted
 ## Money, stores, prices and the four temporary upgrades. All the tuning numbers are here.
 ## (Brush size and strength are on DigTool; hardness is DigTool.power; capacities are below.)
 
-const PRICES := [10.0, 20.0, 30.0, 150.0]      ## $ per m3: dirt, gravel, bedrock, copper ore
+const PRICES := [10.0, 20.0, 30.0, 150.0, 10.0]      ## $ per m3: dirt, gravel, bedrock, copper ore, topsoil (as dirt)
 const HOPPER_CAPACITY := 4.0                   ## m3 waiting to be sold
 const POUR_RATE := 4.0                         ## m3/s, bucket into hopper
 const TIP_SECONDS := 0.25                      ## the shovel is busy this long while it empties
@@ -49,7 +49,7 @@ func apply() -> void:
 func sell(dt: float) -> float:
 	var part := hopper.move_to(sold, value("selling") * dt)
 	var earned := 0.0
-	for m in 4:
+	for m in 5:
 		earned += part[m] * PRICES[m]
 	money += earned
 	return earned
@@ -59,6 +59,9 @@ func to_dict() -> Dictionary:
 		"hopper": Array(hopper.amounts), "sold": Array(sold.amounts)}
 
 func from_dict(d: Dictionary) -> void:
+	for k in ["hand", "bucket", "hopper", "sold"]:
+		while (d[k] as Array).size() < 5:
+			d[k].append(0.0)     # a save from before topsoil
 	money = d["money"]
 	for k in levels:
 		levels[k] = int(d["levels"][k])

@@ -27,7 +27,7 @@ func show_mix(store: MaterialStore) -> void:
 	if not visible:
 		return
 	var key := ""
-	for m in 4:
+	for m in 5:
 		key += str(ceili(store.amounts[m] / total * 20.0 - 0.01)) + ","
 	if key == _key:
 		return
@@ -57,7 +57,7 @@ func _tri(st: SurfaceTool, rng: RandomNumberGenerator, store: MaterialStore, tot
 	var pick := rng.randf() * total
 	var mat := 0
 	var run := 0.0
-	for m in 4:
+	for m in 5:
 		if store.amounts[m] <= 0.0:
 			continue
 		mat = m

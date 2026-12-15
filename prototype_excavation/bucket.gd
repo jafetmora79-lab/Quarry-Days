@@ -7,59 +7,71 @@ const DEPTH := 0.42
 
 var store: MaterialStore
 var carried := false
+var pouring := false
 var pile: Pile
 var body: Node3D
+var radius := RADIUS
+var depth := DEPTH
+var _tier := -1
+var _model: Node3D
+var _handle: Node3D
+var _swing := 0.0
+var _swing_speed := 0.0
+var _yaw := 0.0
+var _tilt := 0.0
 
 func _init(s: MaterialStore) -> void:
 	store = s
 	body = Node3D.new()
 	add_child(body)
-	var tin := StandardMaterial3D.new()
-	tin.albedo_color = Color(0.45, 0.58, 0.68)
-	tin.metallic = 0.3
-	tin.roughness = 0.45
-	tin.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var wall := CylinderMesh.new()
-	wall.top_radius = RADIUS
-	wall.bottom_radius = RADIUS * 0.75
-	wall.height = DEPTH
-	wall.cap_top = false
-	wall.radial_segments = 18
-	_part(wall, tin, Vector3(0, DEPTH * 0.5, 0))
-	var rim := TorusMesh.new()
-	rim.inner_radius = RADIUS - 0.015
-	rim.outer_radius = RADIUS + 0.02
-	rim.rings = 18
-	rim.ring_segments = 6
-	_part(rim, tin, Vector3(0, DEPTH, 0))
-	var handle := TorusMesh.new()
-	handle.inner_radius = RADIUS - 0.012
-	handle.outer_radius = RADIUS + 0.008
-	handle.rings = 18
-	handle.ring_segments = 5
-	var h := _part(handle, tin, Vector3(0, DEPTH, -0.01))
-	h.rotation.x = deg_to_rad(68.0)
-	pile = Pile.new(RADIUS, 0.09)
-	body.add_child(pile)
+	set_tier(0)
 
-func _part(m: Mesh, mat: Material, at: Vector3) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = m
-	mi.material_override = mat
-	mi.position = at
-	body.add_child(mi)
-	return mi
+## A bigger-looking bucket after a few upgrades (the capacity itself is Economy's).
+func set_tier(level: int) -> void:
+	var tier := 1 if level >= 3 else 0
+	if tier == _tier:
+		return
+	_tier = tier
+	var name := "bucket_large" if tier == 1 else "bucket"
+	if _model:
+		_model.queue_free()
+		pile.queue_free()
+	var sizes: Dictionary = Equipment.fill_sizes()[name]
+	radius = float(sizes["fill_radius"])
+	depth = float(sizes["fill_depth"])
+	_model = Equipment.model(name)
+	body.add_child(_model)
+	_handle = _model.find_child("Handle", true, false)
+	for m: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	pile = Pile.new(radius, 0.09)
+	body.add_child(pile)
 
 ## Where material flies to and from.
 func mouth() -> Vector3:
-	return body.global_position + body.global_basis.y * DEPTH
+	return body.global_position + body.global_basis.y * depth
 
 func refresh() -> void:
 	var f := store.fraction()
 	pile.show_mix(store)
-	pile.position.y = 0.03 + f * (DEPTH - 0.06)
+	pile.position.y = 0.03 + f * (depth - 0.06)
 	var r := lerpf(0.76, 0.98, f)     # the bucket widens upwards
 	pile.scale = Vector3(r, 1.0, r)
+
+## Carried, the handle stands up in the hand and the bucket sways under it as the view turns; put down, the handle falls
+## to one side; pouring, the bucket tips forward while the handle stays upright.
+func _process(delta: float) -> void:
+	var yaw := global_rotation.y
+	var turn := angle_difference(_yaw, yaw)
+	_yaw = yaw
+	_swing_speed += (-_swing * 40.0 - _swing_speed * 5.0) * delta + (turn * 2.5 if carried else 0.0)
+	_swing = clampf(_swing + _swing_speed * delta, -0.35, 0.35)
+	_tilt = move_toward(_tilt, 1.0 if pouring else 0.0, delta * 3.5)
+	body.rotation = Vector3(-1.05 * _tilt, 0.0, _swing if carried else 0.0)
+	body.position = Vector3(0.0, 0.18 * _tilt, -0.1 * _tilt)
+	if _handle:
+		var rest := 1.05 * _tilt if carried else -1.42
+		_handle.rotation.x = move_toward(_handle.rotation.x, rest, delta * 7.0)
 
 func _physics_process(delta: float) -> void:
 	if carried or not is_inside_tree():

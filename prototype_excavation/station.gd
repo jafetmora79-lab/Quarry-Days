@@ -3,9 +3,9 @@ extends Node3D
 ## The selling yard, just outside the diggable square: the Cash Hopper model from the original game and four upgrade boards.
 ## It only SHOWS what Economy has booked (the rule the original hopper followed).
 
-const HOPPER_AT := Vector3(3.2, 0.0, 11.4)
+static var HOPPER_AT := Vector3(3.2, 0.0, 11.4)
 const HOPPER_SCALE := 0.65
-const POSTS_AT := Vector3(-3.4, 0.0, 11.2)
+static var POSTS_AT := Vector3(-3.4, 0.0, 11.2)
 const PALETTE := {
 	"HopSteel": Color(0.31, 0.39, 0.34), "HopSteelDk": Color(0.20, 0.26, 0.23), "HopRust": Color(0.49, 0.27, 0.13),
 	"HopRustDk": Color(0.33, 0.18, 0.09), "HopYellow": Color(0.90, 0.69, 0.13), "HopIron": Color(0.15, 0.15, 0.16),
@@ -26,7 +26,9 @@ var _drawer_time := 0.0
 var _cash: Array[Node3D] = []
 
 func _ready() -> void:
-	_block(Vector3(12.0, 0.04, 2.8), Vector3(-0.2, 0.0, 11.4), Color(0.6, 0.6, 0.58), false)
+	HOPPER_AT.z = Site.yard_z()
+	POSTS_AT.z = Site.yard_z() - 0.2
+	_block(Vector3(12.0, 0.04, 2.8), Vector3(-0.2, 0.0, Site.yard_z()), Color(0.6, 0.6, 0.58), false)
 	model = (load("res://assets/WLD_QD_cash_hopper.glb") as PackedScene).instantiate()
 	model.scale = Vector3.ONE * HOPPER_SCALE
 	model.position = HOPPER_AT

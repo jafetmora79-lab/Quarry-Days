@@ -9,13 +9,27 @@ var geology: Geology
 var terrain: Node
 var excavator: Excavator
 var player: CharacterBody3D
-var tools: Array[DigTool] = [DigTool.shovel(), DigTool.pickaxe()]
+var tools: Array[DigTool] = [DigTool.shovel(), DigTool.pickaxe(), DigTool.rake()]
+var planner: Planner
+var gear: Equipment
+var rake_level := 0.0
+var rake_locked := false       ## the level was set by hand (Q, Z, X) and strokes keep it
+var stroking := false
+var stroke_surveyed := false   ## this stroke follows a marked platform or ramp
+var rake_depth := 0.05         ## metres taken from a spot in one pass
+var rake_rate := 0.08          ## m3 a second at most: far below the shovel
+var pass_done := {}
+var pass_clock := 0.0
+var crumbs: CPUParticles3D
+const RAKE_WIDTH := 0.5        ## half width and half length of the ground one stroke covers
+const RAKE_LENGTH := 0.4
+const RAKE_PASS := 0.7         ## seconds: one push and pull
+var working := false
 var current := 0
-var mined := PackedFloat64Array([0, 0, 0, 0])
+var mined := PackedFloat64Array([0, 0, 0, 0, 0])
 var eco := Economy.new()
 var station: Station
 var bucket: Bucket
-var shovel_pile: Pile
 var flyers: Array[MeshInstance3D] = []
 var next_flyer := 0
 var tip_time := 0.0
@@ -34,9 +48,6 @@ var bench: Node
 
 var hud: Label
 var note: Label
-var model: Node3D
-var model_tools: Array = []
-var swing := 0.0
 var dirt: Array[CPUParticles3D] = []
 var next_dirt := 0
 var rocks: Array[RigidBody3D] = []
@@ -52,7 +63,11 @@ var sound_wait := 0.0
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	var econ := "--econ" in args
-	var testing := "--bench" in args or econ
+	var eng := "--eng" in args
+	var testing := "--bench" in args or econ or eng
+	Site.engineering = not ("--bench" in args or econ or "--test-area" in args)
+	save_db = Site.save_db()
+	save_state = Site.save_state()
 	free_dig = "--bench" in args
 	if testing:
 		save_db = "user://test_terrain.sqlite"
@@ -66,7 +81,7 @@ func _ready() -> void:
 	_build_terrain()
 	player = preload("res://player.gd").new()
 	add_child(player)
-	player.position = Vector3(0, 0.3, 6.0)
+	player.position = Site.start()
 	player.collision_mask = 1 | 8
 	player.frozen = true
 	var viewer: Node = ClassDB.instantiate("VoxelViewer")
@@ -79,11 +94,14 @@ func _ready() -> void:
 	add_child(station)
 	bucket = Bucket.new(eco.bucket)
 	add_child(bucket)
-	bucket.position = Vector3(1.3, 0.05, 4.2)
+	bucket.position = Site.bucket_at()
+	planner = Planner.new()
+	add_child(planner)
+	_build_props()
 	_load_state()
 	bucket.refresh()
 	if testing:
-		bench = load("res://econ_test.gd" if econ else "res://bench.gd").new()
+		bench = load("res://eng_test.gd" if eng else ("res://econ_test.gd" if econ else "res://bench.gd")).new()
 		bench.main = self
 		add_child(bench)
 	else:
@@ -124,7 +142,7 @@ func _build_terrain() -> void:
 	terrain.stream = stream
 	terrain.mesher = ClassDB.instantiate("VoxelMesherTransvoxel")
 	terrain.scale = Vector3.ONE * Excavator.VOXEL
-	terrain.bounds = AABB(Vector3(-80, -48, -80), Vector3(160, 64, 160))
+	terrain.bounds = AABB(Vector3(-128, -80, -128), Vector3(256, 96, 256)) if Site.engineering else AABB(Vector3(-80, -48, -80), Vector3(160, 64, 160))
 	terrain.max_view_distance = 256
 	terrain.collision_layer = 1
 	var mat := ShaderMaterial.new()
@@ -136,11 +154,12 @@ func _build_terrain() -> void:
 	for c: Color in Geology.COLORS:
 		cols.append(Vector3(c.r, c.g, c.b))
 	mat.set_shader_parameter("colors", cols)
+	mat.set_shader_parameter("half_size", Site.half())
 	terrain.material_override = mat
 	add_child(terrain)
 	# corner posts: the edge of what can be dug
-	for x in [-10.0, 10.0]:
-		for z in [-10.0, 10.0]:
+	for x in [-Site.half(), Site.half()]:
+		for z in [-Site.half(), Site.half()]:
 			var post := _box(Vector3(0.12, 1.0, 0.12), Color(0.95, 0.75, 0.15))
 			post.position = Vector3(x, 0.5, z)
 			add_child(post)
@@ -222,30 +241,48 @@ func _build_feedback() -> void:
 		var a := AudioStreamPlayer.new()
 		add_child(a)
 		voices.append(a)
-	model = Node3D.new()
-	player.cam.add_child(model)
-	var shovel := Node3D.new()
-	var shaft := _box(Vector3(0.035, 0.035, 0.6), Color(0.62, 0.42, 0.22))
-	shovel.add_child(shaft)
-	var blade := _box(Vector3(0.18, 0.02, 0.2), Color(0.72, 0.75, 0.8))
-	blade.position.z = -0.39
-	blade.rotation.x = 0.2
-	shovel.add_child(blade)
-	var pick := Node3D.new()
-	pick.add_child(_box(Vector3(0.035, 0.035, 0.55), Color(0.62, 0.42, 0.22)))
-	var head := _box(Vector3(0.04, 0.36, 0.05), Color(0.45, 0.48, 0.55))
-	head.position.z = -0.27
-	pick.add_child(head)
-	shovel_pile = Pile.new(0.1, 0.075)
-	shovel_pile.position = Vector3(0, 0.02, -0.4)
-	shovel_pile.rotation.x = 0.2
-	shovel.add_child(shovel_pile)
-	for t in [shovel, pick]:
-		model.add_child(t)
-		model_tools.append(t)
-		for c in t.get_children():
-			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pick.visible = false
+	gear = Equipment.new()
+	player.cam.add_child(gear)
+	crumbs = CPUParticles3D.new()
+	crumbs.emitting = false
+	crumbs.one_shot = true
+	crumbs.amount = 8
+	crumbs.lifetime = 0.45
+	crumbs.explosiveness = 0.7
+	crumbs.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	crumbs.emission_box_extents = Vector3(0.28, 0.01, 0.12)
+	crumbs.direction = Vector3.UP
+	crumbs.spread = 60.0
+	crumbs.initial_velocity_min = 0.3
+	crumbs.initial_velocity_max = 0.9
+	crumbs.gravity = Vector3(0, -9.8, 0)
+	var crumb := BoxMesh.new()
+	crumb.size = Vector3.ONE * 0.025
+	var crumb_mat := StandardMaterial3D.new()
+	crumb_mat.vertex_color_use_as_albedo = true
+	crumb.material = crumb_mat
+	crumbs.mesh = crumb
+	add_child(crumbs)
+
+## The wheelbarrow waits in the yard for a later phase; it carries nothing yet.
+func _build_props() -> void:
+	var barrow := Equipment.model("wheelbarrow")
+	barrow.position = Vector3(6.6, 0.02, Site.yard_z() - 0.4)
+	barrow.rotation.y = 0.7
+	for m: MeshInstance3D in barrow.find_children("*", "MeshInstance3D", true, false):
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(barrow)
+	var body := StaticBody3D.new()
+	body.collision_layer = 8
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.8, 0.8, 1.5)
+	shape.shape = box
+	shape.position.y = 0.4
+	body.add_child(shape)
+	body.position = barrow.position
+	body.rotation = barrow.rotation
+	add_child(body)
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -314,20 +351,34 @@ func _physics_process(delta: float) -> void:
 	tip_time -= delta
 	_work(delta)
 	var clicking := bench == null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	var holding := auto_hold or (clicking and aimed() == "")
+	var holding := auto_hold or (clicking and aimed() == "" and current != Equipment.SURVEY)
+	working = holding and not bucket.carried and current != Equipment.SURVEY
+	if not (working and current == Equipment.RAKE):
+		stroking = false
+	if current == Equipment.SURVEY:
+		holding = false
 	if holding and bucket.carried:
 		if cooldown <= 0.0:
 			cooldown = 1.0
 			say("Put the bucket down (E) to dig")
+	elif holding and cooldown <= 0.0 and tip_time <= 0.0 and current == Equipment.RAKE:
+		cooldown = tools[current].interval
+		var at: Variant = rake_point()
+		if at != null:
+			if not stroking:
+				begin_stroke(at)
+			strike(tools[current], at, Vector3.DOWN, maxf(tools[current].interval, delta))
 	elif holding and cooldown <= 0.0 and tip_time <= 0.0:
 		var tool := tools[current]
-		cooldown = tool.interval
+		# an oversized brush costs far more per bite, so it bites less often and takes correspondingly more each time
+		var every := tool.interval * maxf(1.0, pow(tool.radius / 0.6, 2.0))
+		cooldown = every
 		var cam: Camera3D = player.cam
 		var dir := -cam.global_basis.z
 		var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position + dir * REACH, 1)
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		if hit:
-			strike(tool, hit["position"], dir, maxf(tool.interval, delta))
+			strike(tool, hit["position"], dir, maxf(every, delta))
 
 ## The hopper sells, and a pour that was started keeps running.
 func _work(delta: float) -> void:
@@ -345,15 +396,17 @@ func _work(delta: float) -> void:
 		else:
 			var moved := bucket.store.move_to(eco.hopper, Economy.POUR_RATE * delta)
 			pour_clock -= delta
-			if moved[0] + moved[1] + moved[2] + moved[3] > 0.0 and pour_clock <= 0.0:
+			if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] > 0.0 and pour_clock <= 0.0:
 				pour_clock = 0.09
 				var mat := eco.hopper.main_material()
 				fly(bucket.mouth(), station.mouth(), mat, 3)
-				_play("pour_dirt" if mat == 0 else "pour_rock", 1.0 + randf() * 0.1)
+				_play("pour_dirt" if mat == 0 or mat == 4 else "pour_rock", 1.0 + randf() * 0.1)
 			bucket.refresh()
 
 ## One bite where the player (or the test) is aiming: dig no more than the shovel can still hold, load it, and show it.
 func strike(tool: DigTool, point: Vector3, dir: Vector3, dt: float) -> Dictionary:
+	if tool.shape == DigTool.Shape.BLADE:
+		return rake_bite(point, dt)
 	var side := dir.cross(Vector3.UP)
 	side = Vector3.RIGHT if side.length() < 0.01 else side.normalized()
 	var basis := Basis(side, side.cross(dir).normalized(), -dir)
@@ -363,20 +416,23 @@ func strike(tool: DigTool, point: Vector3, dir: Vector3, dt: float) -> Dictionar
 		return {"total": 0.0, "capped": true, "removed": PackedFloat64Array([0, 0, 0, 0]), "blocked": -1}
 	var base := tool.strength
 	tool.strength = base * (1.0 if free_dig else eco.value("speed"))
-	var res := excavator.dig(tool, point + dir * tool.radius * 0.3, basis, dt, room)
+	var centre := point + dir * tool.radius * 0.3
+	var floor_at := Callable(planner, "floor_at") if planner.assist else Callable()
+	var res := excavator.dig(tool, centre, basis, dt, room, floor_at)
 	tool.strength = base
 	var got: PackedFloat64Array = res["removed"]
 	var main_mat := 0
-	for m in 4:
+	for m in 5:
 		mined[m] += got[m]
 		if got[m] > got[main_mat]:
 			main_mat = m
 	if not free_dig:
 		eco.hand.add(got)
-	swing = 1.0
+	if tool.shape == DigTool.Shape.SPIKE:
+		gear.struck()
 	if res["total"] > 0.0005:
 		_throw(point, -dir, main_mat, res["total"])
-		_play(["thud_soil", "crunch_gravel", "crack_rock", "crack_rock"][main_mat], 0.95 + randf() * 0.15)
+		_play(["thud_soil", "crunch_gravel", "crack_rock", "crack_rock", "thud_soil"][main_mat], 0.95 + randf() * 0.15)
 	elif int(res["blocked"]) >= 0:
 		_play("chink", 1.0)
 		say("%s is too hard for the %s: press 2 for the pickaxe" % [Geology.NAMES[res["blocked"]], tool.name.to_lower()])
@@ -405,13 +461,13 @@ func tip(where: String) -> bool:
 	var to: MaterialStore = eco.bucket if where == "bucket" else eco.hopper
 	var mat := eco.hand.main_material()
 	var moved := eco.hand.move_to(to)
-	if moved[0] + moved[1] + moved[2] + moved[3] <= 0.0:
+	if moved[0] + moved[1] + moved[2] + moved[3] + moved[4] <= 0.0:
 		say("The %s is full" % where)
 		return false
 	tip_time = Economy.TIP_SECONDS
 	var from: Vector3 = player.cam.global_transform * Vector3(0.22, -0.3, -0.85)
 	fly(from, bucket.mouth() if where == "bucket" else station.mouth(), mat, 8)
-	_play("pour_dirt" if mat == 0 else "pour_rock", 1.1, true)
+	_play("pour_dirt" if mat == 0 or mat == 4 else "pour_rock", 1.1, true)
 	bucket.refresh()
 	return true
 
@@ -435,6 +491,182 @@ func fly(from: Vector3, to: Vector3, mat: int, n: int) -> void:
 		tw.tween_callback(lump.show)
 		tw.tween_method(arc, 0.0, 1.0, 0.3)
 		tw.tween_callback(lump.hide)
+
+## Where the crosshair meets the ground (or null).
+func ground_aim(reach := 40.0) -> Variant:
+	var cam: Camera3D = player.cam
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position - cam.global_basis.z * reach, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit["position"] if hit else null
+
+## The rake only works ground that is within arm's reach.
+func rake_point() -> Variant:
+	return ground_aim(REACH)
+
+## The planned surface at (x, z) while plans are protected, else NAN.
+func planned_at(x: float, z: float) -> float:
+	return planner.floor_at(x, z) if planner.assist else NAN
+
+## A stroke takes its level from where it starts, unless one is locked or a plan marks the place.
+func begin_stroke(point: Vector3) -> void:
+	stroking = true
+	stroke_surveyed = not is_nan(planned_at(point.x, point.z))
+	if not stroke_surveyed and not rake_locked:
+		rake_level = point.y
+	pass_done.clear()
+	pass_clock = 0.0
+
+## The height the rake works to at (x, z); NAN where this stroke must not cut.
+func rake_target(x: float, z: float) -> float:
+	var planned := planned_at(x, z)
+	if stroke_surveyed:
+		return planned
+	return rake_level if is_nan(planned) else maxf(rake_level, planned)
+
+func rake_forward() -> Vector3:
+	var f: Vector3 = -player.cam.global_basis.z
+	f.y = 0.0
+	return f.normalized() if f.length() > 0.05 else -player.global_basis.z
+
+## One small step of a stroke: a shallow skim, limited per pass and per second.
+func rake_bite(point: Vector3, dt: float) -> Dictionary:
+	var none := {"total": 0.0, "capped": false, "removed": PackedFloat64Array([0, 0, 0, 0, 0])}
+	if not stroking:
+		begin_stroke(point)
+	pass_clock += dt
+	if pass_clock >= RAKE_PASS:
+		pass_clock = 0.0
+		pass_done.clear()
+	var room := INF if free_dig else eco.hand.space()
+	if room < 0.0005:
+		_full()
+		return none
+	var res := excavator.skim(point, rake_forward(), RAKE_WIDTH, RAKE_LENGTH, Callable(self, "rake_target"), rake_depth, pass_done,
+		tools[Equipment.RAKE].power, minf(room, rake_rate * dt))
+	var got: PackedFloat64Array = res["removed"]
+	var main_mat := 0
+	for m in 5:
+		mined[m] += got[m]
+		if got[m] > got[main_mat]:
+			main_mat = m
+	eco.hand.add(got)
+	if res["total"] > 0.0002:
+		crumbs.position = point + Vector3.UP * 0.04
+		crumbs.color = Geology.COLORS[main_mat]
+		crumbs.emitting = true
+		_play(["thud_soil", "crunch_gravel", "crunch_gravel", "crunch_gravel", "thud_soil"][main_mat], 1.35 + randf() * 0.2)
+	elif int(res.get("tall", 0)) > 3 and sound_wait <= 0.0:
+		sound_wait = 0.8
+		say("Too high for the rake: dig it down with the shovel first", 1.5)
+	if eco.hand.space() < 0.0005:
+		_full()
+	return res
+
+func rake_mode() -> String:
+	var at: Variant = rake_point()
+	if stroke_surveyed if stroking else (at != null and not is_nan(planned_at(at.x, at.z))):
+		return "SURVEYED"
+	return "LOCKED" if rake_locked else "AUTO"
+
+## The rake's guide: a thin outline of the strip it covers, at the height it works to.
+func rake_guide() -> void:
+	var at: Variant = rake_point()
+	if at == null:
+		planner.show_guide([], Color.WHITE)
+		return
+	var mode := rake_mode()
+	var forward := rake_forward()
+	var right := forward.cross(Vector3.UP)
+	var corners: Array = []
+	for c in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var p: Vector3 = at + right * c.x * RAKE_WIDTH + forward * c.y * RAKE_LENGTH
+		var h: float = planned_at(p.x, p.z) if mode == "SURVEYED" else NAN
+		if is_nan(h):
+			h = at.y if mode == "AUTO" and not stroking else rake_level
+			if mode == "SURVEYED":
+				h = planned_at(at.x, at.z)
+		corners.append(Vector3(p.x, h + 0.015, p.z))
+	planner.show_guide(corners, {"AUTO": Color(0.4, 0.9, 1.0), "LOCKED": Color(1.0, 0.65, 0.15), "SURVEYED": Color(0.4, 1.0, 0.45)}[mode])
+
+## Where the rake's teeth rest at (x, z): on the ground there, or on the level if the ground is lower.
+func rake_contact(x: float, z: float) -> float:
+	var g := planner.ground_at(x, z)
+	return g if not is_nan(g) and absf(g - player.position.y) < 2.0 else player.position.y
+
+## Survey tool: a click drives a stake.
+func survey_click() -> void:
+	var at: Variant = ground_aim()
+	if at != null:
+		say(planner.place_stake(at), 3.0)
+		_play("chink", 0.7, true)
+
+func focused_plan() -> int:
+	return planner.focused(ground_aim())
+
+## Keys for leveling and surveying. Returns whether the key was one of them.
+func engineering_key(code: Key) -> bool:
+	match code:
+		KEY_G:
+			planner.assist = not planner.assist
+			say("Planned levels %s" % ("protected" if planner.assist else "ignored"))
+		KEY_Q:
+			var at: Variant = ground_aim()
+			if current == Equipment.RAKE:
+				if rake_locked:
+					rake_locked = false
+					say("Rake level: AUTO, taken where each stroke starts")
+				elif at != null:
+					rake_locked = true
+					rake_level = at.y
+					say("Rake level LOCKED at %.2f m" % rake_level)
+		KEY_Z, KEY_X:
+			var dy := -0.05 if code == KEY_Z else 0.05
+			if current == Equipment.RAKE:
+				var at: Variant = rake_point()
+				if not rake_locked and at != null:
+					rake_level = at.y
+				rake_locked = true
+				rake_level = clampf(snappedf(rake_level + dy, 0.01), Site.dig_floor() + 0.5, 1.0)
+				say("Rake level LOCKED at %.2f m" % rake_level)
+			elif current == Equipment.SURVEY:
+				say(planner.adjust(focused_plan(), dy * 5.0))
+		KEY_V:
+			planner.cancel()
+			planner.mode = (planner.mode + 1) % 3
+			say("Marking: %s" % Planner.MODES[planner.mode])
+		KEY_T:
+			var at: Variant = ground_aim()
+			if current == Equipment.SURVEY and at != null:
+				planner.place_tripod(at)
+				say("Level set up: heights are read from here")
+		KEY_COMMA, KEY_PERIOD:
+			planner.road_width = clampf(planner.road_width + (-0.5 if code == KEY_COMMA else 0.5), 2.0, 6.0)
+			say("New ramps: %.1f m wide" % planner.road_width)
+		KEY_SEMICOLON, KEY_APOSTROPHE:
+			planner.max_grade = clampf(planner.max_grade + (-0.05 if code == KEY_SEMICOLON else 0.05), 0.05, 0.4)
+			say("Steepest ramp allowed: %d%%" % roundi(planner.max_grade * 100.0))
+		_:
+			return false
+	return true
+
+func survey_text() -> String:
+	var out := "Marking: %s  [V]   ramp width %.1f m [, .]   max gradient %d%% [; ']" % [Planner.MODES[planner.mode], planner.road_width, roundi(planner.max_grade * 100.0)]
+	var at: Variant = ground_aim()
+	if at != null:
+		out += "\nHeight here %+.2f m from the level, %+.2f m from grade zero, %.1f m away" % [at.y - planner.tripod_at.y, at.y, player.position.distance_to(at)]
+	var i := focused_plan()
+	if i >= 0:
+		var s := planner.status(i)
+		var p: Dictionary = planner.plans[i]
+		match int(p["type"]):
+			Planner.BOUNDARY:
+				out += "\nBoundary: %.1f x %.1f m" % [absf(p["b"].x - p["a"].x), absf(p["b"].z - p["a"].z)]
+			Planner.PLATFORM:
+				out += "\nPlatform at %.2f m: %.1f m3 left to cut, %d%% level" % [p["a"].y, s["cut"], roundi(s["done"] * 100.0)]
+			Planner.RAMP:
+				out += "\nRamp %.2f to %.2f m, %.1f m long, %.1f m wide, gradient %d%%\n%s: %.1f m3 left to cut, %d%% built" % [p["a"].y, p["b"].y,
+					s["length"], p["width"], roundi(s["grade"] * 100.0), "VALID" if s["valid"] else "INVALID, " + s["reason"], s["cut"], roundi(s["done"] * 100.0)]
+	return out
 
 ## What the crosshair is on: "bucket", "hopper", an upgrade key, or "".
 func aimed() -> String:
@@ -557,23 +789,43 @@ func _play(kind: String, pitch: float, at_once := false) -> void:
 	a.play()
 
 func _process(delta: float) -> void:
-	swing = maxf(0.0, swing - delta * 5.0)
-	var k := sin(swing * PI)
 	var tk := sin(clampf(tip_time / Economy.TIP_SECONDS, 0.0, 1.0) * PI)
-	model.position = Vector3(0.24 - 0.12 * tk, -0.24 - 0.02 * k + 0.07 * tk, -0.45 - 0.14 * k)
-	model.rotation = Vector3(-0.15 - (0.55 if current == 1 else 0.28) * k + 0.3 * tk, 0.18 + 0.35 * tk, 0.9 * tk)
-	model.visible = not bucket.carried
+	gear.current = current
+	gear.visible = not bucket.carried
+	gear.set_tiers(eco.levels["shovel"], eco.levels["speed"])
+	bucket.set_tier(eco.levels["bucket"])
+	bucket.pouring = pouring
+	var raking := current == Equipment.RAKE and ready_to_play and not bucket.carried
+	var on_ground: Variant = null
+	if raking:
+		rake_guide()
+		on_ground = rake_point()
+	else:
+		planner.show_guide([], Color.WHITE)
+	planner.aim_tripod(ground_aim() if current == Equipment.SURVEY and ready_to_play else null)
+	gear.animate(delta, working, tk, eco.hand, on_ground, clampf(Vector2(player.velocity.x, player.velocity.z).length() / 3.8, 0.0, 1.0), Callable(self, "rake_contact"))
 	if not ready_to_play:
 		hud.text = "Preparing the ground..."
 		return
-	shovel_pile.show_mix(eco.hand)
-	shovel_pile.scale = Vector3.ONE * (0.45 + 0.75 * eco.hand.fraction())
 	station.refresh(eco, pending_sale, delta)
-	var tool := tools[current]
 	load_hud.text = "$%d\nShovel  %s\nBucket%s  %s\nHopper  %s" % [floori(eco.money + 1e-6), _fill(eco.hand),
 		" (carried)" if bucket.carried else "", _fill(eco.bucket), _fill(eco.hopper)]
-	hud.text = "%s   size %.2f m   strength %d%%   %d fps\n\n[LMB] dig / use   [E] bucket, upgrades   [RMB] tip shovel\n[B] fetch bucket   [1] shovel  [2] pickaxe\n[ and ] size  - and = strength (testing)\nF5 save   R new game (press twice)   Esc frees the mouse" % [
-		tool.name, tool.radius, roundi(tool.strength * 100.0), Engine.get_frames_per_second()]
+	var head: String = Equipment.NAMES[current]
+	var keys := "[LMB] dig   [RMB] tip shovel"
+	if current == Equipment.RAKE:
+		var mode := rake_mode()
+		head += "   %s" % mode
+		if mode == "SURVEYED":
+			head += " (follows the marked plan)"
+		elif mode == "LOCKED" or stroking:
+			head += "   level %.2f m" % rake_level
+		keys = "[hold LMB] level from where you start   [Q] lock / unlock level   [Z X] fine adjust   [RMB] tip load"
+	elif current == Equipment.SURVEY:
+		keys = "[LMB] stake   [RMB] remove   [V] type   [Z X] height   [T] set up level\n" + survey_text()
+	else:
+		head += "   size %.2f m   strength %d%%" % [tools[current].radius, roundi(tools[current].strength * 100.0)]
+	hud.text = "%s   %d fps   planned levels %s [G]\n\n%s\n[1] shovel [2] pickaxe [3] rake [4] survey   [E] bucket, upgrades   [B] fetch bucket\n[ and ] size  - and = strength (testing)   F5 save   R new game (twice)   Esc frees the mouse" % [
+		head, Engine.get_frames_per_second(), "protected" if planner.assist else "ignored", keys]
 	var aim := aimed()
 	var text := ""
 	if aim == "bucket":
@@ -599,12 +851,16 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			select(1 - current)
+			select(posmod(current + (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1), 4))
 		if ready_to_play and e.button_index == MOUSE_BUTTON_LEFT:
 			var on := aimed()
 			if on != "":
 				use(on, false)
-		if ready_to_play and e.button_index == MOUSE_BUTTON_RIGHT:
+			elif current == Equipment.SURVEY:
+				survey_click()
+		if ready_to_play and e.button_index == MOUSE_BUTTON_RIGHT and current == Equipment.SURVEY:
+			say(planner.remove(focused_plan()))
+		elif ready_to_play and e.button_index == MOUSE_BUTTON_RIGHT:
 			var at := aimed()
 			if at == "hopper":
 				tip("hopper")
@@ -612,7 +868,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				tip("bucket")
 	if not (e is InputEventKey and e.pressed and not e.echo):
 		return
-	var tool := tools[current]
+	if ready_to_play and engineering_key(e.physical_keycode):
+		return
+	var tool := tools[mini(current, tools.size() - 1)]
 	match e.physical_keycode:
 		KEY_E:
 			if ready_to_play:
@@ -622,6 +880,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				place_bucket(player.position - player.global_basis.z * 1.0 + Vector3(0, 0.6, 0))
 		KEY_1: select(0)
 		KEY_2: select(1)
+		KEY_3: select(2)
+		KEY_4: select(3)
 		KEY_BRACKETLEFT: tool.radius = maxf(0.25, tool.radius - 0.05)
 		KEY_BRACKETRIGHT: tool.radius = minf(1.3, tool.radius + 0.05)
 		KEY_MINUS: tool.strength = maxf(0.25, tool.strength - 0.25)
@@ -639,16 +899,20 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func select(i: int) -> void:
 	current = i
-	for n in model_tools.size():
-		model_tools[n].visible = n == i
+	if planner:
+		planner.cancel()
 
 func save() -> Object:
 	var f := FileAccess.open(save_state, FileAccess.WRITE)
 	var at: Vector3 = player.position - player.global_basis.z * 0.8 + Vector3(0, 0.5, 0) if bucket.carried else bucket.position
 	f.store_string(JSON.stringify({"mined": Array(mined), "pos": [player.position.x, player.position.y, player.position.z],
 		"yaw": player.rotation.y, "radius": [tools[0].radius, tools[1].radius], "strength": [tools[0].strength, tools[1].strength],
-		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z]}, "", true, true))
+		"economy": eco.to_dict(), "bucket_at": [at.x, at.y, at.z], "tool": current, "rake_level": rake_level, "rake_locked": rake_locked,
+		"survey": planner.to_dict()}, "", true, true))
 	f.close()
+	var roads := FileAccess.open(save_state.replace("state.json", "road_data.json"), FileAccess.WRITE)
+	roads.store_string(JSON.stringify(planner.roads(), " "))
+	roads.close()
 	return terrain.save_modified_blocks()
 
 func _load_state() -> void:
@@ -662,6 +926,13 @@ func _load_state() -> void:
 	bucket.position = Vector3(d["bucket_at"][0], d["bucket_at"][1] + 0.05, d["bucket_at"][2])
 	player.position = Vector3(d["pos"][0], d["pos"][1] + 0.1, d["pos"][2])
 	player.rotation.y = d["yaw"]
+	while mined.size() < 5:
+		mined.append(0.0)
+	rake_level = d.get("rake_level", 0.0)
+	rake_locked = d.get("rake_locked", false)
+	select(int(d.get("tool", 0)))
+	if d.has("survey"):
+		planner.from_dict(d["survey"])
 	for i in 2:
 		tools[i].radius = d["radius"][i]
 		tools[i].strength = d["strength"][i]
