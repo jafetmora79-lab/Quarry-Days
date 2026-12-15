@@ -31,7 +31,11 @@ const BELT_H := 0.45            ## default height of a free belt end above the g
 const SNAP := 2.2               ## the crosshair this close (plan view) to a port takes the belt end to it
 const MODELS := {"receiver": "res://assets/equipment/EQP_QD_hopper.glb", "crusher": "res://assets/equipment/EQP_QD_crusher.glb"}
 const SIZES := {"receiver": Vector3(1.6, 1.25, 1.6), "crusher": Vector3(1.9, 1.85, 2.0)}
-const NAMES := ["Receiving hopper", "Rock crusher", "Conveyor", "Remove", "Left corner", "Right corner"]
+const NAMES := ["Receiving hopper", "Rock crusher", "Conveyor", "Remove", "Left corner", "Right corner", "Left 45 corner", "Right 45 corner", "Splitter", "Merger", "Ramp up", "Ramp down"]
+const KNEE := 20.0              ## degrees of the kit ramp
+const KNEE_R := 3.0
+const TRUNK := 0.6              ## the straight part of a splitter or merger
+var merge_left := true
 const TRAY_CAP := 0.5           ## m3 a belt takes at the point where material is tipped on, before it rides away
 
 class Machine extends RefCounted:
@@ -68,12 +72,22 @@ class Belt extends RefCounted:
 	var rr := 0
 	var moving := false
 	var scroll := 0.0
-	var kind := "straight"            ## "straight", or "left" / "right": a 90-degree corner
+	var kind := "straight"            ## "straight", "left" / "right" (an arc of `deg`), or a knee: "kup" "kup2" "kdn" "kdn2"
 	var fwd := Vector3.FORWARD        ## corner: the way it is entered
 	var pts: Array = []               ## the path material follows
 	var cum: Array = []
 	var tray: MaterialStore           ## material tipped straight onto the belt, waiting for a gap at tray_d
 	var tray_d := 0.5
+	var deg := 90                     ## arcs: how far it turns (90 or 45)
+	var hidden := false               ## carries material but is drawn by another belt of its group (Y modules)
+	var vis := ""                      ## a kit module this belt draws in place of its own shape (Y modules)
+	var vis_at := Vector3.ZERO
+	var vis_dir := Vector3.FORWARD
+	var joint_end := true
+	var rev := false                  ## drawn with a kit module run backwards (downhill knees), so the picture scrolls the other way
+	var group := 0
+	var dst_belts: Array = []         ## everything this belt feeds; a splitter's trunk has two
+	var turn := 0
 	var uvk := 2.0                    ## belt texture tiles per metre travelled (follows the module stretch)
 
 var eco: Economy
@@ -294,32 +308,75 @@ func add_machine(kind: String, pos: Vector3, yaw_: float, id := -1) -> Machine:
 	relink()
 	return m
 
-func add_belt(a: Vector3, b: Vector3) -> Belt:
+func add_belt(a: Vector3, b: Vector3, group := 0, vis := "", vis_at := Vector3.ZERO, vis_dir := Vector3.FORWARD, joint_end := true) -> Belt:
 	var bt := Belt.new()
 	bt.id = next_id
 	next_id += 1
 	bt.a = a
 	bt.b = b
+	bt.group = group
+	bt.vis = vis
+	bt.vis_at = vis_at
+	bt.vis_dir = vis_dir
+	bt.joint_end = joint_end
 	_set_path(bt)
 	belts.append(bt)
 	_build_belt(bt)
 	relink()
 	return bt
 
-## A 90-degree corner (kit curve, 2 m radius): entered at `entry` going `fwd`, it turns right or left and leaves 2 m ahead and 2 m to the side.
-func add_corner(entry: Vector3, fwd: Vector3, right: bool) -> Belt:
+## An arc of the kit (90 or 45 degrees, 2 m radius): entered at `entry` going `fwd`, it turns right or left.
+func add_corner(entry: Vector3, fwd: Vector3, right: bool, deg := 90, hidden := false, group := 0, joint := true) -> Belt:
+	return add_special("right" if right else "left", entry, fwd, deg, hidden, group, joint)
+
+func add_special(kind: String, entry: Vector3, fwd: Vector3, deg := 90, hidden := false, group := 0, joint := true) -> Belt:
 	var bt := Belt.new()
+	bt.joint_end = joint
 	bt.id = next_id
 	next_id += 1
-	bt.kind = "right" if right else "left"
+	bt.kind = kind
+	bt.deg = deg
+	bt.hidden = hidden
+	bt.group = group
+	bt.rev = kind == "kdn" or kind == "kdn2"
 	bt.fwd = Vector3(fwd.x, 0.0, fwd.z).normalized()
 	bt.a = entry
-	bt.b = entry + (bt.fwd + _side(bt)) * CURVE_R
 	_set_path(bt)
 	belts.append(bt)
 	_build_belt(bt)
 	relink()
 	return bt
+
+## Splitter: a short trunk that feeds a left and a right 45-degree branch. One kit module, three belts that carry the material.
+func add_split(entry: Vector3, fwd: Vector3) -> Array:
+	var f := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	var gid := next_id
+	var tr := add_belt(entry, entry + f * TRUNK, gid, "y_split", entry, f, false)
+	var l := add_corner(tr.b, f, false, 45, true, gid)
+	var r := add_corner(tr.b, f, true, 45, true, gid)
+	return [tr, l, r]
+
+## Merger: `entry` is the middle of its two inputs; the trunk leaves ahead.
+func add_merge(entry: Vector3, fwd: Vector3) -> Array:
+	var f := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	var left := Vector3.UP.cross(f)
+	var gid := next_id
+	var k := CURVE_R * (1.0 - cos(PI / 4.0))
+	var tb := entry + f * (CURVE_R * sin(PI / 4.0))
+	var l := add_corner(entry + left * k, f.rotated(Vector3.UP, -PI / 4.0), false, 45, true, gid, false)
+	var r := add_corner(entry - left * k, f.rotated(Vector3.UP, PI / 4.0), true, 45, true, gid, false)
+	var tr := add_belt(tb, tb + f * TRUNK, gid, "y_merge", entry, f, true)
+	return [tr, l, r]
+
+## A ramp: knee up, 2 m of slope, knee back to level (or the mirror of it going down).
+func add_ramp(entry: Vector3, fwd: Vector3, up: bool) -> Array:
+	var f := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	var gid := next_id
+	var k1 := add_special("kup" if up else "kdn", entry, f, int(KNEE), false, gid)
+	var d := f * cos(deg_to_rad(KNEE)) + Vector3.UP * sin(deg_to_rad(KNEE)) * (1.0 if up else -1.0)
+	var mid := add_belt(k1.b, k1.b + d * PIECE, gid)
+	var k2 := add_special("kup2" if up else "kdn2", mid.b, f, int(KNEE), false, gid)
+	return [k1, mid, k2]
 
 func _side(bt: Belt) -> Vector3:
 	return bt.fwd.cross(Vector3.UP) * (1.0 if bt.kind == "right" else -1.0)
@@ -329,12 +386,33 @@ func _set_path(bt: Belt) -> void:
 		bt.tray = MaterialStore.new(TRAY_CAP)
 	if bt.kind == "straight":
 		bt.pts = [bt.a, bt.b]
-	else:
+	elif bt.kind == "left" or bt.kind == "right":
 		bt.pts = [bt.a]
-		for k in range(1, 13):
-			var th := deg_to_rad(7.5 * k)
+		var n := roundi(bt.deg / 7.5)
+		for k in range(1, n + 1):
+			var th := deg_to_rad(bt.deg * float(k) / n)
 			bt.pts.append(bt.a + (bt.fwd * sin(th) + _side(bt) * (1.0 - cos(th))) * CURVE_R)
-		bt.pts[12] = bt.b
+		bt.b = bt.pts.back()
+	else:
+		# a knee: a quarter-ish arc in the vertical plane
+		var sl := deg_to_rad(KNEE)
+		var f := bt.fwd
+		var t0 := f
+		var n0 := Vector3.UP
+		match bt.kind:
+			"kup2":
+				t0 = f * cos(sl) + Vector3.UP * sin(sl)
+				n0 = f * sin(sl) - Vector3.UP * cos(sl)
+			"kdn":
+				n0 = -Vector3.UP
+			"kdn2":
+				t0 = f * cos(sl) - Vector3.UP * sin(sl)
+				n0 = f * sin(sl) + Vector3.UP * cos(sl)
+		bt.pts = [bt.a]
+		for k in range(1, 7):
+			var th := sl * k / 6.0
+			bt.pts.append(bt.a + (t0 * sin(th) + n0 * (1.0 - cos(th))) * KNEE_R)
+		bt.b = bt.pts.back()
 	bt.cum = [0.0]
 	for i in range(1, bt.pts.size()):
 		bt.cum.append(float(bt.cum[i - 1]) + ((bt.pts[i] as Vector3) - (bt.pts[i - 1] as Vector3)).length())
@@ -372,6 +450,7 @@ func relink() -> void:
 		bt.dst_kind = ""
 		bt.dst_machine = null
 		bt.dst_belt = null
+		bt.dst_belts.clear()
 	for bt in belts:
 		for m in machines:
 			if _near(out_port(m), bt.a):
@@ -388,12 +467,18 @@ func relink() -> void:
 			bt.dst_kind = "cash"
 			done = true
 		if not done:
+			# the nearest belt start(s): a splitter's two branches start at the same spot, a belt just beyond a short trunk is not joined too
+			var best := 1.0e9
 			for o in belts:
 				if o != bt and _near(o.a, bt.b):
+					best = minf(best, o.a.distance_to(bt.b))
+			for o in belts:
+				if o != bt and _near(o.a, bt.b) and o.a.distance_to(bt.b) <= best + 0.05:
 					bt.dst_kind = "belt"
-					bt.dst_belt = o
+					if bt.dst_belt == null:
+						bt.dst_belt = o
+					bt.dst_belts.append(o)
 					o.src_belts.append(bt)
-					break
 
 func _near(p: Vector3, q: Vector3) -> bool:
 	return p.distance_to(q) < 0.7
@@ -404,7 +489,14 @@ func _build_belt(bt: Belt) -> void:
 	var root := Node3D.new()
 	add_child(root)
 	bt.node = root
-	if bt.kind == "straight":
+	if bt.vis != "":
+		var vp := _kit_piece(bt.vis)
+		vp.transform = _kit_xf(bt.vis_dir, bt.vis_at)
+		root.add_child(vp)
+		_own_belt_surface(bt, vp)
+	elif bt.hidden:
+		pass
+	elif bt.kind == "straight":
 		var n := maxi(1, roundi(bt.length / PIECE))
 		var sc := bt.length / (n * PIECE)
 		bt.uvk = 1.0 / (0.5 * sc)
@@ -415,12 +507,35 @@ func _build_belt(bt: Belt) -> void:
 			_own_belt_surface(bt, piece)
 			if i > 0:
 				_joint(root, bt.dir, bt.a + bt.dir * (i * PIECE * sc))
-	else:
-		var piece := _kit_piece("curve90_r" if bt.kind == "right" else "curve90")
+	elif bt.kind == "left" or bt.kind == "right":
+		var piece := _kit_piece("curve%d%s" % [bt.deg, "_r" if bt.kind == "right" else ""])
 		piece.transform = _kit_xf(bt.fwd, bt.a)
 		root.add_child(piece)
 		_own_belt_surface(bt, piece)
-	_joint(root, end_dir(bt), bt.b)
+	else:
+		# knees: the kit modules carry their own slope, so they sit on a level frame; the downhill ones are the uphill ones run backwards
+		var sl := deg_to_rad(KNEE)
+		var f := bt.fwd
+		var piece := _kit_piece("knee_concave" if bt.kind == "kup" or bt.kind == "kdn2" else "knee_convex")
+		var at := bt.a
+		var nrm := Vector3.UP
+		var face := f
+		match bt.kind:
+			"kup2":
+				nrm = Vector3.UP * cos(sl) - f * sin(sl)
+			"kdn":
+				at = bt.b
+				nrm = Vector3.UP * cos(sl) + f * sin(sl)
+				face = -f
+			"kdn2":
+				at = bt.b
+				face = -f
+		var kb := Basis.looking_at(face, Vector3.UP) * Basis(Vector3.UP, PI / 2.0)
+		piece.transform = Transform3D(kb, at - nrm * BELT_TOP)
+		root.add_child(piece)
+		_own_belt_surface(bt, piece)
+	if bt.joint_end:
+		_joint(root, end_dir(bt), bt.b)
 	# adjustable kit supports under the belt wherever it is clear of the ground
 	var t := 1.0
 	while t < bt.length - 0.3:
@@ -529,6 +644,7 @@ func step(delta: float) -> void:
 			_crush(m, delta)
 	for bt in belts:
 		_run_belt(bt, delta)
+	_scroll_belts(delta)
 	_label_clock -= delta
 	if _label_clock <= 0.0:
 		_label_clock = 0.25
@@ -648,13 +764,26 @@ func _run_belt(bt: Belt, delta: float) -> void:
 	bt.moving = moved
 	if not bt.packets.is_empty() or bt.multi.multimesh.visible_instance_count > 0 or bt.tray.total() > 1e-6:
 		_draw_parcels(bt)
-	if moved and not bt.mats.is_empty():
+## The belt picture moves while the belt does; a Y module's one picture moves while any of its belts does.
+func _scroll_belts(delta: float) -> void:
+	for bt in belts:
+		if bt.mats.is_empty():
+			continue
+		var mv := bt.moving
+		if not mv and bt.group != 0:
+			for o in belts:
+				if o.group == bt.group and o.moving:
+					mv = true
+					break
+		if not mv:
+			continue
 		bt.scroll = fposmod(bt.scroll + belt_speed * delta * bt.uvk, 1000.0)
+		var sg := _scroll_sign * (-1.0 if bt.rev else 1.0)
 		for m1: StandardMaterial3D in bt.mats:
 			if _scroll_axis == 0:
-				m1.uv1_offset.x = bt.scroll * _scroll_sign
+				m1.uv1_offset.x = bt.scroll * sg
 			else:
-				m1.uv1_offset.y = bt.scroll * _scroll_sign
+				m1.uv1_offset.y = bt.scroll * sg
 
 ## ---- direct loading: tipping material onto a belt anywhere along it
 
@@ -724,6 +853,16 @@ func _feed_tray(bt: Belt) -> bool:
 	bt.packets.insert(idx, [d, got])
 	return true
 
+func _has_room(bt: Belt) -> bool:
+	return bt.packets.is_empty() or float((bt.packets.back() as Array)[0]) >= SPACING
+
+## A belt with two outputs (a splitter's trunk) hands parcels out in turn, and skips an output that has no room.
+func _may_take(o: Belt, bt: Belt) -> bool:
+	if o.dst_belts.size() <= 1:
+		return true
+	var want: Belt = o.dst_belts[o.turn % o.dst_belts.size()]
+	return want == bt or not _has_room(want)
+
 ## Takes the next parcel from whatever feeds this belt, or an empty array.
 func _pull(bt: Belt) -> PackedFloat64Array:
 	var n := bt.src_belts.size() + (1 if bt.src_machine != null else 0)
@@ -732,8 +871,10 @@ func _pull(bt: Belt) -> PackedFloat64Array:
 		var got := PackedFloat64Array()
 		if k < bt.src_belts.size():
 			var o: Belt = bt.src_belts[k]
-			if not o.packets.is_empty() and float((o.packets[0] as Array)[0]) >= o.length - 1e-4:
+			if not o.packets.is_empty() and float((o.packets[0] as Array)[0]) >= o.length - 1e-4 and _may_take(o, bt):
 				got = (o.packets.pop_front() as Array)[1]
+				if o.dst_belts.size() > 1:
+					o.turn = (o.dst_belts.find(bt) + 1) % o.dst_belts.size()
 		else:
 			var m := bt.src_machine
 			var from: MaterialStore = m.store if m.kind == "receiver" else m.out
@@ -773,7 +914,8 @@ func to_dict() -> Dictionary:
 		var pk: Array = []
 		for p: Array in bt.packets:
 			pk.append([p[0], Array(p[1])])
-		bs.append({"a": [bt.a.x, bt.a.y, bt.a.z], "b": [bt.b.x, bt.b.y, bt.b.z], "kind": bt.kind, "fwd": [bt.fwd.x, bt.fwd.y, bt.fwd.z],
+		bs.append({"a": [bt.a.x, bt.a.y, bt.a.z], "b": [bt.b.x, bt.b.y, bt.b.z], "kind": bt.kind, "fwd": [bt.fwd.x, bt.fwd.y, bt.fwd.z], "deg": bt.deg, "hidden": bt.hidden, "group": bt.group, "vis": bt.vis,
+			"vis_at": [bt.vis_at.x, bt.vis_at.y, bt.vis_at.z], "vis_dir": [bt.vis_dir.x, bt.vis_dir.y, bt.vis_dir.z], "joint": bt.joint_end,
 			"tray": Array(bt.tray.amounts), "tray_d": bt.tray_d, "packets": pk})
 	return {"machines": ms, "belts": bs, "next_id": next_id}
 
@@ -806,11 +948,14 @@ func from_dict(d: Dictionary) -> void:
 		var a: Array = bd["a"]
 		var b: Array = bd["b"]
 		var bt: Belt
+		var grp := int(bd.get("group", 0))
 		if str(bd.get("kind", "straight")) != "straight":
 			var f: Array = bd["fwd"]
-			bt = add_corner(Vector3(a[0], a[1], a[2]), Vector3(f[0], f[1], f[2]), bd["kind"] == "right")
+			bt = add_special(str(bd["kind"]), Vector3(a[0], a[1], a[2]), Vector3(f[0], f[1], f[2]), int(bd.get("deg", 90)), bool(bd.get("hidden", false)), grp, bool(bd.get("joint", true)))
 		else:
-			bt = add_belt(Vector3(a[0], a[1], a[2]), Vector3(b[0], b[1], b[2]))
+			var va: Array = bd.get("vis_at", [0, 0, 0])
+			var vd: Array = bd.get("vis_dir", [0, 0, -1])
+			bt = add_belt(Vector3(a[0], a[1], a[2]), Vector3(b[0], b[1], b[2]), grp, str(bd.get("vis", "")), Vector3(va[0], va[1], va[2]), Vector3(vd[0], vd[1], vd[2]), bool(bd.get("joint", true)))
 		if bd.has("tray"):
 			bt.tray.amounts = PackedFloat64Array(bd["tray"])
 			bt.tray._fit(6)
@@ -825,13 +970,13 @@ func from_dict(d: Dictionary) -> void:
 # ------------------------------------------------------------------ building: the temporary interface
 
 func hud_text() -> String:
-	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove  [5] left corner  [6] right corner      now: %s\n" % NAMES[tool]
+	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove  [5/6] corner L/R  [7/8] 45 corner L/R  [9] splitter  [0] merger  [-] ramp up  [+] ramp down      now: %s\n" % NAMES[tool]
 	if tool == 2:
 		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   a belt joins whatever it ends at\n" % lift
 	elif tool == 3:
 		t += "[LMB] remove what you are pointing at (its load is sold)\n"
 	elif tool >= 4:
-		t += "[LMB] place   [R] turn (free corners)   [wheel] raise or lower   at an outlet or a belt end it joins by itself\n"
+		t += "[LMB] place   [R] turn (free pieces)   [wheel] raise or lower   at an outlet or a belt end it joins by itself" + ("   [T] merger input: %s\n" % ("left" if merge_left else "right") if tool == 9 else "\n")
 	else:
 		t += "[LMB] place   [R] turn\n"
 	return t + _status
@@ -845,9 +990,16 @@ func toggle(on: bool) -> void:
 func handle_input(e: InputEvent) -> bool:
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
 				tool = e.physical_keycode - KEY_1
 				start_point = Vector3.INF
+				return true
+			KEY_0, KEY_MINUS, KEY_EQUAL:
+				tool = 9 if e.physical_keycode == KEY_0 else (10 if e.physical_keycode == KEY_MINUS else 11)
+				start_point = Vector3.INF
+				return true
+			KEY_T:
+				merge_left = not merge_left
 				return true
 			KEY_R:
 				yaw = wrapf(yaw + PI * 0.25, -PI, PI)
@@ -905,16 +1057,17 @@ func _preview() -> void:
 			_ghost.visible = true
 		_color(_valid)
 	elif tool >= 4:
-		var pl := _corner_plan(p)
+		var pl := _module_plan(p)
 		var f: Vector3 = pl["fwd"]
 		var e: Vector3 = pl["entry"]
-		var why := corner_check(e, f, tool == 5)
+		var mp: Array = pl["pts"]
+		var why := _check_pts(mp)
 		_valid = why == ""
-		_status = "Corner: %s%s" % ["fits" if _valid else why, " (joined on)" if pl["snapped"] else ""]
+		_status = "%s: %s%s" % [NAMES[tool], "fits" if _valid else why, " (joined on)" if pl["snapped"] else ""]
 		(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, 1.5)
 		_ghost.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), e + f * 0.75)
 		_ghost.visible = true
-		_ghost2.global_position = e + f + f.cross(Vector3.UP) * (1.0 if tool == 5 else -1.0)
+		_ghost2.global_position = mp.back()
 		_ghost2.visible = true
 		_color(_valid)
 	else:
@@ -975,6 +1128,47 @@ func _corner_plan(p: Vector3) -> Dictionary:
 			fwd = fwd.normalized()
 			snapped = true
 	return {"entry": entry, "fwd": fwd, "snapped": snapped}
+
+## Where the chosen kit module would go, and the spots that have to clear the ground.
+func _module_plan(p: Vector3) -> Dictionary:
+	var pl := _corner_plan(p)
+	var e: Vector3 = pl["entry"]
+	var f: Vector3 = pl["fwd"]
+	var k := CURVE_R * (1.0 - cos(PI / 4.0))
+	var r45 := CURVE_R * sin(PI / 4.0)
+	if tool == 9 and pl["snapped"]:
+		# the merger's input takes the end of the belt that is there
+		f = f.rotated(Vector3.UP, PI / 4.0 if merge_left else -PI / 4.0)
+		var lf := Vector3.UP.cross(f)
+		e = e - lf * k if merge_left else e + lf * k
+	var lt := Vector3.UP.cross(f)
+	var pts: Array = [e]
+	match tool:
+		4, 5:
+			pts = [e, e + f * CURVE_R, e + (f + f.cross(Vector3.UP) * (1.0 if tool == 5 else -1.0)) * CURVE_R]
+		6, 7:
+			pts = [e, e + f * r45 + f.cross(Vector3.UP) * (1.0 if tool == 7 else -1.0) * k]
+		8:
+			var tb := e + f * TRUNK
+			pts = [e, tb, tb + f * r45 + lt * k, tb + f * r45 - lt * k]
+		9:
+			pts = [e - lt * k, e + lt * k, e + f * (r45 + TRUNK)]
+		10, 11:
+			var s := 1.0 if tool == 10 else -1.0
+			pts = [e, e + f * 1.03 + Vector3.UP * 0.18 * s, e + f * 2.9 + Vector3.UP * 0.86 * s, e + f * 3.93 + Vector3.UP * 1.046 * s]
+	pl["entry"] = e
+	pl["fwd"] = f
+	pl["pts"] = pts
+	return pl
+
+func _check_pts(pts: Array) -> String:
+	for q: Vector3 in pts:
+		var gy := ground_y(q.x, q.z)
+		if is_nan(gy):
+			return "no ground here"
+		if gy > q.y - BELT_TOP - 0.1:
+			return "the ground is in the way: raise it"
+	return ""
 
 func corner_check(entry: Vector3, fwd: Vector3, right: bool) -> String:
 	var side := fwd.cross(Vector3.UP) * (1.0 if right else -1.0)
@@ -1053,12 +1247,24 @@ func click() -> void:
 			add_belt(start_point, ep)
 			start_point = ep
 	elif tool >= 4:
-		var pl := _corner_plan(p)
-		var why := corner_check(pl["entry"], pl["fwd"], tool == 5)
+		var pl := _module_plan(p)
+		var why := _check_pts(pl["pts"])
 		if why != "":
-			said.emit("Can't place the corner: %s" % why)
+			said.emit("Can't place it: %s" % why)
 			return
-		add_corner(pl["entry"], pl["fwd"], tool == 5)
+		var e: Vector3 = pl["entry"]
+		var f: Vector3 = pl["fwd"]
+		match tool:
+			4, 5:
+				add_corner(e, f, tool == 5)
+			6, 7:
+				add_corner(e, f, tool == 7, 45)
+			8:
+				add_split(e, f)
+			9:
+				add_merge(e, f)
+			10, 11:
+				add_ramp(e, f, tool == 10)
 	else:
 		var tgt := _remove_target(p)
 		if tgt["name"] != "":
@@ -1109,6 +1315,14 @@ func remove(obj: Object) -> void:
 		held.add(bt.tray.amounts)
 		bt.node.queue_free()
 		belts.erase(bt)
+		if bt.group != 0:
+			for o in belts.duplicate():
+				if o.group == bt.group:
+					for pk: Array in o.packets:
+						held.add(pk[1])
+					held.add(o.tray.amounts)
+					o.node.queue_free()
+					belts.erase(o)
 	for k in held.amounts.size():
 		eco.money += held.amounts[k] * Economy.PRICES[k]
 	eco.sold.add(held.amounts)

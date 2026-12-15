@@ -1342,3 +1342,80 @@ func mh_test() -> void:
 	await run_for(15.0)
 	check("and it keeps working without a leak", absf(stone_equivalent() - tot2) < 1e-6)
 	ind.clear_all()
+	# ---- the kit modules: splitter, merger, 45 corner, ramps
+	var gy0 := ind.ground_y(-20, -6)
+	var base := Vector3(-20, gy0 + 1.2, -6)
+	var fz := Vector3(0, 0, -1)
+	var sp := ind.add_split(base, fz)
+	var tr: Industry.Belt = sp[0]
+	var bl: Industry.Belt = sp[1]
+	var br: Industry.Belt = sp[2]
+	check("a splitter is a trunk feeding a left and a right branch that leave 45 degrees apart", tr.dst_belts.size() == 2 and tr.dst_belts.has(bl) and tr.dst_belts.has(br) and bl.hidden and bl.length > 1.5 and ind.end_dir(bl).dot(ind.end_dir(br)) < 0.2 and bl.b.x < br.b.x, "%d outputs" % tr.dst_belts.size())
+	var am := PackedFloat64Array([0.1, 0, 0, 0, 0, 0])
+	for k in 4:
+		tr.packets.append([tr.length - 0.0, am.duplicate()])
+		break
+	var n0 := bl.packets.size() + br.packets.size()
+	var inv_s := ind.inventory()
+	for k in 3:
+		tr.packets = [[tr.length, am.duplicate()]]
+		await frames(8)
+	var nl := bl.packets.size()
+	var nr := br.packets.size()
+	check("a splitter hands parcels out in turn", absi(nl - nr) <= 1 and nl + nr >= 2, "left %d, right %d" % [nl, nr])
+	# one output blocked: the other takes everything
+	ind.clear_all()
+	sp = ind.add_split(base, fz)
+	tr = sp[0]
+	bl = sp[1]
+	br = sp[2]
+	bl.packets = [[0.2, am.duplicate()]]
+	tr.turn = tr.dst_belts.find(bl)
+	tr.packets = [[tr.length, am.duplicate()]]
+	await frames(4)
+	check("a splitter skips an output that is full", br.packets.size() == 1 and tr.packets.is_empty() and bl.packets.size() == 1, "right %d, left %d, trunk %d" % [br.packets.size(), bl.packets.size(), tr.packets.size()])
+	# merger: inputs take turns
+	ind.clear_all()
+	var mg := ind.add_merge(base, fz)
+	var mt: Industry.Belt = mg[0]
+	var ml: Industry.Belt = mg[1]
+	var mr: Industry.Belt = mg[2]
+	var out := ind.add_belt(mt.b, mt.b + fz * 7.0)
+	check("a merger has two inputs that meet its trunk, and the trunk leaves level", mt.src_belts.has(ml) and mt.src_belts.has(mr) and mt.dst_belt == out and mt.src_belts.size() == 2 and ml.pts.back().distance_to(mt.a) < 1e-4, "%d inputs" % mt.src_belts.size())
+	var aL := PackedFloat64Array([0.1, 0, 0, 0, 0, 0])
+	var aR := PackedFloat64Array([0, 0.1, 0, 0, 0, 0])
+	for k in 4:
+		ml.packets.append([ml.length - 0.6 * k, aL.duplicate()])
+		mr.packets.append([mr.length - 0.6 * k, aR.duplicate()])
+	await run_for(6.0)
+	var order := ""
+	for pk: Array in out.packets:
+		order = ("L" if float((pk[1] as PackedFloat64Array)[0]) > 0.0 else "R") + order
+	var alt := order.length() >= 6
+	for i in range(1, order.length()):
+		alt = alt and order[i] != order[i - 1]
+	check("a merger takes turns between its inputs", alt, "order %s" % order)
+	# 45 corner and ramps
+	ind.clear_all()
+	var c45 := ind.add_corner(base, fz, true, 45)
+	check("a 45 corner turns an eighth", absf(ind.end_dir(c45).dot(fz) - cos(PI / 4.0)) < 0.06 and c45.b.x > base.x + 0.5, "dot %.3f" % ind.end_dir(c45).dot(fz))
+	ind.clear_all()
+	var up := ind.add_ramp(base, fz, true)
+	var dn := ind.add_ramp(up[2].b, fz, false)
+	var okc: bool = (up[0].b as Vector3).distance_to(up[1].a) < 1e-4 and (up[1].b as Vector3).distance_to(up[2].a) < 1e-4
+	var rise: float = (up[2].b as Vector3).y - base.y
+	check("a ramp climbs about a metre on the kit slope and comes out level, joined end to end", okc and absf(rise - 1.046) < 0.02 and ind.end_dir(up[2]).y < 0.05 and ind.dir_at(up[1], 0.5).y > 0.33 and absf((dn[2].b as Vector3).y - base.y) < 0.02, "rise %.3f, end slope %.3f" % [rise, ind.end_dir(up[2]).y])
+	var js2 := JSON.stringify(ind.to_dict())
+	var nb := ind.belts.size()
+	ind.clear_all()
+	ind.add_split(base, fz)
+	js2 = JSON.stringify(ind.to_dict())
+	ind.clear_all()
+	ind.from_dict(JSON.parse_string(js2))
+	var gr := 0
+	for bt: Industry.Belt in ind.belts:
+		gr += int(bt.group != 0)
+	check("a splitter saves and reloads whole", ind.belts.size() == 3 and gr == 3 and ind.belts[0].dst_belts.size() == 2 and nb == 6, "%d belts" % ind.belts.size())
+	ind.remove(ind.belts[1])
+	check("removing one belt of a module removes the module", ind.belts.is_empty())
+	ind.clear_all()
