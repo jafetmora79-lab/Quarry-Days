@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 var cam: Camera3D
 var frozen := false
+var driving := false        ## aboard a vehicle: the mouse belongs to it
 var step_height := 0.4      ## higher while the wheelbarrow is being heaved out of a hole
 var speed_scale := 1.0      ## below 1 while pushing the wheelbarrow (which also stops running and jumping)
 var _lag := 0.0      ## the eye catches up after a step instead of jumping with the body
@@ -25,7 +26,7 @@ func _init() -> void:
 	floor_constant_speed = true
 
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if e is InputEventMouseMotion and not driving and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-e.relative.x * 0.0025)
 		cam.rotation.x = clampf(cam.rotation.x - e.relative.y * 0.0025, -1.55, 1.55)
 

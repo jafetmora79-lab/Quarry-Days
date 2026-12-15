@@ -22,10 +22,12 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	if "--lift" not in OS.get_cmdline_user_args():
+	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args():
 		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
-		if "--lift" in OS.get_cmdline_user_args():
+		if "--motor" in OS.get_cmdline_user_args():
+			await motor()
+		elif "--lift" in OS.get_cmdline_user_args():
 			await lift()
 		else:
 			await barrow()
@@ -63,7 +65,7 @@ func key(code: Key, down: bool) -> void:
 
 func held() -> float:
 	var e: Economy = main.eco
-	return e.hand.total() + e.bucket.total() + e.barrow.total() + e.hopper.total() + e.sold.total()
+	return e.hand.total() + e.bucket.total() + e.barrow.total() + e.dumper.total() + e.hopper.total() + e.sold.total()
 
 ## Holds W toward `to` with the real controls.
 func push_to(to: Vector3, secs: float) -> void:
@@ -214,3 +216,202 @@ func lift() -> void:
 	check("a 2.2 m wall cannot be climbed", r["highest"] < -2.2 + 1.15 and r["py"] < -1.9 and r["z"] > 1.5, str(r))
 	check("lifted no higher than the limit", r["highest"] > -2.2 + 0.8, "%.2f above the floor" % (r["highest"] + 2.2))
 	check("load kept", absf(main.eco.barrow.total() - 1.5) < 1e-9)
+
+## Holds W (or S) and steers toward `to`, for at most `secs`.
+func drive_to(to: Vector3, secs: float, back := false) -> void:
+	var d: Dumper = main.dumper
+	var code := KEY_S if back else KEY_W
+	key(code, true)
+	for i in int(secs * 60):
+		var want := to - d.position
+		var head := -d.global_basis.z * (-1.0 if back else 1.0)
+		var err := atan2(head.cross(want).y, head.x * want.x + head.z * want.z)     # + = the goal is to the left
+		var go_left := err > 0.03
+		var go_right := err < -0.03
+		if back:
+			var t := go_left
+			go_left = go_right
+			go_right = t
+		key(KEY_A, go_left)
+		key(KEY_D, go_right)
+		await get_tree().physics_frame
+		if Vector2(want.x, want.z).length() < 0.7:
+			break
+	key(code, false)
+	key(KEY_A, false)
+	key(KEY_D, false)
+	key(KEY_SPACE, true)
+	await frames(45)
+	key(KEY_SPACE, false)
+
+func park(at: Vector3, yaw: float) -> void:
+	var d: Dumper = main.dumper
+	d.speed = 0.0
+	d.velocity = Vector3.ZERO
+	d.position = at
+	d.rotation = Vector3(0, yaw, 0)
+	await frames(30)
+
+func shot(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	await frames(10)
+	await RenderingServer.frame_post_draw
+	main.get_viewport().get_texture().get_image().save_png("C:/Users/Themo/AppData/Local/Temp/claude/s/841998656719/scratchpad/%s.png" % name)
+
+func motor() -> void:
+	var d: Dumper = main.dumper
+	var e: Economy = main.eco
+	var p: CharacterBody3D = main.player
+	p.frozen = false
+	await frames(30)
+	p.position = d.position + Vector3(-2.0, 0.1, 0)
+	main.use("dumper", true)
+	check("first E takes ownership (price %d)" % Dumper.SPEC["price"], main.dumper_owned and not d.occupied)
+
+	# loading: shovel, bucket, wheelbarrow
+	e.hand.add([0.4, 0, 0, 0, 0])
+	e.bucket.add([1.0, 0.5, 0, 0, 0])
+	e.barrow.add([0, 2.0, 0, 0, 0])
+	var start := held()
+	main.use("dumper", false)
+	check("shovel loads it", absf(e.dumper.total() - 0.4) < 1e-6)
+	main.bucket.carried = true
+	main.use("dumper", false)
+	for i in 90:
+		await get_tree().physics_frame
+	main.bucket.carried = false
+	check("bucket loads it", absf(e.dumper.total() - 1.9) < 1e-6, "%.2f" % e.dumper.total())
+	main.barrow.position = d.position + Vector3(0, 0.05, 2.6)
+	main.barrow.held = true
+	main.start_pour(e.barrow, e.dumper)
+	for i in 90:
+		main._work(1.0 / 60.0)
+	main.release_barrow()
+	main.barrow_to_yard()
+	check("wheelbarrow loads it", absf(e.dumper.total() - 3.9) < 1e-6, "%.2f" % e.dumper.total())
+
+	main.use("dumper", true)
+	check("boards", d.occupied and get_viewport().get_camera_3d() == d.cam)
+	await park(Vector3(-9, 0.05, 16), 0.0)
+	await shot("cab")
+	var from := d.position
+	await drive_to(Vector3(-9, 0, 6), 6.0)
+	check("drives forward", from.z - d.position.z > 8.0 and absf(d.speed) < 0.1, str(d.position.snappedf(0.01)))
+	from = d.position
+	key(KEY_S, true)
+	await frames(90)
+	key(KEY_S, false)
+	check("reverses", d.position.z - from.z > 1.5 and d.speed < -1.0, "speed %.1f" % d.speed)
+	key(KEY_SPACE, true)
+	await frames(30)
+	key(KEY_SPACE, false)
+	check("brakes", absf(d.speed) < 0.05)
+	d.chase = true
+	await shot("chase")
+	d.chase = false
+
+	# rough ground: shallow shovel dabs all over its path
+	for i in 40:
+		main.excavator.dig(main.tools[0], Vector3(-9.6 + (i % 3) * 0.7, 0.25, 3.0 - (i / 3) * 0.55), Basis(), 0.2)
+	await frames(90)
+	await park(Vector3(-9, 0.05, 6), 0.0)
+	var lowest := 0.0
+	var highest := 0.0
+	key(KEY_W, true)
+	for i in 400:
+		await get_tree().physics_frame
+		lowest = minf(lowest, d.position.y)
+		highest = maxf(highest, d.position.y)
+		if d.position.z < -7.0:
+			break
+	key(KEY_W, false)
+	check("crosses rough ground", d.position.z < -6.0 and lowest > -0.8 and highest < 0.35, "z %.1f, height %.2f..%.2f" % [d.position.z, lowest, highest])
+
+	# a player-built ramp: 3 m wide, 20 %
+	var pl: Planner = main.planner
+	pl.mode = Planner.RAMP
+	pl.place_stake(Vector3(6, 0, 10))
+	pl.place_stake(Vector3(6, -2, 0))
+	pl.mode = Planner.PLATFORM
+	pl.place_stake(Vector3(3, -2, 0.3))
+	pl.place_stake(Vector3(9, -2, -6))
+	for plan in pl.plans:
+		var rows: Array = pl._grid(plan)
+		for layer in 11:
+			for row: PackedVector2Array in rows:
+				for q in row:
+					main.excavator.dig(main.tools[0], Vector3(q.x, 0.2 - layer * 0.25, q.y), Basis(), 0.2, INF, Callable(pl, "floor_at"))
+			await get_tree().process_frame
+	await frames(90)
+	await park(Vector3(6, 0.05, 13), 0.0)
+	await drive_to(Vector3(6, -2, -3), 10.0)
+	check("drives down the ramp", d.position.y < -1.8 and d.position.z < -1.5, str(d.position.snappedf(0.01)))
+	await drive_to(Vector3(6, 0, 14), 14.0, true)
+	check("backs up the ramp", d.position.y > -0.15 and d.position.z > 11.0, str(d.position.snappedf(0.01)))
+	await park(Vector3(6, -1.95, -3), PI)
+	await drive_to(Vector3(6, 0, 14), 14.0)
+	check("drives up the ramp", d.position.y > -0.15 and d.position.z > 11.0, str(d.position.snappedf(0.01)))
+	await park(Vector3(6, -1.95, -3), -PI * 0.5)
+	key(KEY_W, true)
+	var top := -INF
+	for i in 300:
+		await get_tree().physics_frame
+		top = maxf(top, d.position.y)
+	key(KEY_W, false)
+	check("cannot climb a 2 m quarry wall", top < -1.5 and d.position.y > -2.3, "highest %.2f" % top)
+
+	await park(Vector3(-9, 0.05, 16), 0.0)
+	main.use("", true)
+	await frames(30)
+	check("gets out beside it", not d.occupied and p.position.distance_to(d.position) < 3.0 and p.is_on_floor() and get_viewport().get_camera_3d() == p.cam)
+	p.position = d.position + Vector3(-2.0, 0.1, 0)
+	main.use("dumper", true)
+	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 3.4), PI)
+	main.use("", false)
+	await frames(10)
+	check("no tipping nose-first", not main.pouring and e.dumper.total() > 3.8)
+	await park(Vector3(Station.HOPPER_AT.x, 0.05, Station.HOPPER_AT.z - 3.4), 0.0)
+	var money := e.money
+	main.use("", false)
+	await frames(50)
+	await shot("tipping")
+	for i in 1500:
+		await get_tree().physics_frame
+		if e.dumper.total() < 1e-6 and e.hopper.total() < 0.01:
+			break
+	check("tips into the hopper and sells", e.dumper.total() < 1e-6 and e.money > money, "$%.0f, %.2f left" % [e.money - money, e.dumper.total()])
+	check("material conserved", absf(held() - start) < 1e-6, "difference %.6f" % (held() - start))
+
+	if DisplayServer.get_name() == "headless":
+		print("NOT RUN  frame cost while driving (needs a window)")
+	else:
+		await drive_cost()
+	e.dumper.add([0.7, 0, 0, 0, 0])
+	await frames(30)
+	var at := d.position
+	main.save()
+	d.position = Vector3.ZERO
+	e.dumper.amounts = PackedFloat64Array([0, 0, 0, 0, 0])
+	main.dumper_owned = false
+	main._load_state()
+	check("ownership, position and load reload", main.dumper_owned and d.position.distance_to(at) < 0.1 and absf(e.dumper.total() - 0.7) < 1e-9)
+	main.dumper_to_yard()
+	check("recovery keeps the load", not d.occupied and absf(e.dumper.total() - 0.7) < 1e-9 and d.position.distance_to(main.dumper_home()) < 0.1)
+
+func drive_cost() -> void:
+	await park(Vector3(-9, 0.05, 16), 0.0)
+	key(KEY_W, true)
+	key(KEY_A, true)
+	var total := 0.0
+	var worst := 0.0
+	var last := Time.get_ticks_usec()
+	for i in 300:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		total += (now - last) / 1000.0
+		worst = maxf(worst, (now - last) / 1000.0)
+		last = now
+	key(KEY_W, false)
+	key(KEY_A, false)
+	check("frame cost while driving", total / 300.0 < 10.0, "avg %.2f ms, worst %.2f ms" % [total / 300.0, worst])
