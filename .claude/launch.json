@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "timberline-web",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "tools/dev/serve_web.py"
+      ],
+      "port": 8060
+    }
+  ]
+}

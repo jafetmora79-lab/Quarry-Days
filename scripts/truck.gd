@@ -1,7 +1,7 @@
 extends CharacterBody3D
 class_name Truck
-## The player's old pickup. Arcade driving: W/S throttle, A/D steer, Space brake. It can only go where there is road (or the yard): leave the
-## tarmac and it slides along the edge. Drifts and fallen trees stop it. The front of the truck is -Z.
+## The player's old pickup. Arcade driving: W/S throttle, A/D steer, Space brake. It can only go on the road, in the yard and around town: leave
+## them and it slides along the edge. Drifts and fallen trees stop it. The front of the truck is -Z.
 
 const MAX_SPEED := 11.0
 const REVERSE_SPEED := 4.0
@@ -386,15 +386,22 @@ func drive(dt: float, th: float, st: float, br: bool) -> void:
 	for w in wheels:
 		w.rotation.x -= v * dt / 0.42
 
+var _last_ok := Vector2.INF
+
 ## Off the road you are pushed back to its edge: this is a pickup, not a tractor.
 func _clamp_to_road() -> void:
 	if game == null:
 		return
 	var p := Vector2(global_position.x, global_position.z)
-	if game.in_yard(p):
-		return
 	var d: float = game.road_distance(p)
-	if d <= ROAD_LIMIT:
+	if game.in_yard(p) or game.in_town(p) or d <= ROAD_LIMIT:    ## the yard, all of town, and the road
+		_last_ok = p
+		return
+	if _last_ok != Vector2.INF and game.in_town(_last_ok) and p.distance_to(_last_ok) < 3.0:
+		var half: Vector2 = game.TOWN_HALF - Vector2(0.05, 0.05)       ## leaving town somewhere with no road: the edge of town holds you
+		global_position.x = clampf(p.x, game.TOWN.x - half.x, game.TOWN.x + half.x)
+		global_position.z = clampf(p.y, game.TOWN.y - half.y, game.TOWN.y + half.y)
+		v *= 0.96
 		return
 	var q: Vector2 = game.road_nearest(p)
 	var dir := (p - q).normalized()

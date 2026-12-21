@@ -27,6 +27,8 @@ func _process(delta: float) -> void:
 	var dusk := maxf(1.0 - clampf(absf(t - game.s.sunrise()) / 90.0, 0.0, 1.0), 1.0 - clampf(absf(t - game.s.sunset()) / 90.0, 0.0, 1.0))
 	var target := lerpf(0.45, 0.62, clampf(d * 2.0, 0.0, 1.0)) + 0.38 * dusk       ## midday stays gentle (snow must not go yellow), golden hours get the full grade
 	target *= 1.0 - 0.3 * float(game.get("storm"))
+	if game.player_indoors():
+		target *= 0.3                                                           ## indoors the wood and lamplight are warm already: grading them again turns the cabin orange
 	var cold: float = game.s.shiver()
 	target *= 1.0 - 0.5 * cold                                                     ## freezing: the warm grade gives way to the frost
 	_frost = lerpf(_frost, cold, clampf(delta * 0.8, 0.0, 1.0))                     ## the ice creeps in and thaws slowly

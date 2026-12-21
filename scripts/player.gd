@@ -74,7 +74,15 @@ func _ready() -> void:
 		grip.name = "Grip"
 		axe.add_child(grip)
 		_place_grip()
-		body.hold(grip, cam)
+		for side in ["right", "left"]:
+			var arm := (load("res://assets/people/arms_%s.glb" % side) as PackedScene).instantiate() as Node3D
+			arm.top_level = true                  ## placed in the world each frame, on the handle
+			arm.visible = false
+			cam.add_child(arm)
+			for m in arm.find_children("*", "MeshInstance3D", true, false):
+				(m as MeshInstance3D).layers = 2
+				(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			arms.append(arm)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 const EYE := 1.74          ## eye height (was 1.62: the player felt short, "like a minion")
@@ -182,6 +190,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			try_swing()
 	elif event.is_action_pressed("interact"):
+		get_viewport().set_input_as_handled()     ## or the same press reaches the truck you just got into, and gets you straight out
 		interacted.emit()
 
 ## Jumps when standing on the ground (and not too tired). Returns whether it jumped.
@@ -201,8 +210,13 @@ const WIND_UP := 0.42
 const STRIKE := 0.1
 const RECOVER := 0.34
 
+var overhead := false                        ## aiming at a log on the chopping block: the axe comes straight down (Game sets this)
+
 func try_swing() -> void:
 	if swing_cd > 0.0:
+		return
+	if overhead:
+		_chop_down()
 		return
 	swing_cd = WIND_UP + STRIKE + RECOVER + 0.05
 	var wind := Vector3(-22.0, -2.0, -10.0)             ## (yaw, pitch, roll) in degrees: right, a touch up, the axe leaning right
@@ -212,6 +226,53 @@ func try_swing() -> void:
 	tw.tween_method(_swing_pose, wind, hit, STRIKE).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func() -> void: swung.emit())
 	tw.tween_method(_swing_pose, hit, Vector3.ZERO, RECOVER).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+## Splitting: lift the axe high in front of you, edge forward, bring it straight down through the middle of the view, then lift it back.
+var arms: Array[Node3D] = []                 ## right, left: rigid first-person arms (tools/make_view_arms.py), so they can never stretch
+var two_handed := false                      ## both on the handle, for the splitting swing
+const HAND_SIZE := 1.35                      ## the fists are drawn a bit bigger, to close round the thick handle
+
+## Puts each arm on the handle: thumb up the handle, the forearm running back toward the bottom corner of its side of the view.
+func _place_arms() -> void:
+	for i in arms.size():
+		var a := arms[i]
+		a.visible = axe.visible and body.visible and (i == 0 or two_handed)
+		if not a.visible:
+			continue
+		var handle := grip.global_basis.y.normalized()
+		var from := Vector3(0.3, -0.85, 0.45) if i == 0 else Vector3(-0.4, -0.85, 0.4)
+		if i == 0 and not two_handed:
+			from = Vector3(0.6, -0.7, 0.45)
+		var back := cam.global_basis * from.normalized()
+		back = back.lerp(back - handle * back.dot(handle), 0.35).normalized()   ## the wrist bends, as a real one does: the forearm is not forced square to the handle
+		handle = (handle - back * handle.dot(back)).normalized()
+		var at := grip.global_position + (handle * 0.12 if i == 1 else Vector3.ZERO)
+		a.global_transform = Transform3D(Basis(handle.cross(back), handle, back) * Basis.from_scale(Vector3.ONE * body.model.scale.x * HAND_SIZE), at)
+
+func _process(_delta: float) -> void:
+	if body != null:
+		_place_arms()
+
+func _chop_down() -> void:
+	swing_cd = 0.6 + 0.14 + 0.5 + 0.05
+	var rest := Transform3D(Basis.from_euler(axe_rest_rot * (PI / 180.0)), axe_rest_pos)
+	var up := _chop_at(50.0, Vector3(0.02, 0.95, -1.35))          ## both arms up, the axe back over your head, out of the top of the view
+	var down := _chop_at(-68.0, Vector3(0.0, -0.15, -1.35))     ## the edge in the middle of the view, on the log
+	two_handed = true
+	var tw := create_tween()
+	tw.tween_property(axe, "transform", up, 0.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(axe, "transform", down, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func() -> void: swung.emit())
+	tw.tween_interval(0.12)
+	tw.tween_property(axe, "transform", rest, 0.38).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func() -> void: two_handed = false)
+
+## The axe held for splitting: edge facing away, handle pitched `pitch` degrees (+ back over your head), its head at `head` in the view.
+const AXE_HEAD := Vector3(-0.06, 0.25, 0.0)
+func _chop_at(pitch: float, head: Vector3) -> Transform3D:
+	var b := Basis(Vector3.RIGHT, deg_to_rad(pitch)) * Basis(Vector3.UP, -PI * 0.5) * Basis(Vector3.BACK, deg_to_rad(-15.0)) \
+		* Basis.from_euler(axe_rest_rot * (PI / 180.0))
+	return Transform3D(b, head - b * AXE_HEAD)
 
 ## Poses the held axe by turning it about a point below the bottom of the screen (where the hands would be), so the handle end barely moves and the head sweeps through the swing.
 func _swing_pose(p: Vector3) -> void:
@@ -272,6 +333,9 @@ func _physics_process(delta: float) -> void:
 			body.play("walk", moving / WALK)
 		else:
 			body.play("idle")
+		var sway := body.gait(delta) * 0.8      ## the axe moves with his steps
+		if swing_cd <= 0.0 and axe != null:
+			axe.position = axe.position.lerp(axe_rest_pos + sway, clampf(delta * 14.0, 0.0, 1.0))
 	if dir != Vector2.ZERO and is_on_floor():
 		bob += delta * speed * 1.7
 		cam.position.y = EYE + sin(bob) * 0.025

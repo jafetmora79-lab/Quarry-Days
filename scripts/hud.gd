@@ -17,6 +17,7 @@ var landmarks: Array = []
 var logs: int = 0
 var log_cap: int = 3
 var money: int = 0
+var goal: String = ""                    ## the next thing to do (Game.goal_text)
 var planks: int = 0
 var firewood: int = 0
 var firewood_cap: int = 8
@@ -94,6 +95,7 @@ func _draw() -> void:
 	_minimap_ring()
 	_vitals(size, u, font, bold)
 	_day_card(u, font, bold)
+	_goal(u, font, bold)
 	if Settings.show_compass:
 		_compass(size, u, font, bold)
 	_resources(size, u, font, bold)
@@ -191,6 +193,20 @@ func _day_card(u: float, font: Font, bold: Font) -> void:
 		draw_string(font, r.position + Vector2(160, 33) * u, weather_text, HORIZONTAL_ALIGNMENT_LEFT, 72.0 * u, int(14 * u), wcol)
 	if forecast_text != "":
 		draw_string(font, r.position + Vector2(16, 78) * u, forecast_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24.0 * u, int(12 * u), UiStyle.MUTED)
+
+# ---- the goal, under the day card -------------------------------------------------------------------------------------------------
+
+func _goal(u: float, font: Font, bold: Font) -> void:
+	if goal == "":
+		return
+	var fs := int(14 * u)
+	var w := 236.0 * u
+	var th := font.get_multiline_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, w - 28.0 * u, fs).y
+	var top := (16.0 + 66.0 + (18.0 if forecast_text != "" else 0.0) + 8.0) * u
+	var r := Rect2(Vector2(16.0 * u, top), Vector2(w, th + 34.0 * u))
+	UiStyle.draw_panel(self, r)
+	draw_string(bold, r.position + Vector2(14, 18) * u, "NEXT", HORIZONTAL_ALIGNMENT_LEFT, -1, int(12 * u), UiStyle.AMBER)
+	draw_multiline_string(font, r.position + Vector2(14.0 * u, 24.0 * u + font.get_ascent(fs)), goal, HORIZONTAL_ALIGNMENT_LEFT, w - 28.0 * u, fs, -1, UiStyle.CREAM)
 
 # ---- the compass ------------------------------------------------------------------------------------------------------------------
 

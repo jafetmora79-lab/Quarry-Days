@@ -51,6 +51,77 @@ static func place(parent: Node, name: String, pos: Vector3, yaw: float, size: Ve
 		Kit.grade_node(model, 0.8, 0.88)                  ## the painted reds and oranges sit in the game's muted palette
 	return holder
 
+## Cuts a real window hole through a placed wall panel. The hole runs from a0 to a1 along `axis` (0 = x, 2 = z) and y0 to y1 up, in `root`'s space.
+static func cut_opening(holder: Node3D, root: Node3D, axis: int, a0: float, a1: float, y0: float, y1: float) -> void:
+	if holder == null:
+		return
+	for node in holder.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var xf := Transform3D.IDENTITY                 ## mesh -> root
+		var up: Node = mi
+		while up != root:
+			xf = (up as Node3D).transform * xf
+			up = up.get_parent()
+		var out := ArrayMesh.new()
+		for si in mi.mesh.get_surface_count():
+			var a := mi.mesh.surface_get_arrays(si)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var nr: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+			var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV]
+			var index := PackedInt32Array(range(v.size()))
+			if a[Mesh.ARRAY_INDEX] != null:
+				index = a[Mesh.ARRAY_INDEX]
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var count := 0
+			for t in range(0, index.size(), 3):
+				var rest: Array = []                   ## what of this triangle may still fall inside the hole
+				for k in 3:
+					var j := index[t + k]
+					rest.append([v[j], nr[j], uv[j], xf * v[j]])
+				for plane: Array in [[axis, a0, 1.0], [axis, a1, -1.0], [1, y0, 1.0], [1, y1, -1.0]]:
+					var split := _split_poly(rest, plane[0], plane[1], plane[2])
+					var keep: Array = split[0]
+					for k in range(1, keep.size() - 1):
+						for p: Array in [keep[0], keep[k], keep[k + 1]]:
+							st.set_normal(p[1])
+							st.set_uv(p[2])
+							st.add_vertex(p[0])
+							count += 1
+					rest = split[1]
+					if rest.size() < 3:
+						break
+			if count == 0:
+				continue
+			st.commit(out)
+			var mat := mi.get_surface_override_material(si)
+			out.surface_set_material(out.get_surface_count() - 1, mat if mat != null else mi.mesh.surface_get_material(si))
+		for si in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(si, null)
+		mi.mesh = out
+
+## Splits a polygon at a plane: [the part below `at` (or above, when side is -1), the other part]. Points are [vertex, normal, uv, root position].
+static func _split_poly(poly: Array, axis: int, at: float, side: float) -> Array:
+	var keep: Array = []
+	var other: Array = []
+	for i in poly.size():
+		var p: Array = poly[i]
+		var q: Array = poly[(i + 1) % poly.size()]
+		var dp := ((p[3] as Vector3)[axis] - at) * side
+		var dq := ((q[3] as Vector3)[axis] - at) * side
+		if dp <= 0.0:
+			keep.append(p)
+		else:
+			other.append(p)
+		if (dp < 0.0 and dq > 0.0) or (dp > 0.0 and dq < 0.0):
+			var t := dp / (dp - dq)
+			var m := [(p[0] as Vector3).lerp(q[0], t), (p[1] as Vector3).lerp(q[1], t), (p[2] as Vector2).lerp(q[2], t), (p[3] as Vector3).lerp(q[3], t)]
+			keep.append(m)
+			other.append(m)
+	return [keep, other]
+
 ## `enterable`: a real doorway you can walk through into a furnished room; false gives the closed shell with the kit's panelled door on the front.
 static func build(parent: Node, pos: Vector3, yaw: float = 0.0, width: float = 7.0, depth: float = 6.0, enterable: bool = true) -> Node3D:
 	var root := Node3D.new()

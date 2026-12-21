@@ -17,6 +17,18 @@ const STOVE_YAW := 0.0
 const BED_YAW := 0.0
 const BED_SCALE := 1.95
 const STOVE_SCALE := 1.45
+## Where everything in the starting cabin goes (cabin coordinates, metres; the door is on +z). Furniture you can move keeps its own spots in MOVABLE.
+const CABIN_LAYOUT := {
+	"stove": Vector3(-2.2, 0.55, -1.7),          ## centre of its collider; pipe and chimney stand over it
+	"bed": Vector3(2.0, 0.35, -1.4),
+	"table": Vector3(-1.8, 0.0, 1.3),
+	"table_height": 0.48,                        ## the lamp and radio upgrades stand on it
+	"crate": Vector3(2.4, 0.0, 1.5),             ## the food store
+	"crate_width": 0.6,
+	"lantern": Vector3(0.0, 2.06, 0.3),          ## hangs from the ceiling
+	"side_window": [1.15, 0.85, 1.85],           ## opening: width, sill height, head height (centred on WIN_SIDE_Z)
+	"front_window": [1.0, 0.9, 1.75],            ## the same, centred on +-WIN_FRONT_X
+}
 const AXE_DAMAGE := 25.0
 const AXE_COST := 8.0
 const LOG_CAP := 3                       ## a grown man carries three logs
@@ -95,6 +107,7 @@ var firewood: int = 0
 var block: StaticBody3D                  ## the chopping block in the yard
 var block_log: Node3D                    ## the log standing on it
 var block_loaded: bool = false
+const BLOCK_LOG_LEN := 0.6               ## the log as cut to length for the block
 var noise: FastNoiseLite
 var noise2: FastNoiseLite
 var rng := RandomNumberGenerator.new()
@@ -558,7 +571,12 @@ func _build_terrain() -> void:
 		m.uv1_triplanar = true
 		m.uv1_scale = Vector3(0.09, 0.09, 0.09)            ## 128 pixels over about 11 m: chunky pixels, about 9 cm each: clearly readable at walking distance
 	mi.material_override = m
-	terrain_mat = m
+	if snow_tex != null:                                       ## fresh snow: faint pixels, soft swells, glints
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/snow_ground.gdshader")
+		sm.set_shader_parameter("tex", snow_tex)
+		mi.material_override = sm
+	terrain_mat = mi.material_override
 	add_child(mi)
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -720,8 +738,8 @@ func _update_sky() -> void:
 	var d := s.daylight()
 	var t := s.time_of_day()
 	var dusk := maxf(1.0 - clampf(absf(t - s.sunrise()) / 80.0, 0.0, 1.0), 1.0 - clampf(absf(t - s.sunset()) / 80.0, 0.0, 1.0))
-	var day_top := Color(0.28, 0.44, 0.76)
-	var day_hor := Color(0.72, 0.79, 0.93)
+	var day_top := Color(0.4, 0.55, 0.78)          ## a pale, high winter sky
+	var day_hor := Color(0.86, 0.85, 0.89)
 	var night_top := Color(0.015, 0.025, 0.06)
 	var night_hor := Color(0.04, 0.06, 0.12)
 	var k := clampf(d * 2.0, 0.0, 1.0)
@@ -750,7 +768,7 @@ func _update_sky() -> void:
 	if bunker != null and bunker.inside:
 		env.ambient_light_energy = 0.1
 	sun.light_energy = lerpf(0.3, 0.9, clampf(d * 1.6, 0.0, 1.0))      ## the 0.3 at night is the moon * (1.0 - 0.65 * storm)
-	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.78, 0.56).lerp(Color(1.0, 0.95, 0.87), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
+	sun.light_color = Color(0.5, 0.6, 1.0).lerp(Color(1.0, 0.74, 0.5).lerp(Color(1.0, 0.92, 0.8), clampf(d * 1.5, 0.0, 1.0)), clampf(d * 3.0, 0.0, 1.0))
 	sun.rotation_degrees.x = -(6.0 + 26.0 * d) if d > 0.0 else -35.0
 	sun.rotation_degrees.y = 35.0 if d > 0.0 else 215.0
 
@@ -795,22 +813,32 @@ func _build_cabin() -> void:
 	chinked.visible = false
 	chinked.add_to_group("walls_chinked")
 	r.add_child(chinked)
-	HouseKit.place(r, "wall_door", Vector3(0, -0.12, cz), 0.0, Vector3(cx * 2 + 0.5, CABIN_H + 0.12, 0.4))
+	var sw: Array = CABIN_LAYOUT["side_window"]
+	var fw: Array = CABIN_LAYOUT["front_window"]
+	var door_wall := HouseKit.place(r, "wall_door", Vector3(0, -0.12, cz), 0.0, Vector3(cx * 2 + 0.5, CABIN_H + 0.12, 0.4))
+	for wx: float in [-WIN_FRONT_X, WIN_FRONT_X]:
+		HouseKit.cut_opening(door_wall, r, 0, wx - float(fw[0]) * 0.5, wx + float(fw[0]) * 0.5, fw[1], fw[2])
 	for bx: float in [-1.6, 1.6]:
 		HouseKit.place(plain, "wall_plain", Vector3(bx, -0.12, -cz), PI, Vector3(3.3, CABIN_H + 0.12, 0.4))
 		HouseKit.place(chinked, "wall_chinked", Vector3(bx, -0.12, -cz), PI, Vector3(3.3, CABIN_H + 0.12, 0.4))
 	for sx: float in [-1.0, 1.0]:
-		HouseKit.place(r, "wall_shop", Vector3(sx * cx, -0.12, WIN_SIDE_Z), sx * PI * 0.5, Vector3(2.5, CABIN_H + 0.12, 0.4))
+		var side_wall := HouseKit.place(r, "wall_shop", Vector3(sx * cx, -0.12, WIN_SIDE_Z), sx * PI * 0.5, Vector3(2.5, CABIN_H + 0.12, 0.4))
+		HouseKit.cut_opening(side_wall, r, 2, WIN_SIDE_Z - float(sw[0]) * 0.5, WIN_SIDE_Z + float(sw[0]) * 0.5, sw[1], sw[2])
 		HouseKit.place(plain, "wall_plain", Vector3(sx * cx, -0.12, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H + 0.12, 0.4))
 		HouseKit.place(chinked, "wall_chinked", Vector3(sx * cx, -0.12, -1.25), sx * PI * 0.5, Vector3(2.55, CABIN_H + 0.12, 0.4))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * (cx + 0.08), 0.8, WIN_SIDE_Z), sx * PI * 0.5, Vector3(1.45, 1.1, 0.3))
 		HouseKit.place(wins, "window_boarded", Vector3(sx * WIN_FRONT_X, 0.8, cz + 0.12), 0.0, Vector3(1.15, 1.0, 0.25))      ## the front windows are mounted on the door wall's logs
 	# the inside of the walls: half-round logs, with frames round the door and the four windows (the kit panels are modelled from outside only)
-	var side_ops: Array = [[WIN_SIDE_Z, 1.15, 0.85, 1.85]]
-	HouseKit.lining(r, [[Vector3(0, 0, -cz), true, cx * 2.0 - 0.42, Vector3(0, 0, 1), []],
+	var side_ops: Array = [[WIN_SIDE_Z, sw[0], sw[1], sw[2]]]
+	var lining := HouseKit.lining(r, [[Vector3(0, 0, -cz), true, cx * 2.0 - 0.42, Vector3(0, 0, 1), []],
 		[Vector3(-cx, 0, 0), false, cz * 2.0 - 0.42, Vector3(1, 0, 0), side_ops],
 		[Vector3(cx, 0, 0), false, cz * 2.0 - 0.42, Vector3(-1, 0, 0), side_ops],
-		[Vector3(0, 0, cz), true, cx * 2.0 - 0.42, Vector3(0, 0, -1), [[0.0, 1.3, 0.0, 2.05], [-WIN_FRONT_X, 1.0, 0.9, 1.75], [WIN_FRONT_X, 1.0, 0.9, 1.75]]]], CABIN_H, "log")
+		[Vector3(0, 0, cz), true, cx * 2.0 - 0.42, Vector3(0, 0, -1), [[0.0, 1.3, 0.0, 2.05], [-WIN_FRONT_X, fw[0], fw[1], fw[2]], [WIN_FRONT_X, fw[0], fw[1], fw[2]]]]], CABIN_H, "log", Vector2(cx * 2.0 + 0.1, cz * 2.0 + 0.1))      ## with a plank ceiling: it closes the joins to the roof
+	var lm := lining.material_override as StandardMaterial3D
+	if lm.albedo_texture != null:
+		lm.albedo_texture = Kit.soften(lm.albedo_texture, 0.45, 1.12)            ## quieter dark bands between the logs
+	for slab in fl_worn.find_children("*", "MeshInstance3D", true, false):
+		Kit.soften_mesh(slab, 0.45, 1.25)                                        ## the old boards, without the black blotches
 	# collision: boxes behind the panels (the door gap stays open)
 	Kit.box(r, Vector3(0, CABIN_H * 0.5, -cz), Vector3(cx * 2 + 0.4, CABIN_H, 0.35), Color.WHITE, true, false)
 	Kit.box(r, Vector3(-cx, CABIN_H * 0.5, 0), Vector3(0.35, CABIN_H, cz * 2 + 0.4), Color.WHITE, true, false)
@@ -827,8 +855,10 @@ func _build_cabin() -> void:
 		var gmat := Kit._tex_mat("res://assets/textures/T_log_weathered_pixel.png", Color(0.9, 0.8, 0.7), 0.7)
 		gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		ge.material_override = gmat
-	HouseKit.place(brick, "chimney_brick", Vector3(-2.2, CABIN_H - 0.35, -1.7), 0.0, Vector3(0.8, 2.3, 0.8))      ## the brick stack: starts under the roof boards and rises through them
-	Kit.cyl(r, Vector3(-2.2, 1.2 + (CABIN_H - 1.2) * 0.5, -1.7), 0.09, CABIN_H - 1.2, Color(0.16, 0.13, 0.15), Vector3.ZERO, -1.0, 10).set_meta("no_batch", true)      ## the stovepipe from the stove up to it
+	var stove_at: Vector3 = CABIN_LAYOUT["stove"]
+	HouseKit.place(brick, "chimney_brick", Vector3(stove_at.x, CABIN_H, stove_at.z), 0.0, Vector3(0.8, 1.95, 0.8))      ## the brick stack stands on the ceiling, out of the room
+	Kit.cyl(r, Vector3(stove_at.x, CABIN_H - 0.05, stove_at.z), 0.2, 0.06, Color(0.24, 0.22, 0.22), Vector3.ZERO, -1.0, 12).set_meta("no_batch", true)      ## the collar round the pipe
+	Kit.cyl(r, Vector3(stove_at.x, 1.2 + (CABIN_H - 1.2) * 0.5, stove_at.z), 0.09, CABIN_H - 1.2, Color(0.16, 0.13, 0.15), Vector3.ZERO, -1.0, 10).set_meta("no_batch", true)      ## the stovepipe from the stove up to it
 	smoke = CPUParticles3D.new()
 	smoke.position = Vector3(-2.2, CABIN_H + 2.3, -1.7)
 	smoke.amount = 40
@@ -874,14 +904,17 @@ func _build_cabin() -> void:
 	sparks.emitting = false
 	sparks.layers = 2
 	r.add_child(sparks)
+	var hang: Vector3 = CABIN_LAYOUT["lantern"]                ## the one light indoors besides the stove: a lantern you can see
+	HouseKit.place(r, "lantern", hang, 0.0, Vector3(0.3, 0, 0))
+	Kit.cyl(r, Vector3(hang.x, (hang.y + 0.29 + CABIN_H) * 0.5, hang.z), 0.012, CABIN_H - hang.y - 0.29, Color(0.12, 0.1, 0.1), Vector3.ZERO, -1.0, 6)
 	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(0, 2.2, cz + 0.6)
-	lamp.light_color = Color(1.0, 0.75, 0.45)
-	lamp.light_energy = 0.8
-	lamp.omni_range = 7.0
+	lamp.position = hang + Vector3(0, -0.08, 0)
+	lamp.light_color = Color(1.0, 0.82, 0.6)
+	lamp.light_energy = 0.9
+	lamp.omni_range = 5.0
 	r.add_child(lamp)
 	var stove_model := ResourceLoader.exists("res://assets/furniture/FURN_stove.glb")
-	furnace = Kit.box(r, Vector3(-2.2, 0.55, -1.7), Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18), true, not stove_model)
+	furnace = Kit.box(r, stove_at, Vector3(0.8, 0.9, 0.8), Color(0.16, 0.16, 0.18), true, not stove_model)
 	furnace.add_to_group("furnace")
 	if stove_model:
 		# the Meshy cast-iron stove with its firewood rack and kettle (the box above stays as its collider)
@@ -894,9 +927,6 @@ func _build_cabin() -> void:
 		if sm_ != null:
 			for mi_ in sm_.find_children("*", "MeshInstance3D", true, false):
 				(mi_ as MeshInstance3D).set_meta("no_batch", true)
-		# the dark collar where the stove's pipe meets the chimney
-		var collar := Kit.cyl(r, Vector3(-2.2, 1.18, -1.7), 0.16, 0.08, Color(0.2, 0.15, 0.18), Vector3.ZERO, -1.0, 10)
-		collar.set_meta("no_batch", true)
 	var glow := MeshInstance3D.new()
 	var gm := BoxMesh.new()
 	gm.size = Vector3(0.4, 0.24, 0.02) if stove_model else Vector3(0.5, 0.35, 0.05)
@@ -912,18 +942,23 @@ func _build_cabin() -> void:
 	furnace_light = OmniLight3D.new()
 	furnace_light.position = Vector3(0, 0.6, 0.6)
 	furnace_light.light_color = Color(1.0, 0.6, 0.3)
-	furnace_light.omni_range = 7.0
+	furnace_light.omni_range = 4.5
 	furnace_light.light_energy = 0.0
 	furnace.add_child(furnace_light)
 	var bed_model := ResourceLoader.exists("res://assets/furniture/FURN_bed.glb")
-	bed = Kit.box(r, Vector3(2.0, 0.35, -1.4), Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22), true, not bed_model)
+	bed = Kit.box(r, CABIN_LAYOUT["bed"], Vector3(1.0, 0.5, 2.0), Color(0.55, 0.25, 0.22), true, not bed_model)
 	bed.add_to_group("bed")
 	if bed_model:
 		Kit.model_on(bed, "res://assets/furniture/FURN_bed.glb", Vector2(0.0, 0.0), 0.1 - bed.position.y, BED_YAW, BED_SCALE)
-	food = Kit.box(r, Vector3(2.4, 0.3, 1.5), Vector3(0.6, 0.5, 0.6), Color(0.6, 0.5, 0.3))
+	var crate_at: Vector3 = CABIN_LAYOUT["crate"]
+	var crate_w: float = CABIN_LAYOUT["crate_width"]
+	food = Kit.box(r, crate_at + Vector3(0, 0.3, 0), Vector3(crate_w, 0.5, crate_w), Color.WHITE, true, false)
 	food.add_to_group("food")
-	Kit.box(r, Vector3(-1.9, 0.45, 1.3), Vector3(1.0, 0.07, 0.7), Color(0.3, 0.2, 0.12))
-	Kit.box(r, Vector3(-1.9, 0.22, 1.3), Vector3(0.9, 0.4, 0.6), Color(0.3, 0.2, 0.12), false)
+	HouseKit.place(r, "barrel_crate", crate_at + Vector3(0, 0.1, 0), 0.0, Vector3(crate_w, 0, 0))
+	var table_at: Vector3 = CABIN_LAYOUT["table"]
+	var table_h: float = CABIN_LAYOUT["table_height"]
+	HouseKit.place(r, "workbench", table_at, 0.0, Vector3(0, table_h, 0))
+	Kit.box(r, table_at + Vector3(0, table_h * 0.5, 0), Vector3(0.78, table_h, 0.38), Color.WHITE, true, false)
 
 ## What makes the starting cabin look lived in (after the reference picture): a brick chimney with a snowy cap, icicles hanging from the front eave, framed windows with sills
 ## and a warm glow that spills onto the snow, a lantern by the door, door trim, two steps up to it and firewood stacked against the wall. Purely visual (no collision).
@@ -936,8 +971,8 @@ func _build_cabin_details() -> void:
 		var spill := OmniLight3D.new()
 		spill.position = Vector3(wx0, 1.3, cz + 1.4)
 		spill.light_color = Color(1.0, 0.68, 0.38)
-		spill.light_energy = 0.55
-		spill.omni_range = 5.5
+		spill.light_energy = 0.3
+		spill.omni_range = 2.4
 		spill.shadow_enabled = false
 		r.add_child(spill)
 	# the stone foundation, and the kit steps up to the door
@@ -953,7 +988,7 @@ func _build_cabin_details() -> void:
 	lan.position = Vector3(lx, 1.9, cz + 0.7)
 	lan.light_color = Color(1.0, 0.72, 0.4)
 	lan.light_energy = 0.8
-	lan.omni_range = 6.5
+	lan.omni_range = 3.0
 	lan.shadow_enabled = false
 	r.add_child(lan)
 	# firewood stacked against the west wall by the door: the Meshy woodshed with its snowy roof and chopping block
@@ -992,10 +1027,10 @@ func _build_cabin_yard() -> void:
 	HouseKit.place(r, "log_pile", Vector3(5.0, 0, -4.6), 0.0, Vector3(2.6, 1.2, 1.4))
 	Kit.box(r, Vector3(5.0, 0, -4.6) + Vector3(0, 0.60, 0), Vector3(2.6, 1.2, 1.4), Color.WHITE, true, false).rotation.y = 0.0
 	# stumps of trees already cut, a chopping block, logs on the ground
-	for p in [Vector3(-8.5, 0, 0.5), Vector3(-9.8, 0, 6.0), Vector3(8.5, 0, -7.5), Vector3(10.2, 0, 2.5), Vector3(-4.5, 0, 9.0), Vector3(6.5, 0, 8.5)]:
+	for p in [Vector3(-8.5, 0, 0.5), Vector3(-9.8, 0, 6.0), Vector3(8.5, 0, -7.5), Vector3(10.2, 0, 2.5), Vector3(-4.5, 0, 9.0), Vector3(10.8, 0, -5.0)]:
 		decor_piece(r, "tree:stump", p, p.x * 0.7, 1.0)
 	decor_piece(r, "tree:stump", Vector3(-5.0, 0, 3.8), 0.0, 0.85)
-	for p in [Vector3(-8.0, 0, 3.2), Vector3(9.0, 0, 5.5), Vector3(-2.5, 0, 9.8)]:
+	for p in [Vector3(-8.0, 0, 3.2), Vector3(-10.2, 0, 9.4), Vector3(-2.5, 0, 9.8)]:
 		decor_piece(r, "tree:log", p, p.z * 0.8, 1.2)
 	# trash, bins and the bicycle
 	Kit.model(r, "res://assets/veil/Street_Props/SP_TrashBin_Public.glb", Vector3(10.2, 0, 9.4), 0.4)
@@ -1046,37 +1081,110 @@ func _build_chopping_block(pos: Vector3) -> void:
 	block_log.position = Vector3(0, 0.56 if block_model else 0.62, 0)
 	block_log.visible = false
 	block.add_child(block_log)
-	var upright := MeshInstance3D.new()                  ## the log standing on the block is the same bark log you carry, half length
+	var upright := MeshInstance3D.new()                  ## the bark log you carry, cut short, standing upright in the middle of the block
 	upright.mesh = _log_mesh()
-	upright.scale = Vector3(1.0, 0.5, 1.0)
-	upright.position = Vector3(0, 0.3, 0)
+	upright.scale = Vector3(1.0, BLOCK_LOG_LEN / 1.2, 1.0)
+	upright.position = Vector3(0, BLOCK_LOG_LEN * 0.5, 0)
 	block_log.add_child(upright)
 	# a few chips of wood already scattered around it (the Meshy block has its own)
 	for i in (0 if block_model else 6):
 		var a := i * 1.05
 		Kit.box(cabin_root, pos + Vector3(cos(a) * 0.8, 0.04, sin(a) * 0.8), Vector3(0.18, 0.06, 0.07), Color(0.6, 0.45, 0.28), false).rotation.y = a * 2.0
 
-## Splits the log standing on the block: two pieces of firewood fly off and land in the arms.
-func _split_log() -> void:
+## The axe comes down through the middle of the log: it splits down its length, the halves topple off both sides of the block and stay on the
+## ground until you pick them up.
+func _split_log(pieces: int = 2) -> void:
 	block_loaded = false
 	block_log.visible = false
-	var base := block.global_position + Vector3(0, 0.9, 0)
-	for sgn in [-1.0, 1.0]:
-		var half := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.17
-		cm.bottom_radius = 0.17
-		cm.height = 0.55
-		cm.radial_segments = 8
-		half.mesh = cm
-		half.material_override = Kit.mat(Color(0.55, 0.4, 0.24))
-		half.position = base
-		add_child(half)
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(half, "position", base + Vector3(sgn * 0.8, -0.55, 0.2 * sgn), 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(half, "rotation_degrees:z", sgn * 80.0, 0.35)
-		tw.chain().tween_callback(half.queue_free)
+	var across := block_log.global_transform.basis.x.normalized()     ## to your right
+	var toward := block_log.global_transform.basis.z.normalized()     ## toward you
+	var yaw := block_log.global_rotation.y
+	for i in pieces:
+		var sgn := 1.0 if i % 2 == 0 else -1.0
+		var away := across * sgn if i < 2 else toward
+		var at := block_log.global_position + Vector3(0, BLOCK_LOG_LEN * 0.5 + 0.03, 0) + away * 0.07
+		_drop_wood(at, yaw + (0.0 if sgn > 0.0 else PI), away * 1.7 + Vector3(0, 1.4, 0))
+
+## Half of a log split lengthwise: the bark half of the log's own mesh (the +x side), with the pale split face across it.
+var _half_cache: ArrayMesh = null
+func _half_log_mesh() -> ArrayMesh:
+	if _half_cache != null:
+		return _half_cache
+	var whole := _log_mesh()
+	_half_cache = ArrayMesh.new()
+	for si in whole.get_surface_count():
+		var a := whole.surface_get_arrays(si)
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var nr: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV]
+		var index := PackedInt32Array()
+		if a[Mesh.ARRAY_INDEX] != null:
+			index = a[Mesh.ARRAY_INDEX]
+		if index.is_empty():
+			index = PackedInt32Array(range(v.size()))
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for t in range(0, index.size(), 3):
+			if minf(v[index[t]].x, minf(v[index[t + 1]].x, v[index[t + 2]].x)) < -0.001:
+				continue
+			for k in 3:
+				st.set_normal(nr[index[t + k]])
+				st.set_uv(uv[index[t + k]])
+				st.add_vertex(v[index[t + k]])
+		st.commit(_half_cache)
+		_half_cache.surface_set_material(_half_cache.get_surface_count() - 1, whole.surface_get_material(si))
+	var face := SurfaceTool.new()
+	face.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for q: Vector2 in [Vector2(-0.2, -0.6), Vector2(0.2, 0.6), Vector2(0.2, -0.6), Vector2(-0.2, -0.6), Vector2(-0.2, 0.6), Vector2(0.2, 0.6)]:
+		face.set_normal(Vector3.LEFT)
+		face.add_vertex(Vector3(0.0, q.y, q.x))
+	face.commit(_half_cache)
+	var pale := StandardMaterial3D.new()
+	pale.albedo_color = Color(0.86, 0.68, 0.43)
+	pale.roughness = 1.0
+	pale.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_half_cache.surface_set_material(_half_cache.get_surface_count() - 1, pale)
+	return _half_cache
+
+## One half of a split log: a loose body with real physics, like the felled logs. `push` (world) sends it toppling off the block.
+func _drop_wood(at: Vector3, yaw: float, push: Vector3 = Vector3.ZERO) -> void:
+	var rb := RigidBody3D.new()
+	rb.mass = 4.0
+	rb.linear_damp = 0.5
+	rb.angular_damp = 1.5
+	rb.continuous_cd = true
+	var pm := PhysicsMaterial.new()
+	pm.friction = 1.0
+	pm.bounce = 0.04
+	rb.physics_material_override = pm
+	rb.add_to_group("split_wood")
+	var size := Vector3(1.0, BLOCK_LOG_LEN / 1.2, 1.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _half_log_mesh()
+	mi.scale = size
+	rb.add_child(mi)
+	var pts := PackedVector3Array()
+	for v: Vector3 in _half_log_mesh().get_faces():
+		pts.append(v * size)
+	var hull := ConvexPolygonShape3D.new()
+	hull.points = pts
+	var cs := CollisionShape3D.new()
+	cs.shape = hull
+	rb.add_child(cs)
+	add_child(rb)
+	rb.global_position = at
+	rb.rotation.y = yaw
+	if push != Vector3.ZERO:
+		rb.linear_velocity = push
+		rb.angular_velocity = push.cross(Vector3.DOWN).normalized() * 3.5        ## the top tips outward
+
+## Split pieces still lying on the ground.
+func wood_on_ground() -> int:
+	var n := 0
+	for w in get_tree().get_nodes_in_group("split_wood"):
+		if not w.is_queued_for_deletion():
+			n += 1
+	return n
 
 # ---- forest ------------------------------------------------------------------------------------------------------------
 
@@ -3124,6 +3232,8 @@ func prompt_for(o: Object) -> String:
 		return "E: talk (%s)" % String(o.get_meta("shop")).to_upper()
 	if o.is_in_group("log"):
 		return "E: pick up log" if logs_carried < econ.log_cap() else "Hands full"
+	if o.is_in_group("split_wood"):
+		return "E: pick up firewood" if firewood < econ.firewood_cap() else "Arms full"
 	if o.is_in_group("furnace"):
 		if firewood > 0:
 			return "E: put firewood in the furnace"
@@ -3206,14 +3316,13 @@ func apply_swing(o: Object) -> String:
 	if o != null and o.is_in_group("block"):
 		if not block_loaded:
 			return "empty"
-		if firewood + econ.split_yield() > econ.firewood_cap():
+		if firewood + wood_on_ground() + econ.split_yield() > econ.firewood_cap():
 			hud.say("Your arms are full of firewood. Feed the furnace first.")
 			return "full"
 		if not s.spend_stamina(econ.split_cost()):
 			hud.say("Too tired to swing. Catch your breath.")
 			return "tired"
-		_split_log()
-		firewood += econ.split_yield()
+		_split_log(econ.split_yield())
 		hud.firewood = firewood
 		return "split"
 	if econ.has("shovel") and o != null and o is StaticBody3D and o.get_parent() == self and not o.is_in_group("tree"):
@@ -3268,6 +3377,15 @@ func apply_interact(o: Object) -> String:
 		return "shop"
 	if o.is_in_group("berry_bush"):
 		return pick_berries(o)
+	if o.is_in_group("split_wood"):
+		if firewood >= econ.firewood_cap():
+			hud.say("Your arms are full of firewood. Feed the furnace first.")
+			return "full"
+		firewood += 1
+		o.remove_from_group("split_wood")
+		o.queue_free()
+		hud.firewood = firewood
+		return "picked"
 	if o.is_in_group("block"):
 		if block_loaded:
 			hud.say("Swing the axe to split it.")
@@ -3278,6 +3396,7 @@ func apply_interact(o: Object) -> String:
 		logs_carried -= 1
 		block_loaded = true
 		block_log.visible = true
+		block_log.global_rotation.y = player.rotation.y        ## the split will run away from you, under the axe
 		hud.logs = logs_carried
 		return "placed"
 	if o.is_in_group("furnace"):
@@ -3514,8 +3633,8 @@ func _apply_furniture() -> void:
 				Kit.box(n, Vector3(0, 1.94, -2.24), Vector3(0.03, 0.2, 0.02), Color(0.1, 0.1, 0.1), false)
 				Kit.box(n, Vector3(0.05, 1.9, -2.24), Vector3(0.14, 0.03, 0.02), Color(0.1, 0.1, 0.1), false)
 			"rug":
-				Kit.box(n, Vector3(0, 0.115, 0.3), Vector3(2.4, 0.02, 1.7), Color(0.55, 0.2, 0.18), false)
-				Kit.box(n, Vector3(0, 0.126, 0.3), Vector3(2.0, 0.01, 1.3), Color(0.8, 0.65, 0.4), false)
+				Kit.box(n, Vector3(0, 0.115, 0.3), Vector3(2.4, 0.02, 1.7), Color(0.36, 0.14, 0.13), false)
+				Kit.box(n, Vector3(0, 0.126, 0.3), Vector3(2.0, 0.01, 1.3), Color(0.5, 0.38, 0.26), false)
 			"lamp":
 				Kit.cyl(n, Vector3(-1.9, 0.52, 1.3), 0.07, 0.1, Color(0.25, 0.2, 0.15))
 				var sh := Kit.cyl(n, Vector3(-1.9, 0.68, 1.3), 0.2, 0.2, Color(1.0, 0.85, 0.55), Vector3.ZERO, 0.12, 10)
@@ -3551,9 +3670,8 @@ func _apply_furniture() -> void:
 
 			"bedroom":
 				# the sleeping corner becomes a room of its own: a hanging curtain wall with a doorway, a nightstand with a lamp, a quilt and a rug by the bed
-				Kit.box(n, Vector3(0.9, 1.3, -0.35), Vector3(0.12, 2.5, 1.5), Color(0.5, 0.36, 0.24), false)
-				Kit.box(n, Vector3(0.9, 1.3, -2.2), Vector3(0.12, 2.5, 0.6), Color(0.5, 0.36, 0.24), false)
-				Kit.box(n, Vector3(0.9, 2.32, -1.5), Vector3(0.12, 0.4, 0.9), Color(0.5, 0.36, 0.24), false)
+				HouseKit.place(n, "partition", Vector3(0.9, 0.1, -0.3), PI * 0.5, Vector3(1.4, 2.0, 0.14))      ## two runs with a 0.9 m doorway between
+				HouseKit.place(n, "partition", Vector3(0.9, 0.1, -2.2), PI * 0.5, Vector3(0.6, 2.0, 0.14))
 				Kit.box(n, Vector3(2.0, 0.64, -1.4), Vector3(0.96, 0.05, 1.95), Color(0.3, 0.4, 0.55), false)
 				Kit.box(n, Vector3(2.0, 0.7, -2.1), Vector3(0.8, 0.12, 0.4), Color(0.9, 0.88, 0.82), false)
 				Kit.box(n, Vector3(2.4, 0.3, -2.3), Vector3(0.45, 0.6, 0.4), Color(0.4, 0.28, 0.18))
@@ -3674,7 +3792,7 @@ func _apply_furniture() -> void:
 				Kit.sign_text(n, "TIMBERLINE LODGE", Vector3(0, CABIN_H + 1.3, CABIN_HALF.y + 0.6), 60)
 				for bk in get_tree().get_nodes_in_group("brick_chimney"):
 					(bk as Node3D).visible = false
-				HouseKit.place(n, "chimney", Vector3(-2.2, CABIN_H - 0.35, -1.7), 0.0, Vector3(1.0, 2.4, 1.0))       ## the fieldstone chimney replaces the brick one
+				HouseKit.place(n, "chimney", Vector3(-2.2, CABIN_H, -1.7), 0.0, Vector3(1.0, 2.05, 1.0))       ## the fieldstone chimney replaces the brick one
 				for li in 9:
 					Kit.glow(n, Vector3(-3.6 + li * 0.9, 2.6, CABIN_HALF.y + 3.05), Vector2(0.16, 0.16))
 
@@ -3778,7 +3896,7 @@ func save_game() -> bool:
 		"econ": econ.to_dict(),
 		"cans": cans,
 		"logs": logs_carried,
-		"firewood": firewood,
+		"firewood": firewood, "ground_wood": wood_on_ground(),
 		"player": {"x": player.global_position.x, "y": player.global_position.y, "z": player.global_position.z, "yaw": player.rotation.y, "pitch": player.pitch},
 		"felled": felled,
 		"fog": fog.to_base64(),
@@ -3817,6 +3935,9 @@ func load_game() -> bool:
 	cans = int(d.get("cans", cans))
 	logs_carried = int(d.get("logs", 0))
 	firewood = int(d.get("firewood", 0))
+	for i in int(d.get("ground_wood", 0)):              ## split wood left lying by the block
+		var at := block.global_position + Vector3(cos(i * 1.3) * 0.85, 0.0, sin(i * 1.3) * 0.85)
+		_drop_wood(at + Vector3(0, 0.4, 0), i * 1.3)
 	for k in (d.get("berries", {}) as Dictionary):
 		var bi := int(k)
 		if bi >= 0 and bi < berry_bushes.size():
@@ -4022,6 +4143,27 @@ func _build_road_blocks() -> void:
 func _remove_block(b: RoadBlock) -> void:
 	blocks.erase(b.id)
 	b.queue_free()
+
+## The one thing to do next, shown under the day card. "" once the story is over.
+func goal_text() -> String:
+	if s.fuel <= 0.0 and (s.is_night() or fmod(s.minutes, 1440.0) >= 15.0 * 60.0):
+		if firewood > 0:
+			return "Feed the furnace before the cold sets in."
+		return "The furnace is out. Split logs on the chopping block for firewood."
+	if not blocks.is_empty():
+		if econ.has("shovel"):
+			return "Dig out the road: %d blockage%s left." % [blocks.size(), "" if blocks.size() == 1 else "s"]
+		var price: int = econ.find("shovel").get("price", 30)
+		if econ.money >= price:
+			return "Buy a snow shovel at the tool shop in Pinecrest ($%d)." % price
+		return "Chop wood and sell it at the sawmill to buy a shovel ($%d of $%d)." % [econ.money, price]
+	if bunker == null or bunker.story_done:
+		return ""
+	if bunker.stage == 0:
+		return "Something is buried in the forest. Listen for ground that sounds hollow."
+	if not bunker.parts_fitted:
+		return "Repair the shelter's generator. The tool shop sells parts."
+	return "Fuel the generator and read the last note in the shelter."
 
 func _on_block_cleared(b: RoadBlock) -> void:
 	var pos := b.global_position
@@ -4319,4 +4461,7 @@ func _process(delta: float) -> void:
 	hud.logs = logs_carried
 	hud.firewood = firewood
 	hud.money = econ.money
+	hud.goal = goal_text()
+	var aimed := _target()
+	player.overhead = block_loaded and aimed != null and aimed.is_in_group("block")
 	hud.planks = econ.planks

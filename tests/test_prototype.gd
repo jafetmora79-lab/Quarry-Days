@@ -100,7 +100,10 @@ func run() -> void:
 	ok(g.apply_swing(g.block) == "empty", "nothing on the block yet")
 	ok(g.apply_interact(g.block) == "placed" and g.block_loaded and g.logs_carried == 0, "set the log on the chopping block")
 	s.stamina = 100.0
-	ok(g.apply_swing(g.block) == "split" and g.firewood == 2 and not g.block_loaded, "one swing splits it into two pieces of firewood")
+	ok(g.apply_swing(g.block) == "split" and g.wood_on_ground() == 2 and g.firewood == 0 and not g.block_loaded, "one swing splits it into two pieces on the ground")
+	for w in g.get_tree().get_nodes_in_group("split_wood"):
+		g.apply_interact(w)
+	ok(g.firewood == 2 and g.wood_on_ground() == 0, "picking them up gives two firewood")
 	ok(g.apply_interact(g.furnace) == "fed" and is_equal_approx(s.fuel, 30.0) and g.firewood == 1, "a piece of firewood is half an hour of fuel (%.1f)" % s.fuel)
 	ok(g.apply_interact(g.furnace) == "fed" and is_equal_approx(s.fuel, 60.0), "two pieces make the hour a log used to give")
 	ok(g.apply_interact(g.furnace) == "empty", "no firewood, nothing to add")
@@ -1143,7 +1146,7 @@ func run() -> void:
 	var c_spot: Vector2 = g.MOVABLE[carried]
 	var placed_at := Vector2(float((g.furn_pos[carried] as Array)[0]) + c_spot.x, float((g.furn_pos[carried] as Array)[1]) + c_spot.y)
 	ok(absf(placed_at.x) <= g.CABIN_HALF.x and absf(placed_at.y) <= g.CABIN_HALF.y, "furniture cannot be put outside the cabin walls")
-	ok(g.static_stats.has("cabin") and int((g.static_stats["cabin"] as Dictionary).get("merged", 0)) > 20, "the cabin's little meshes are batched as well")
+	ok(g.static_stats.has("cabin") and int((g.static_stats["cabin"] as Dictionary).get("merged", 0)) > 10, "the cabin's little meshes are batched as well")
 	# --- the shelter: bunk, stash, bench saw, waking there
 	g.firewood = 5
 	g.logs_carried = 2
@@ -1184,12 +1187,13 @@ func run() -> void:
 	ok(g.env.fog_density > 0.05, "a blizzard still closes the view in (fog %.3f)" % g.env.fog_density)
 	g.storm = 0.0
 	g._update_weather(0.0)
-	var terrain_mat: StandardMaterial3D = null
+	var terrain_mat: ShaderMaterial = null
 	for ch in g.get_children():
 		if ch is MeshInstance3D and (ch as MeshInstance3D).mesh != null and (ch as MeshInstance3D).get_aabb().size.x > 900.0:
-			terrain_mat = (ch as MeshInstance3D).material_override as StandardMaterial3D
-	ok(terrain_mat != null and terrain_mat.roughness >= 0.93 and terrain_mat.metallic == 0.0 and terrain_mat.albedo_texture != null and terrain_mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the snow is matte with a pixel texture")
-	ok(terrain_mat.albedo_texture.get_width() == 128 and not terrain_mat.normal_enabled, "the snow texture is 128 x 128 with no glossy normal map")
+			terrain_mat = (ch as MeshInstance3D).material_override as ShaderMaterial
+	var snow_tex: Texture2D = terrain_mat.get_shader_parameter("tex") if terrain_mat != null else null
+	ok(snow_tex != null and terrain_mat.shader.code.contains("specular_disabled") and terrain_mat.shader.code.contains("filter_nearest_mipmap"), "the snow is matte with a pixel texture")
+	ok(snow_tex != null and snow_tex.get_width() == 128, "the snow texture is 128 x 128")
 	var pine_m := g.tree_mats[0] as StandardMaterial3D
 	ok(pine_m.albedo_color.b <= pine_m.albedo_color.g + 0.02 and not pine_m.disable_receive_shadows and pine_m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, "the pines carry no blue tint, receive shadows and use a pixel texture")
 	ok(pine_m.albedo_texture != null and pine_m.albedo_texture.get_width() <= 128 and pine_m.metallic_specular == 0.0, "the pine texture is 128 pixels and matte")

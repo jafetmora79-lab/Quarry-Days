@@ -265,6 +265,41 @@ static func pixelate_node(node: Node, size: int = 128) -> void:
 		if m.material_override != null:
 			m.material_override = pixelate(m.material_override, size)
 
+## A calmer copy of a pixel texture: each pixel pulled toward the average (keep = how much contrast stays), then brightened by `lift`.
+static var _soft: Dictionary = {}
+static func soften(tex: Texture2D, keep: float, lift: float) -> Texture2D:
+	var key := "%d %.2f %.2f" % [tex.get_rid().get_id(), keep, lift]
+	if _soft.has(key):
+		return _soft[key]
+	var img := tex.get_image()
+	if img == null:                                ## headless: no pixel data to work on
+		return tex
+	img = img.duplicate() as Image
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	var one := img.duplicate() as Image
+	one.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
+	var avg := one.get_pixel(0, 0)
+	for y in img.get_height():
+		for x in img.get_width():
+			var p := avg.lerp(img.get_pixel(x, y), keep)
+			img.set_pixel(x, y, Color(minf(p.r * lift, 1.0), minf(p.g * lift, 1.0), minf(p.b * lift, 1.0), img.get_pixel(x, y).a))
+	img.generate_mipmaps()
+	_soft[key] = ImageTexture.create_from_image(img)
+	return _soft[key]
+
+## `soften` on every textured surface of one mesh.
+static func soften_mesh(mi: MeshInstance3D, keep: float, lift: float) -> void:
+	for si in mi.mesh.get_surface_count():
+		var m := mi.get_surface_override_material(si)
+		if m == null:
+			m = mi.mesh.surface_get_material(si)
+		if m is StandardMaterial3D and (m as StandardMaterial3D).albedo_texture != null:
+			var copy := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+			copy.albedo_texture = soften(copy.albedo_texture, keep, lift)
+			mi.set_surface_override_material(si, copy)
+
 ## Like `model`, but the model is lifted or sunk so that its lowest point is exactly at `ground_y` (Meshy models have their origin in the middle, so placing them at a height
 ## buries half of them). `pos` is x and z in the parent's space.
 static func model_on(parent: Node3D, path: String, pos: Vector2, ground_y: float, yaw: float = 0.0, scale: float = 1.0) -> Node3D:
@@ -633,6 +668,63 @@ static func sign_text(parent: Node, text: String, pos: Vector3, size: int = 72) 
 	parent.add_child(l)
 
 ## A walk-in building built facing +z (the door side), then turned by `yaw`. opts: h, porch, awning (Color), chimney, steeple, pumps.
+## Deep snow banked up against the back and side walls (the front, with its door, stays swept). Looks only: nothing to bump into.
+static func snow_drifts(root: Node3D, size: Vector2) -> void:
+	var hx := size.x * 0.5
+	var hz := size.y * 0.5
+	var ball := SphereMesh.new()
+	ball.radius = 1.0
+	ball.height = 2.0
+	ball.radial_segments = 12         ## few faces: the heaps stay low-poly
+	ball.rings = 6
+	var fresh := ShaderMaterial.new()  ## the same snow as the ground, so a heap is part of it and not a rock
+	fresh.shader = load("res://shaders/snow_ground.gdshader")
+	fresh.set_shader_parameter("tex", load("res://assets/textures/T_snow_pixel.png"))
+	fresh.set_shader_parameter("tint", Vector3(0.98, 0.99, 1.02))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(absf(root.position.x * 31.0 + root.position.z * 17.0))
+	for wall: Array in [[Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz)], [Vector3(-hx, 0, -hz), Vector3(-hx, 0, hz - 0.6)], [Vector3(hx, 0, -hz), Vector3(hx, 0, hz - 0.6)]]:
+		var a: Vector3 = wall[0]
+		var run: Vector3 = (wall[1] as Vector3) - a
+		var n := maxi(2, int(run.length() / 1.3))
+		for i in n + 1:
+			var heap := MeshInstance3D.new()
+			heap.mesh = ball
+			heap.material_override = fresh
+			heap.position = a + run * (float(i) / n)
+			var along := rng.randf_range(1.1, 1.6)
+			var thick := rng.randf_range(0.85, 1.2)
+			heap.scale = Vector3(along, rng.randf_range(0.5, 0.9), thick) if absf(run.x) > absf(run.z) else Vector3(thick, rng.randf_range(0.5, 0.9), along)
+			root.add_child(heap)
+
+## A thin column of wood smoke from a chimney.
+static func chimney_smoke(root: Node3D, at: Vector3) -> void:
+	var puff := SphereMesh.new()
+	puff.radius = 0.22
+	puff.height = 0.44
+	puff.radial_segments = 6
+	puff.rings = 3
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.72, 0.73, 0.78, 0.32)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff.material = m
+	var p := CPUParticles3D.new()
+	p.mesh = puff
+	p.position = at
+	p.amount = 14
+	p.lifetime = 4.5
+	p.preprocess = 4.5
+	p.direction = Vector3(0.25, 1.0, 0.1)
+	p.spread = 9.0
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 0.9
+	p.gravity = Vector3(0.18, 0.1, 0.0)
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 2.0
+	p.visibility_range_end = 150.0
+	root.add_child(p)
+
 static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, title: String, roof_col: Color, opts: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
 	root.position = pos
@@ -659,6 +751,9 @@ static func building(parent: Node, pos: Vector3, size: Vector2, yaw: float, titl
 		log_wall(root, Vector3(0, 0, hz), door, true, h, 2.2, false, wall_tint)
 	if kit_style != "":
 		HouseKit.roof(root, h, size, kit_style, opts.get("chapel", false))
+		snow_drifts(root, size)
+		if opts.get("chimney", true):
+			chimney_smoke(root, Vector3(-(hx + 0.55), h + (size.y + 1.0) * 0.38 + 0.75, 0.0))
 	else:
 		roof(root, h, size.x, size.y, roof_col.darkened(0.3), wall_tint)
 	if kit_style == "":
