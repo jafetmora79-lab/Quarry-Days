@@ -1,0 +1,20 @@
+{
+  "project_name": "image-to-3d",
+  "folder": "20261125_203217_image-to-3d_01a215b2",
+  "root_task_id": "01a215b2-4b9b-7644-a878-8b31d7378b41",
+  "created_at": "2026-11-26T02:32:17.014Z",
+  "updated_at": "2026-11-26T02:33:31.084Z",
+  "tasks": [
+    {
+      "task_id": "01a215b2-4b9b-7644-a878-8b31d7378b41",
+      "task_type": "image-to-3d",
+      "stage": "model",
+      "status": "SUCCEEDED",
+      "files": [
+        "model.glb",
+        "model_base_color.png"
+      ],
+      "created_at": "2026-11-26T02:33:31.084Z"
+    }
+  ]
+}
