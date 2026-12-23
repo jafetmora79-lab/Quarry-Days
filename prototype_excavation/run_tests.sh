@@ -1,8 +1,9 @@
 #!/bin/sh
-# Usage: ./run_tests.sh [smoke|trans|lift|econ|eng|verify|bench]...   (default: smoke)
+# Usage: ./run_tests.sh [smoke|trans|lift|mh|ind|dig|econ|eng|verify|bench]...   (default: smoke)
 # smoke = powered vehicle: boarding, driving, ramps, loading, tipping, conservation, save/reload. Headless, under 60 s.
 # Run only the groups a change can affect; all of them only at major milestones. bench (performance) needs a window.
-# Each run has a timeout and appends its duration and result to test_durations.log.
+# HEADLESS=1 runs trans, dig, eng and verify without a window too (no screenshots), for servers and cloud sessions.
+# verify checks what the last eng run saved. Each run has a timeout and appends its duration and result to test_durations.log.
 cd "$(dirname "$0")" || exit 1
 G="${GODOT:-$HOME/Documents/godot-voxel-4.3/editor/godot.windows.editor.x86_64.exe}"
 failed=0
@@ -23,6 +24,7 @@ for t in "${@:-smoke}"; do
 		bench) args="--bench"; limit=300; head="" ;;
 		*) echo "unknown group: $t"; exit 2 ;;
 	esac
+	[ -n "$HEADLESS" ] && [ "$t" != bench ] && head="--headless"
 	echo "== $t"
 	log="$(mktemp)"
 	start=$(date +%s)

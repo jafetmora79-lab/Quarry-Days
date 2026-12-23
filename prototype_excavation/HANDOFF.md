@@ -35,11 +35,20 @@ Run from `prototype_excavation/`: `./run_tests.sh <group>`. Durations are append
 | `smoke` | dump truck: loading, driving, tipping, save/reload | 22/22, 61 s |
 | `ind` | hoppers, conveyors, crusher, save/reload | 36/36, 225 s |
 | `mh` | buckets, belt loading, corners, splitter, merger, ramps | 36/36, 78 s |
-| `lift`, `econ` | headless | not run on Linux yet |
-| `trans`, `dig`, `eng`, `verify`, `bench` | need a window (`xvfb-run` on a server) | not run on Linux yet |
+| `econ` | selling and upgrades (old 20 m area) | 46/46, 117 s |
+| `lift` | wheelbarrow | 6/6, 31 s |
+| `trans` | wheelbarrow and carrying | 11/11, 33 s |
+| `dig` | excavator | 43/43, 95 s |
+| `eng` | layers, rake, ramps, platforms, conservation | 22/22, 90 s |
+| `verify` | reloads what the last `eng` run saved | 4/4, 4 s |
+| `bench` | performance | not run: needs a real graphics card |
+
+On a server or in a cloud session use `HEADLESS=1 ./run_tests.sh ...`: `trans`, `dig`, `eng` and `verify` otherwise open a window. The Linux results above are headless.
+On a virtual screen with software drawing, frame-time checks in `dig` and `eng` fail, `dig`'s bucket fill check can fall just short, and `eng` can exceed its time limit. None of these happen headless.
+Screenshots are saved to the Godot user data folder (`user://`), and are skipped without a window.
 
 `--trans --look` takes screenshots of a built line (needs a window). Run `--headless --import` after adding assets.
-Headless runs log many `Parameter "m" is null` mesh errors from Godot's dummy renderer; the checks still pass. Not yet compared with a windowed run.
+Headless runs log many `Parameter "m" is null` mesh errors from Godot's dummy renderer; they are harmless (absent with a window).
 
 Godot on the owner's PC: `C:\Users\Themo\Documents\godot-voxel-4.3\editor\godot.windows.editor.x86_64.exe`.
 Godot on Linux: see `../CLOUD_HANDOFF.md`; set `GODOT` to the editor's path. Tested and working.
@@ -60,4 +69,4 @@ Groups run at the same time need separate project copies and a separate `XDG_DAT
 - Do not overwrite approved executables; export new builds to a new folder.
 
 ## Next
-Owner playtests Phase 5A, the buckets and the conveyor kit, and gives feedback. Still to run on Linux: `econ`, `dig`, `eng`. Then fix what they find, and decide the next phase (workers, shop and progression are deliberately not started).
+Owner playtests Phase 5A, the buckets and the conveyor kit, and gives feedback. Run `bench` on the owner's PC. Then fix what they find, and decide the next phase (workers, shop and progression are deliberately not started).

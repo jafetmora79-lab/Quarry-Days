@@ -16,8 +16,8 @@ https://github.com/Zylann/godot_voxel/releases/download/v1.3.0/godot.linuxbsd.ed
     "$GODOT" --headless --path . --import
     ./run_tests.sh smoke
 
-Groups `trans`, `dig`, `eng`, `verify` and `bench` open a window (use xvfb-run on a server).
-The Linux setup works: `smoke`, `ind` and `mh` all passed on 2026-12-23. The windowed groups have not been tried yet.
+Groups `trans`, `dig`, `eng` and `verify` open a window unless you set `HEADLESS=1`. `bench` needs a real graphics card.
+The Linux setup works: every group except `bench` passed on 2026-12-23.
 
 ## Owner's rules
 - No extra Meshy credits without asking; reuse existing assets.

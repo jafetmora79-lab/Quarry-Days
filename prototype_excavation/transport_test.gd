@@ -111,8 +111,7 @@ func barrow() -> void:
 	check("handles taken", b.held)
 	p.cam.rotation.x = -0.45
 	await frames(30)
-	await RenderingServer.frame_post_draw
-	main.get_viewport().get_texture().get_image().save_png("C:/Users/Themo/AppData/Local/Temp/claude/s/841998656719/scratchpad/barrow_held.png")
+	await shot("barrow_held")
 	p.cam.rotation.x = 0.0
 	var from := b.position
 	var spun := b.wheel_turned
@@ -265,7 +264,7 @@ func shot(name: String) -> void:
 		return
 	await frames(10)
 	await RenderingServer.frame_post_draw
-	main.get_viewport().get_texture().get_image().save_png("C:/Users/Themo/AppData/Local/Temp/claude/s/841998656719/scratchpad/%s.png" % name)
+	main.get_viewport().get_texture().get_image().save_png("user://%s.png" % name)
 
 func motor() -> void:
 	var d: Dumper = main.dumper

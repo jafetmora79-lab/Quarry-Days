@@ -79,6 +79,8 @@ func bite(tool: DigTool) -> Dictionary:
 
 func shot(name: String) -> void:
 	await wait(0.25)
+	if DisplayServer.get_name() == "headless":
+		return
 	get_viewport().get_texture().get_image().save_png("user://%s.png" % name)
 
 func _run() -> void:

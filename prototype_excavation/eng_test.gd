@@ -34,6 +34,8 @@ func look(eye: Vector3, at: Vector3) -> void:
 	p.cam.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 func shot(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	for i in 8:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
