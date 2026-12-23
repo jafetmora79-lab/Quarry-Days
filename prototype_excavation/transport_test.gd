@@ -1417,4 +1417,113 @@ func mh_test() -> void:
 	check("a splitter saves and reloads whole", ind.belts.size() == 3 and gr == 3 and ind.belts[0].dst_belts.size() == 2 and nb == 6, "%d belts" % ind.belts.size())
 	ind.remove(ind.belts[1])
 	check("removing one belt of a module removes the module", ind.belts.is_empty())
+	await joints()
+	ind.clear_all()
+
+# ------------------------------------------------------------------ smooth belts and their joints
+
+## A click in build mode with the crosshair on the ground at p.
+func build_click(p: Vector3) -> void:
+	var c: Camera3D = main.player.cam
+	c.global_position = p + Vector3(0.0, 9.0, 0.6)
+	c.look_at(p)
+	await frames(2)
+	main.industry.click()
+
+## The sharpest bend between one stretch of a belt and the next (radians), and how far its ends are from where they should be.
+func bend(pts: Array) -> float:
+	var worst := 0.0
+	for i in range(2, pts.size()):
+		var u: Vector3 = ((pts[i - 1] as Vector3) - (pts[i - 2] as Vector3)).normalized()
+		var v: Vector3 = ((pts[i] as Vector3) - (pts[i - 1] as Vector3)).normalized()
+		worst = maxf(worst, u.angle_to(v))
+	return worst
+
+func joints() -> void:
+	var ind: Industry = main.industry
+	var e: Economy = main.eco
+	# many random plans: exact ends, right directions, no kink anywhere
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var made := 0
+	var worst_end := 0.0
+	var worst_dir := 0.0
+	var worst_bend := 0.0
+	for i in 600:
+		var a := Vector3(rng.randf_range(-9, 9), 1.0, rng.randf_range(-9, 9))
+		var b := Vector3(rng.randf_range(-9, 9), rng.randf_range(0.5, 2.0), rng.randf_range(-9, 9))
+		if a.distance_to(b) < 3.0:
+			continue
+		var d0 := Vector3.FORWARD.rotated(Vector3.UP, rng.randf() * TAU) if i % 4 != 1 else Vector3.ZERO
+		var d1 := Vector3.FORWARD.rotated(Vector3.UP, rng.randf() * TAU) if i % 4 >= 2 else Vector3.ZERO
+		var pl := BeltShape.plan(a, b, d0, d1)
+		if not pl["ok"]:
+			continue
+		made += 1
+		var sh := BeltShape.new(pl["pts"], pl["tans"])
+		worst_end = maxf(worst_end, maxf((sh.at(0.0)[0] as Vector3).distance_to(a), (sh.at(sh.length())[0] as Vector3).distance_to(b)))
+		if d0 != Vector3.ZERO:
+			worst_dir = maxf(worst_dir, (pl["tans"][0] as Vector3).angle_to(d0))
+		if d1 != Vector3.ZERO:
+			worst_dir = maxf(worst_dir, (pl["tans"].back() as Vector3).angle_to(d1))
+		worst_bend = maxf(worst_bend, bend(pl["pts"]))
+	check("planned belts meet both ends exactly, in line, without a kink", made > 450 and worst_end < 1e-4 and worst_dir < 0.01 and worst_bend < 0.22, "%d plans, end %.5f m, direction %.4f rad, sharpest step %.3f rad" % [made, worst_end, worst_dir, worst_bend])
+	# laid by clicking: hopper, a corner in the middle of nowhere, into the crusher, out of it sideways
+	ind.clear_all()
+	await frames(3)
+	main.player.frozen = true
+	ind.yaw = 0.0
+	ind.lift = 0.0
+	ind.tool = 2
+	ind.start_point = Vector3.INF
+	var R := ind.add_machine("receiver", Vector3(-14, ind.ground_y(-14, 2), 2), 0.0)
+	var C := ind.add_machine("crusher", Vector3(-6, ind.ground_y(-6, -8), -8), 0.0)
+	var turn := Vector3(-10, ind.ground_y(-10, -4), -4)
+	await build_click(Vector3(-14, 0, 0.75))
+	await build_click(turn)
+	await build_click(Vector3(-6, 0, -8))
+	ind.start_point = Vector3.INF
+	await build_click(Vector3(-6, 0, -9.4))
+	await build_click(Vector3(-1, 0, -12))
+	ind.start_point = Vector3.INF
+	var ok := ind.belts.size() == 3
+	check("three belts laid with clicks, joined by themselves", ok and ind.belts[0].src_machine == R and ind.belts[0].dst_belt == ind.belts[1] and ind.belts[1].dst_machine == C and ind.belts[2].src_machine == C, "%d belts" % ind.belts.size())
+	if not ok:
+		return
+	var b0 := ind.belts[0]
+	var b1 := ind.belts[1]
+	var b2 := ind.belts[2]
+	check("the second belt leaves exactly as the first arrives", b0.b.distance_to(b1.a) < 1e-4 and ind.end_dir(b0).angle_to(ind.start_dir_of(b1)) < 0.01, "%.4f rad" % ind.end_dir(b0).angle_to(ind.start_dir_of(b1)))
+	check("belts leave a hopper and a crusher straight out of the outlet", ind.start_dir_of(b0).angle_to(ind.out_dir(R)) < 0.01 and ind.start_dir_of(b2).angle_to(ind.out_dir(C)) < 0.01)
+	check("the crusher is fed from the back, level, between its cheeks", ind.end_dir(b1).angle_to(ind.out_dir(C)) < 0.01 and b1.drop > 0.5)
+	# material through all of it
+	R.store.add([0.0, 0.0, 1.5, 0.2, 0.0])
+	var total := ind.inventory()
+	await run_for(30.0)
+	check("stone rides the bends into the crusher and out again", C.rejects.total() > 0.19 and R.store.total() < 1e-6 and absf(ind.inventory() - (total - 1.5 * (1.0 - ind.crush_ratio))) < 1e-6, "inventory %.4f" % ind.inventory())
+	# a corner put at the end of a climbing belt: the belt levels out to meet it
+	var up := ind.add_run(Vector3(-18, 0.6, 6), Vector3(-18, 2.0, 12))
+	ind.tool = 5
+	await build_click(Vector3(-18, 0, 12))
+	check("a climbing belt levels out into a corner", up.dst_belt != null and up.dst_belt.kind == "right" and ind.end_dir(up).angle_to(ind.start_dir_of(up.dst_belt)) < 0.08, "%.3f rad" % (ind.end_dir(up).angle_to(ind.start_dir_of(up.dst_belt)) if up.dst_belt else 9.0))
+	ind.tool = 2
+	# save and reload
+	var ends := ind.belts.map(func(q: Industry.Belt) -> float: return q.length)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(ind.to_dict(), "", true, true))
+	total = ind.inventory()
+	ind.from_dict(d)
+	var same := ind.belts.size() == ends.size()
+	for i in ind.belts.size():
+		same = same and absf(ind.belts[i].length - float(ends[i])) < 1e-3
+	check("curved belts reload in the same shape with their load", same and absf(ind.inventory() - total) < 1e-9, "%d belts" % ind.belts.size())
+	# a layout saved before belts could curve
+	ind.clear_all()
+	await frames(3)
+	var s1 := ind.add_belt(Vector3(-14, 0.6, 0), Vector3(-14, 0.6, -4))
+	ind.add_belt(s1.b, s1.b + Vector3(4, 0, -1))
+	ind.tray_for(s1, 2.0).add([0, 0, 0.3, 0, 0])
+	d = JSON.parse_string(JSON.stringify(ind.to_dict(), "", true, true))
+	d.erase("curves")
+	ind.from_dict(d)
+	check("an old layout's angled joint gets a proper bend, nothing lost", ind.end_dir(ind.belts[0]).angle_to(ind.start_dir_of(ind.belts[1])) < 0.01 and ind.belts[0].dst_belt == ind.belts[1] and absf(ind.inventory() - 0.3) < 1e-9)
 	ind.clear_all()

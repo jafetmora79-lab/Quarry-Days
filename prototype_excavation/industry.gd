@@ -72,7 +72,7 @@ class Belt extends RefCounted:
 	var rr := 0
 	var moving := false
 	var scroll := 0.0
-	var kind := "straight"            ## "straight", "left" / "right" (an arc of `deg`), or a knee: "kup" "kup2" "kdn" "kdn2"
+	var kind := "straight"            ## "straight", "run" (a smooth path that curves to meet what it joins), "left" / "right" (an arc of `deg`), or a knee: "kup" "kup2" "kdn" "kdn2"
 	var fwd := Vector3.FORWARD        ## corner: the way it is entered
 	var pts: Array = []               ## the path material follows
 	var cum: Array = []
@@ -88,7 +88,13 @@ class Belt extends RefCounted:
 	var group := 0
 	var dst_belts: Array = []         ## everything this belt feeds; a splitter's trunk has two
 	var turn := 0
-	var uvk := 2.0                    ## belt texture tiles per metre travelled (follows the module stretch)
+	var uvk := 2.0                    ## belt texture tiles per metre travelled
+	var d0 := Vector3.ZERO            ## "run": the way it has to leave and arrive (ZERO: free); level: arrives level
+	var d1 := Vector3.ZERO
+	var level := false
+	var tans: Array = []              ## travel direction at each of pts
+	var look := ""                    ## what its two ends were last drawn joined to
+	var drop := 0.0                   ## the last metres are a fall from the belt's head into a machine
 
 var eco: Economy
 var main: Node
@@ -107,6 +113,9 @@ var _status := ""
 var _valid := false
 var _ghost: MeshInstance3D
 var _ghost2: MeshInstance3D
+var _ghost3: MeshInstance3D        ## the belt being planned, in its real shape
+var _ghost_key := []
+var start_dir := Vector3.ZERO      ## the way a belt from start_point has to leave
 var _ghost_mat: StandardMaterial3D
 var _tmp := MaterialStore.new(1.0e9)
 var _scroll_axis := 0              ## kit belts: texture u runs along the flow, so the picture moves by a falling offset
@@ -141,8 +150,14 @@ func _ready() -> void:
 	s.height = 0.7
 	_ghost2.mesh = s
 	add_child(_ghost2)
+	_ghost3 = MeshInstance3D.new()
+	_ghost3.material_override = _ghost_mat
+	_ghost3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost3.top_level = true
+	add_child(_ghost3)
 	_ghost.hide()
 	_ghost2.hide()
+	_ghost3.hide()
 
 func _kit_piece(name: String) -> Node3D:
 	if not _kit.has(name):
@@ -220,6 +235,10 @@ func out_port(m: Machine) -> Vector3:
 ## Where a belt puts material into this machine (the crusher's open top).
 func in_port(m: Machine) -> Vector3:
 	return _xf(m) * Vector3(0, 1.95, 0.0)
+
+## The way material leaves a machine.
+func out_dir(m: Machine) -> Vector3:
+	return Basis(Vector3.UP, m.yaw) * Vector3(0, 0, -1)
 
 func _build_machine(m: Machine) -> void:
 	var node := (load(MODELS[m.kind]) as PackedScene).instantiate() as Node3D
@@ -321,9 +340,73 @@ func add_belt(a: Vector3, b: Vector3, group := 0, vis := "", vis_at := Vector3.Z
 	bt.joint_end = joint_end
 	_set_path(bt)
 	belts.append(bt)
-	_build_belt(bt)
 	relink()
 	return bt
+
+## A belt that leaves along d0, arrives along d1 (ZERO: free) and curves smoothly in between.
+func add_run(a: Vector3, b: Vector3, d0 := Vector3.ZERO, d1 := Vector3.ZERO, level := false) -> Belt:
+	var bt := Belt.new()
+	bt.id = next_id
+	next_id += 1
+	bt.kind = "run"
+	bt.a = a
+	bt.b = b
+	bt.d0 = d0
+	bt.d1 = d1
+	bt.level = level
+	_set_path(bt)
+	belts.append(bt)
+	relink()
+	return bt
+
+## The best way to bring a belt from `a` into what is at `b`: {ok, why, pts, tans, d1, level}. A crusher is entered from the back,
+## between the cheeks of its feed guard, unless that would mean a long way round.
+func plan_run(a: Vector3, d0: Vector3, b: Vector3, d1 := Vector3.ZERO, crusher: Machine = null, level := false) -> Dictionary:
+	var pl := {}
+	if crusher != null:
+		pl = BeltShape.plan(a, b, d0, out_dir(crusher))
+		if pl["ok"] and pl["len"] < Vector2(b.x - a.x, b.z - a.z).length() * 1.5 + 1.5 and absf(pl["slope"]) <= MAX_SLOPE:
+			pl["d1"] = out_dir(crusher)
+			pl["level"] = true
+			return pl
+		level = true
+	pl = BeltShape.plan(a, b, d0, d1, level)
+	pl["d1"] = d1
+	pl["level"] = level
+	return pl
+
+## Gives a plain belt new directions at its ends. What it carries stays on it.
+func _reshape(bt: Belt, d0: Vector3, d1: Vector3, level: bool) -> bool:
+	if bt.group != 0 or (bt.kind != "straight" and bt.kind != "run") or not BeltShape.plan(bt.a, bt.b, d0, d1, level)["ok"]:
+		return false
+	bt.kind = "run"
+	bt.d0 = d0
+	bt.d1 = d1
+	bt.level = level
+	_set_path(bt)
+	bt.look = ""
+	return true
+
+func start_dir_of(bt: Belt) -> Vector3:
+	return dir_at(bt, 0.0)
+
+## Layouts saved before belts could curve: every plain belt that met its neighbour at an angle is given a proper bend.
+func _heal() -> void:
+	for bt in belts:
+		if bt.kind != "straight" or bt.group != 0:
+			continue
+		var d0 := Vector3.ZERO
+		var d1 := Vector3.ZERO
+		if bt.src_machine != null:
+			d0 = out_dir(bt.src_machine)
+		elif not bt.src_belts.is_empty():
+			d0 = end_dir(bt.src_belts[0])
+		if bt.dst_belt != null and not (bt.dst_belt.kind == "straight" and bt.dst_belt.group == 0):
+			d1 = start_dir_of(bt.dst_belt)
+		var pl := plan_run(bt.a, d0, bt.b, d1, bt.dst_machine, bt.dst_kind == "cash")
+		if pl["ok"]:
+			_reshape(bt, d0, pl["d1"], pl["level"])
+	relink()
 
 ## An arc of the kit (90 or 45 degrees, 2 m radius): entered at `entry` going `fwd`, it turns right or left.
 func add_corner(entry: Vector3, fwd: Vector3, right: bool, deg := 90, hidden := false, group := 0, joint := true) -> Belt:
@@ -343,7 +426,6 @@ func add_special(kind: String, entry: Vector3, fwd: Vector3, deg := 90, hidden :
 	bt.a = entry
 	_set_path(bt)
 	belts.append(bt)
-	_build_belt(bt)
 	relink()
 	return bt
 
@@ -384,8 +466,19 @@ func _side(bt: Belt) -> Vector3:
 func _set_path(bt: Belt) -> void:
 	if bt.tray == null:
 		bt.tray = MaterialStore.new(TRAY_CAP)
-	if bt.kind == "straight":
+	bt.tans = []
+	if bt.kind == "run":
+		var pl := BeltShape.plan(bt.a, bt.b, bt.d0, bt.d1, bt.level)
+		if pl["ok"]:
+			bt.pts = pl["pts"]
+			bt.tans = pl["tans"]
+		else:
+			bt.kind = "straight"
+	if bt.kind == "run":
+		pass
+	elif bt.kind == "straight":
 		bt.pts = [bt.a, bt.b]
+		bt.tans = [(bt.b - bt.a).normalized(), (bt.b - bt.a).normalized()]
 	elif bt.kind == "left" or bt.kind == "right":
 		bt.pts = [bt.a]
 		var n := roundi(bt.deg / 7.5)
@@ -420,10 +513,7 @@ func _set_path(bt: Belt) -> void:
 	bt.dir = ((bt.pts[1] as Vector3) - (bt.pts[0] as Vector3)).normalized()
 
 func _seg(bt: Belt, d: float) -> int:
-	var i := 0
-	while i < bt.pts.size() - 2 and d > float(bt.cum[i + 1]):
-		i += 1
-	return i
+	return clampi(bt.cum.bsearch(d) - 1, 0, bt.pts.size() - 2)
 
 ## Where a parcel d metres along the belt is (the belt's top surface), and which way it is going.
 func pos_at(bt: Belt, d: float) -> Vector3:
@@ -437,10 +527,13 @@ func dir_at(bt: Belt, d: float) -> Vector3:
 	if bt.kind == "straight":
 		return bt.dir
 	var i := _seg(bt, d)
+	if bt.kind == "run":
+		var l := float(bt.cum[i + 1]) - float(bt.cum[i])
+		return (bt.tans[i] as Vector3).lerp(bt.tans[i + 1], clampf((d - float(bt.cum[i])) / maxf(l, 1e-6), 0.0, 1.0)).normalized()
 	return ((bt.pts[i + 1] as Vector3) - (bt.pts[i] as Vector3)).normalized()
 
 func end_dir(bt: Belt) -> Vector3:
-	return dir_at(bt, bt.length - 0.01)
+	return bt.tans.back() if bt.kind == "run" else dir_at(bt, bt.length - 0.01)
 
 ## Works out what every belt is joined to, from where the ends are.
 func relink() -> void:
@@ -479,6 +572,12 @@ func relink() -> void:
 						bt.dst_belt = o
 					bt.dst_belts.append(o)
 					o.src_belts.append(bt)
+	for bt in belts:
+		var look := "%s>%s" % ["m%d" % bt.src_machine.id if bt.src_machine != null else ("j" if not bt.src_belts.is_empty() else "f"),
+			"%s%d" % [bt.dst_kind, bt.dst_machine.id if bt.dst_machine != null else 0]]
+		if bt.node == null or look != bt.look:
+			bt.look = look
+			_build_belt(bt)
 
 func _near(p: Vector3, q: Vector3) -> bool:
 	return p.distance_to(q) < 0.7
@@ -486,6 +585,10 @@ func _near(p: Vector3, q: Vector3) -> bool:
 # ------------------------------------------------------------------ building the visible belt
 
 func _build_belt(bt: Belt) -> void:
+	if bt.node != null:
+		bt.node.queue_free()
+	bt.mats.clear()
+	bt.drop = 0.0
 	var root := Node3D.new()
 	add_child(root)
 	bt.node = root
@@ -496,17 +599,8 @@ func _build_belt(bt: Belt) -> void:
 		_own_belt_surface(bt, vp)
 	elif bt.hidden:
 		pass
-	elif bt.kind == "straight":
-		var n := maxi(1, roundi(bt.length / PIECE))
-		var sc := bt.length / (n * PIECE)
-		bt.uvk = 1.0 / (0.5 * sc)
-		for i in n:
-			var piece := _kit_piece("straight")
-			piece.transform = _kit_xf(bt.dir, bt.a + bt.dir * (i * PIECE * sc), sc)
-			root.add_child(piece)
-			_own_belt_surface(bt, piece)
-			if i > 0:
-				_joint(root, bt.dir, bt.a + bt.dir * (i * PIECE * sc))
+	elif bt.kind == "straight" or bt.kind == "run":
+		_sweep_belt(bt, root)
 	elif bt.kind == "left" or bt.kind == "right":
 		var piece := _kit_piece("curve%d%s" % [bt.deg, "_r" if bt.kind == "right" else ""])
 		piece.transform = _kit_xf(bt.fwd, bt.a)
@@ -534,11 +628,15 @@ func _build_belt(bt: Belt) -> void:
 		piece.transform = Transform3D(kb, at - nrm * BELT_TOP)
 		root.add_child(piece)
 		_own_belt_surface(bt, piece)
-	if bt.joint_end:
+	if bt.src_machine != null:
+		_outlet(bt, root)
+	# a bracket covers the seam where two belts meet in line
+	var plain := bt.kind == "straight" or bt.kind == "run"
+	if bt.joint_end and (not plain or (bt.dst_belt != null and end_dir(bt).dot(start_dir_of(bt.dst_belt)) > 0.98)):
 		_joint(root, end_dir(bt), bt.b)
 	# adjustable kit supports under the belt wherever it is clear of the ground
 	var t := 1.0
-	while t < bt.length - 0.3:
+	while t < bt.length - bt.drop - 0.3:
 		var p := pos_at(bt, t)
 		var gy := ground_y(p.x, p.z)
 		var h := p.y - BELT_TOP - (gy if not is_nan(gy) else p.y)
@@ -567,6 +665,66 @@ func _build_belt(bt: Belt) -> void:
 	root.add_child(mmi)
 	bt.multi = mmi
 
+var _paint: Array = []             ## the kit's own materials: frame, slot, roller steel, belt
+
+func _paints() -> Array:
+	if _paint.is_empty():
+		_paint = [null, null, null, null]
+		var k := _kit_piece("straight")
+		for mi: MeshInstance3D in k.find_children("*", "MeshInstance3D", true, false):
+			for i in mi.mesh.get_surface_count():
+				var m := mi.mesh.surface_get_material(i)
+				var at := ["Steel_Yellow", "Slot_Charcoal", "Metal_Grey", "Rubber_Belt"].find(m.resource_name)
+				if at >= 0:
+					_paint[at] = m
+		k.free()
+	return _paint
+
+func _show_shape(bt: Belt, root: Node3D, shape: BeltShape) -> void:
+	var fr := MeshInstance3D.new()
+	fr.mesh = shape.frame_mesh(_paints())
+	root.add_child(fr)
+	var bm := shape.belt_mesh()
+	if bm != null:
+		var mi := MeshInstance3D.new()
+		mi.name = "Belt"
+		mi.mesh = bm
+		var m := (_paints()[3] as StandardMaterial3D).duplicate() as StandardMaterial3D
+		mi.material_override = m
+		root.add_child(mi)
+		bt.mats.append(m)
+
+## A plain belt in one piece: flush where it meets another belt, a drum where it ends free, and at a crusher or the Cash Hopper a
+## head that stops at the rim with a chute down into the mouth.
+func _sweep_belt(bt: Belt, root: Node3D) -> void:
+	var shape := BeltShape.new(bt.pts, bt.tans)
+	bt.uvk = maxf(1.0, roundf(bt.length / BeltShape.TILE)) / bt.length
+	var into := bt.dst_kind == "crusher" or bt.dst_kind == "cash"
+	if into:
+		var ed := end_dir(bt)
+		bt.drop = 0.55 if bt.dst_machine != null and ed.dot(out_dir(bt.dst_machine)) > 0.9 else 0.72
+		if bt.length < bt.drop + 0.8:
+			bt.drop = 0.0
+		else:
+			var head: Vector3 = shape.at(bt.length - bt.drop - 0.06)[0]
+			var flat := Vector3(ed.x, 0.0, ed.z).normalized()
+			shape.chute(head - Vector3.UP * 0.12, bt.b - flat * 0.12 - Vector3.UP * 0.5, 0.35, 0.2)
+	shape.conveyor(0.0, bt.length - bt.drop, bt.uvk, bt.src_machine == null and bt.src_belts.is_empty(), into or bt.dst_belt == null)
+	_show_shape(bt, root, shape)
+
+## The stretch under a machine's outlet, so material drops onto the belt and not beside it.
+func _outlet(bt: Belt, root: Node3D) -> void:
+	var m := bt.src_machine
+	var d := out_dir(m)
+	var shape := BeltShape.new([bt.a, bt.a + d * 0.01], [d, d])
+	if m.kind == "receiver":
+		shape.conveyor(-1.2, 0.0, bt.uvk, true, false)
+	else:
+		shape.conveyor(-0.34, 0.0, bt.uvk, true, false)
+		var xf := _xf(m)
+		shape.chute(xf * Vector3(0, 0.9, -0.58), xf * Vector3(0, 0.6, -1.32), 0.33, 0.17)
+	_show_shape(bt, root, shape)
+
 ## One reusable joint bracket where two modules meet.
 func _joint(root: Node3D, dir: Vector3, at: Vector3) -> void:
 	var j := _kit_piece("joint_bracket")
@@ -578,11 +736,15 @@ func _draw_parcels(bt: Belt) -> void:
 	var n := mini(bt.packets.size(), mm.instance_count - 1)
 	for i in n:
 		var pk: Array = bt.packets[i]
-		_parcel(mm, i, pos_at(bt, float(pk[0])), dir_at(bt, float(pk[0])), pk[1])
+		_parcel(mm, i, _shown(bt, float(pk[0])), dir_at(bt, float(pk[0])), pk[1])
 	if bt.tray.total() > 0.005:
 		_parcel(mm, n, pos_at(bt, bt.tray_d), dir_at(bt, bt.tray_d), bt.tray.amounts)
 		n += 1
 	mm.visible_instance_count = n
+
+## Where a parcel is seen: on the belt, or on its way down the chute at the end.
+func _shown(bt: Belt, d: float) -> Vector3:
+	return pos_at(bt, d) - Vector3.UP * maxf(0.0, d - (bt.length - bt.drop)) * 0.8
 
 func _parcel(mm: MultiMesh, i: int, at: Vector3, dir: Vector3, amounts: PackedFloat64Array) -> void:
 	var vol := 0.0
@@ -916,8 +1078,9 @@ func to_dict() -> Dictionary:
 			pk.append([p[0], Array(p[1])])
 		bs.append({"a": [bt.a.x, bt.a.y, bt.a.z], "b": [bt.b.x, bt.b.y, bt.b.z], "kind": bt.kind, "fwd": [bt.fwd.x, bt.fwd.y, bt.fwd.z], "deg": bt.deg, "hidden": bt.hidden, "group": bt.group, "vis": bt.vis,
 			"vis_at": [bt.vis_at.x, bt.vis_at.y, bt.vis_at.z], "vis_dir": [bt.vis_dir.x, bt.vis_dir.y, bt.vis_dir.z], "joint": bt.joint_end,
+			"d0": [bt.d0.x, bt.d0.y, bt.d0.z], "d1": [bt.d1.x, bt.d1.y, bt.d1.z], "level": bt.level,
 			"tray": Array(bt.tray.amounts), "tray_d": bt.tray_d, "packets": pk})
-	return {"machines": ms, "belts": bs, "next_id": next_id}
+	return {"machines": ms, "belts": bs, "next_id": next_id, "curves": true}
 
 func clear_all() -> void:
 	for m in machines:
@@ -949,7 +1112,11 @@ func from_dict(d: Dictionary) -> void:
 		var b: Array = bd["b"]
 		var bt: Belt
 		var grp := int(bd.get("group", 0))
-		if str(bd.get("kind", "straight")) != "straight":
+		if str(bd.get("kind", "straight")) == "run":
+			var e0: Array = bd["d0"]
+			var e1: Array = bd["d1"]
+			bt = add_run(Vector3(a[0], a[1], a[2]), Vector3(b[0], b[1], b[2]), Vector3(e0[0], e0[1], e0[2]), Vector3(e1[0], e1[1], e1[2]), bool(bd["level"]))
+		elif str(bd.get("kind", "straight")) != "straight":
 			var f: Array = bd["fwd"]
 			bt = add_special(str(bd["kind"]), Vector3(a[0], a[1], a[2]), Vector3(f[0], f[1], f[2]), int(bd.get("deg", 90)), bool(bd.get("hidden", false)), grp, bool(bd.get("joint", true)))
 		else:
@@ -966,13 +1133,15 @@ func from_dict(d: Dictionary) -> void:
 			bt.packets.append([float(pk[0]), am])
 	next_id = maxi(next_id, int(d.get("next_id", next_id)))
 	relink()
+	if not d.has("curves"):
+		_heal()
 
 # ------------------------------------------------------------------ building: the temporary interface
 
 func hud_text() -> String:
 	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove  [5/6] corner L/R  [7/8] 45 corner L/R  [9] splitter  [0] merger  [-] ramp up  [+] ramp down      now: %s\n" % NAMES[tool]
 	if tool == 2:
-		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   a belt joins whatever it ends at\n" % lift
+		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   it curves by itself to join what it starts or ends at\n" % lift
 	elif tool == 3:
 		t += "[LMB] remove what you are pointing at (its load is sold)\n"
 	elif tool >= 4:
@@ -986,6 +1155,7 @@ func toggle(on: bool) -> void:
 	start_point = Vector3.INF
 	_ghost.visible = false
 	_ghost2.visible = false
+	_ghost3.visible = false
 
 func handle_input(e: InputEvent) -> bool:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -1025,6 +1195,7 @@ func _preview() -> void:
 	var at: Variant = _aim()
 	_ghost.visible = false
 	_ghost2.visible = false
+	_ghost3.visible = false
 	if at == null:
 		_status = "Point at the ground"
 		return
@@ -1048,13 +1219,17 @@ func _preview() -> void:
 			_valid = true
 			_status = "Pick the start" + (": at a hopper or crusher outlet" if s["snapped"] else "")
 		else:
-			var why := belt_check(start_point, ep)
+			var pl := plan_run(start_point, start_dir, ep, s["d"], s["m"], s["cash"])
+			var why := run_check(start_point, ep, pl)
 			_valid = why == ""
 			_status = "Pick the end: %s" % ("fits" if _valid else why)
-			var len := start_point.distance_to(ep)
-			(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, maxf(len, 0.1))
-			_ghost.global_transform = Transform3D(Basis.looking_at((ep - start_point).normalized() if len > 0.01 else Vector3.FORWARD, Vector3.UP), (start_point + ep) * 0.5)
-			_ghost.visible = true
+			if pl["ok"]:
+				_show_plan(pl["pts"], pl["tans"])
+			else:
+				var len := start_point.distance_to(ep)
+				(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, maxf(len, 0.1))
+				_ghost.global_transform = Transform3D(Basis.looking_at((ep - start_point).normalized() if len > 0.01 else Vector3.FORWARD, Vector3.UP), (start_point + ep) * 0.5)
+				_ghost.visible = true
 		_color(_valid)
 	elif tool >= 4:
 		var pl := _module_plan(p)
@@ -1064,9 +1239,13 @@ func _preview() -> void:
 		var why := _check_pts(mp)
 		_valid = why == ""
 		_status = "%s: %s%s" % [NAMES[tool], "fits" if _valid else why, " (joined on)" if pl["snapped"] else ""]
-		(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, 1.5)
-		_ghost.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), e + f * 0.75)
-		_ghost.visible = true
+		if tool <= 7:
+			var arc := BeltShape.arc(e, f, (90.0 if tool <= 5 else 45.0) * (1.0 if tool == 5 or tool == 7 else -1.0), CURVE_R)
+			_show_plan(arc[0], arc[1])
+		else:
+			(_ghost.mesh as BoxMesh).size = Vector3(1.0, 0.12, 1.5)
+			_ghost.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), e + f * 0.75)
+			_ghost.visible = true
 		_ghost2.global_position = mp.back()
 		_ghost2.visible = true
 		_color(_valid)
@@ -1075,34 +1254,45 @@ func _preview() -> void:
 		_status = "Pointing at: %s" % tgt["name"] if tgt["name"] != "" else "Nothing here"
 		_ghost.visible = false
 
+## The planned belt as a see-through ribbon in its real shape.
+func _show_plan(pts: Array, tans: Array) -> void:
+	_ghost3.visible = true
+	_ghost3.global_transform = Transform3D.IDENTITY
+	if _ghost_key == pts:
+		return
+	_ghost_key = pts
+	var shape := BeltShape.new(pts, tans)
+	shape.sweep(BeltShape.FRAME, BeltShape.rect(-0.5, 0.5, -0.12, 0.1), 0.0, shape.length())
+	_ghost3.mesh = shape.frame_mesh([_ghost_mat, null, null])
+
 func _color(ok: bool) -> void:
 	_ghost_mat.albedo_color = Color(0.2, 0.9, 0.3, 0.45) if ok else Color(0.95, 0.2, 0.2, 0.5)
 
 ## The endpoint for a belt: a port if the crosshair is near one, else the ground plus the chosen height.
 func _end_point(p: Vector3, as_start: bool) -> Dictionary:
-	var best := Vector3.INF
+	# d: the way a belt has to leave from there (a start) or arrive (an end); m: the crusher it feeds; cash: it feeds the Cash Hopper
+	var best := {"p": p + Vector3(0, BELT_H + lift, 0), "snapped": false, "d": Vector3.ZERO, "m": null, "cash": false}
 	var bd := SNAP
 	var cands: Array = []
 	if as_start:
 		for m in machines:
-			cands.append(out_port(m))
+			cands.append({"p": out_port(m), "d": out_dir(m)})
 		for bt in belts:
-			cands.append(bt.b)
+			cands.append({"p": bt.b, "d": end_dir(bt)})
 	else:
 		for m in machines:
 			if m.kind == "crusher":
-				cands.append(in_port(m))
-		cands.append(cash_in)
+				cands.append({"p": in_port(m), "m": m})
+		cands.append({"p": cash_in, "cash": true})
 		for bt in belts:
-			cands.append(bt.a)
-	for c: Vector3 in cands:
-		var d := Vector2(c.x - p.x, c.z - p.z).length()
+			cands.append({"p": bt.a, "d": start_dir_of(bt)})
+	for c: Dictionary in cands:
+		var q: Vector3 = c["p"]
+		var d := Vector2(q.x - p.x, q.z - p.z).length()
 		if d < bd:
 			bd = d
-			best = c
-	if best != Vector3.INF:
-		return {"p": best, "snapped": true}
-	return {"p": p + Vector3(0, BELT_H + lift, 0), "snapped": false}
+			best = {"p": q, "snapped": true, "d": c.get("d", Vector3.ZERO), "m": c.get("m"), "cash": c.has("cash")}
+	return best
 
 ## Where a corner would go: at an outlet or a belt end if the crosshair is near one (it takes that direction), else free.
 func _corner_plan(p: Vector3) -> Dictionary:
@@ -1110,6 +1300,7 @@ func _corner_plan(p: Vector3) -> Dictionary:
 	var entry := p + Vector3(0, BELT_H + lift, 0)
 	var fwd: Vector3 = Basis(Vector3.UP, yaw) * Vector3(0, 0, -1)
 	var snapped := false
+	var from: Belt = null
 	for m in machines:
 		var c := out_port(m)
 		var d := Vector2(c.x - p.x, c.z - p.z).length()
@@ -1127,7 +1318,8 @@ func _corner_plan(p: Vector3) -> Dictionary:
 			fwd.y = 0.0
 			fwd = fwd.normalized()
 			snapped = true
-	return {"entry": entry, "fwd": fwd, "snapped": snapped}
+			from = bt
+	return {"entry": entry, "fwd": fwd, "snapped": snapped, "belt": from}
 
 ## Where the chosen kit module would go, and the spots that have to clear the ground.
 func _module_plan(p: Vector3) -> Dictionary:
@@ -1178,6 +1370,26 @@ func corner_check(entry: Vector3, fwd: Vector3, right: bool) -> String:
 			return "no ground here"
 		if gy > q.y - BELT_TOP - 0.1:
 			return "the ground is in the way: raise it"
+	return ""
+
+## Why a planned belt cannot stand, or "".
+func run_check(a: Vector3, b: Vector3, pl: Dictionary) -> String:
+	if a.distance_to(b) < MIN_LEN:
+		return "too short"
+	if not pl["ok"]:
+		return pl["why"]
+	if absf(pl["slope"]) > MAX_SLOPE:
+		return "too steep"
+	var shape := BeltShape.new(pl["pts"], pl["tans"])
+	if shape.length() > MAX_LEN:
+		return "too long (%d m at most)" % int(MAX_LEN)
+	var t := 1.0
+	while t < shape.length() - 1.0:
+		var p: Vector3 = shape.at(t)[0]
+		var gy := ground_y(p.x, p.z)
+		if not is_nan(gy) and gy > p.y - BELT_TOP - 0.1:
+			return "the ground is in the way: raise the belt"
+		t += 1.0
 	return ""
 
 func belt_check(a: Vector3, b: Vector3) -> String:
@@ -1237,15 +1449,20 @@ func click() -> void:
 		add_machine(kind, res["pos"], yaw)
 	elif tool == 2:
 		if start_point == Vector3.INF:
-			start_point = _end_point(p, true)["p"]
+			var s := _end_point(p, true)
+			start_point = s["p"]
+			start_dir = s["d"]
 		else:
-			var ep: Vector3 = _end_point(p, false)["p"]
-			var why := belt_check(start_point, ep)
+			var s := _end_point(p, false)
+			var ep: Vector3 = s["p"]
+			var pl := plan_run(start_point, start_dir, ep, s["d"], s["m"], s["cash"])
+			var why := run_check(start_point, ep, pl)
 			if why != "":
 				said.emit("Can't place the belt: %s" % why)
 				return
-			add_belt(start_point, ep)
+			var bt := add_run(start_point, ep, start_dir, pl["d1"], pl["level"])
 			start_point = ep
+			start_dir = end_dir(bt)
 	elif tool >= 4:
 		var pl := _module_plan(p)
 		var why := _check_pts(pl["pts"])
@@ -1254,6 +1471,11 @@ func click() -> void:
 			return
 		var e: Vector3 = pl["entry"]
 		var f: Vector3 = pl["fwd"]
+		# the modules begin level: a belt that arrives on a slope is eased level first
+		var from: Belt = pl["belt"]
+		if from != null and absf(end_dir(from).y) > 0.02:
+			var ed := end_dir(from)
+			_reshape(from, from.d0, Vector3(ed.x, 0.0, ed.z).normalized(), true)
 		match tool:
 			4, 5:
 				add_corner(e, f, tool == 5)
