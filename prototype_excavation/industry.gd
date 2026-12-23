@@ -36,6 +36,8 @@ const KNEE := 20.0              ## degrees of the kit ramp
 const KNEE_R := 3.0
 const TRUNK := 0.6              ## the straight part of a splitter or merger
 var merge_left := true
+const SIDE_RISE := 0.32         ## a belt that feeds another from the side arrives this much higher, to clear its rail
+const SIDE_DROP := 0.66         ## and its head stops this far from the other belt's middle
 const TRAY_CAP := 0.5           ## m3 a belt takes at the point where material is tipped on, before it rides away
 
 class Machine extends RefCounted:
@@ -63,7 +65,7 @@ class Belt extends RefCounted:
 	var packets: Array = []           ## [distance along the belt, amounts]; the one nearest the end is first
 	var src_machine: Machine
 	var src_belts: Array = []
-	var dst_kind := ""                ## "crusher", "cash", "belt" or ""
+	var dst_kind := ""                ## "crusher", "cash", "belt", "side" (part-way along another belt) or ""
 	var dst_machine: Machine
 	var dst_belt: Belt
 	var node: Node3D
@@ -94,6 +96,11 @@ class Belt extends RefCounted:
 	var level := false
 	var tans: Array = []              ## travel direction at each of pts
 	var look := ""                    ## what its two ends were last drawn joined to
+	var dst_d := 0.0                  ## dst_kind "side": where along dst_belt its load lands
+	var side_srcs: Array = []         ## the belts that feed this one from the side
+	var waiting := false              ## feeding a side: a parcel is ready and there is no gap yet
+	var side_turn := true             ## feeding a side: the next gap is this belt's (it takes turns with what is already on the belt)
+	var fall := 0.8                   ## how steeply parcels are seen to fall over the last `drop` metres
 	var drop := 0.0                   ## the last metres are a fall from the belt's head into a machine
 
 var eco: Economy
@@ -375,6 +382,19 @@ func plan_run(a: Vector3, d0: Vector3, b: Vector3, d1 := Vector3.ZERO, crusher: 
 	pl["level"] = level
 	return pl
 
+## The best way from a start to what _end_point found: a machine, a belt's start, a belt's side, or just a place.
+func plan_to(a: Vector3, d0: Vector3, s: Dictionary) -> Dictionary:
+	if s.get("side") == null:
+		return plan_run(a, d0, s["p"], s["d"], s["m"], s["cash"])
+	# square to the belt it joins, from the side it comes from; from the other side if that is the only way
+	var o: Belt = s["side"]
+	var along := dir_at(o, s["side_d"])
+	var sq := along.cross(Vector3.UP).normalized()
+	if sq.dot((s["p"] as Vector3) - a) < 0.0:
+		sq = -sq
+	var pl := plan_run(a, d0, s["p"], sq, null, true)
+	return pl if pl["ok"] else plan_run(a, d0, s["p"], -sq, null, true)
+
 ## Gives a plain belt new directions at its ends. What it carries stays on it.
 func _reshape(bt: Belt, d0: Vector3, d1: Vector3, level: bool) -> bool:
 	if bt.group != 0 or (bt.kind != "straight" and bt.kind != "run") or not BeltShape.plan(bt.a, bt.b, d0, d1, level)["ok"]:
@@ -401,7 +421,7 @@ func _heal() -> void:
 			d0 = out_dir(bt.src_machine)
 		elif not bt.src_belts.is_empty():
 			d0 = end_dir(bt.src_belts[0])
-		if bt.dst_belt != null and not (bt.dst_belt.kind == "straight" and bt.dst_belt.group == 0):
+		if bt.dst_kind == "belt" and not (bt.dst_belt.kind == "straight" and bt.dst_belt.group == 0):
 			d1 = start_dir_of(bt.dst_belt)
 		var pl := plan_run(bt.a, d0, bt.b, d1, bt.dst_machine, bt.dst_kind == "cash")
 		if pl["ok"]:
@@ -544,6 +564,7 @@ func relink() -> void:
 		bt.dst_machine = null
 		bt.dst_belt = null
 		bt.dst_belts.clear()
+		bt.side_srcs.clear()
 	for bt in belts:
 		for m in machines:
 			if _near(out_port(m), bt.a):
@@ -572,12 +593,45 @@ func relink() -> void:
 						bt.dst_belt = o
 					bt.dst_belts.append(o)
 					o.src_belts.append(bt)
+			if bt.dst_kind == "":
+				_link_side(bt)
 	for bt in belts:
 		var look := "%s>%s" % ["m%d" % bt.src_machine.id if bt.src_machine != null else ("j" if not bt.src_belts.is_empty() else "f"),
-			"%s%d" % [bt.dst_kind, bt.dst_machine.id if bt.dst_machine != null else 0]]
+			"%s%d" % [bt.dst_kind, bt.dst_machine.id if bt.dst_machine != null else (bt.dst_belt.id if bt.dst_kind == "side" else 0)]]
 		if bt.node == null or look != bt.look:
 			bt.look = look
 			_build_belt(bt)
+
+## A belt whose end hangs just above the middle of another one feeds it there.
+func _link_side(bt: Belt) -> void:
+	for o in belts:
+		if o == bt or not _takes_side(o):
+			continue
+		var d := _nearest_d(o, bt.b)
+		var q := bt.b - pos_at(o, d)
+		if Vector2(q.x, q.z).length() < 0.25 and q.y > 0.15 and q.y < 0.6 and d > 0.6 and d < o.length - 0.6:
+			bt.dst_kind = "side"
+			bt.dst_belt = o
+			bt.dst_d = d
+			o.side_srcs.append(bt)
+			return
+
+func _takes_side(o: Belt) -> bool:
+	return o.group == 0 and not o.hidden and o.length >= 1.6
+
+## The distance along a belt that is nearest to p, seen from above.
+func _nearest_d(bt: Belt, p: Vector3) -> float:
+	var best := 0.0
+	var bd := INF
+	for i in bt.pts.size() - 1:
+		var a := Vector2(bt.pts[i].x, bt.pts[i].z)
+		var ab := Vector2(bt.pts[i + 1].x, bt.pts[i + 1].z) - a
+		var t := clampf((Vector2(p.x, p.z) - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+		var d := (a + ab * t).distance_to(Vector2(p.x, p.z))
+		if d < bd:
+			bd = d
+			best = lerpf(bt.cum[i], bt.cum[i + 1], t)
+	return best
 
 func _near(p: Vector3, q: Vector3) -> bool:
 	return p.distance_to(q) < 0.7
@@ -632,7 +686,7 @@ func _build_belt(bt: Belt) -> void:
 		_outlet(bt, root)
 	# a bracket covers the seam where two belts meet in line
 	var plain := bt.kind == "straight" or bt.kind == "run"
-	if bt.joint_end and (not plain or (bt.dst_belt != null and end_dir(bt).dot(start_dir_of(bt.dst_belt)) > 0.98)):
+	if bt.joint_end and (not plain or (bt.dst_kind == "belt" and end_dir(bt).dot(start_dir_of(bt.dst_belt)) > 0.98)):
 		_joint(root, end_dir(bt), bt.b)
 	# adjustable kit supports under the belt wherever it is clear of the ground
 	var t := 1.0
@@ -700,7 +754,15 @@ func _sweep_belt(bt: Belt, root: Node3D) -> void:
 	var shape := BeltShape.new(bt.pts, bt.tans)
 	bt.uvk = maxf(1.0, roundf(bt.length / BeltShape.TILE)) / bt.length
 	var into := bt.dst_kind == "crusher" or bt.dst_kind == "cash"
-	if into:
+	bt.fall = 0.8
+	if bt.dst_kind == "side" and bt.length > SIDE_DROP + 0.8:
+		into = true
+		bt.drop = SIDE_DROP
+		bt.fall = SIDE_RISE / SIDE_DROP
+		var ed := end_dir(bt)
+		var flat := Vector3(ed.x, 0.0, ed.z).normalized()
+		shape.chute(bt.b - flat * (SIDE_DROP + 0.05) - Vector3.UP * 0.11, bt.b - flat * 0.28 - Vector3.UP * 0.21, 0.35, 0.16)
+	elif into:
 		var ed := end_dir(bt)
 		bt.drop = 0.55 if bt.dst_machine != null and ed.dot(out_dir(bt.dst_machine)) > 0.9 else 0.72
 		if bt.length < bt.drop + 0.8:
@@ -744,7 +806,7 @@ func _draw_parcels(bt: Belt) -> void:
 
 ## Where a parcel is seen: on the belt, or on its way down the chute at the end.
 func _shown(bt: Belt, d: float) -> Vector3:
-	return pos_at(bt, d) - Vector3.UP * maxf(0.0, d - (bt.length - bt.drop)) * 0.8
+	return pos_at(bt, d) - Vector3.UP * maxf(0.0, d - (bt.length - bt.drop)) * bt.fall
 
 func _parcel(mm: MultiMesh, i: int, at: Vector3, dir: Vector3, amounts: PackedFloat64Array) -> void:
 	var vol := 0.0
@@ -882,17 +944,32 @@ func _run_belt(bt: Belt, delta: float) -> void:
 	var limit := bt.length
 	for pk: Array in bt.packets:
 		var np := minf(float(pk[0]) + belt_speed * delta, limit)
+		for sd: Belt in bt.side_srcs:
+			# a belt waiting at the side has its turn: what is behind the joint holds back until it is on
+			if sd.waiting and sd.side_turn and float(pk[0]) <= sd.dst_d - SPACING + 1e-6:
+				np = minf(np, sd.dst_d - SPACING)
+			elif float(pk[0]) < sd.dst_d and np >= sd.dst_d:
+				sd.side_turn = true
 		if np > float(pk[0]) + 1e-7:
 			moved = true
 		pk[0] = np
 		limit = np - SPACING
 	# in at the end
+	bt.waiting = false
 	if not bt.packets.is_empty() and float((bt.packets[0] as Array)[0]) >= bt.length - 1e-4:
 		var pk: Array = bt.packets[0]
 		var amounts: PackedFloat64Array = pk[1]
 		match bt.dst_kind:
 			"crusher":
 				amounts = _offer_crusher(bt.dst_machine, amounts)
+			"side":
+				var o := bt.dst_belt
+				var at := _gap(o, bt.dst_d)
+				bt.waiting = at < 0
+				if at >= 0:
+					o.packets.insert(at, [bt.dst_d, amounts])
+					amounts = PackedFloat64Array()
+					bt.side_turn = false
 			"cash":
 				var have := 0.0
 				for v in amounts:
@@ -1002,18 +1079,25 @@ func _feed_tray(bt: Belt) -> bool:
 	if bt.tray.total() < 1e-9:
 		return false
 	var d := bt.tray_d
-	var idx := 0
-	while idx < bt.packets.size() and float((bt.packets[idx] as Array)[0]) > d:
-		idx += 1
-	if idx > 0 and float((bt.packets[idx - 1] as Array)[0]) - d < SPACING:
-		return false
-	if idx < bt.packets.size() and d - float((bt.packets[idx] as Array)[0]) < SPACING:
+	var idx := _gap(bt, d)
+	if idx < 0:
 		return false
 	var got := _take(bt.tray, chunk())
 	if got.size() == 0:
 		return false
 	bt.packets.insert(idx, [d, got])
 	return true
+
+## Where in the queue a parcel put on at distance d would go, or -1 if something is too close.
+func _gap(bt: Belt, d: float) -> int:
+	var idx := 0
+	while idx < bt.packets.size() and float((bt.packets[idx] as Array)[0]) > d:
+		idx += 1
+	if idx > 0 and float((bt.packets[idx - 1] as Array)[0]) - d < SPACING - 1e-6:
+		return -1
+	if idx < bt.packets.size() and d - float((bt.packets[idx] as Array)[0]) < SPACING - 1e-6:
+		return -1
+	return idx
 
 func _has_room(bt: Belt) -> bool:
 	return bt.packets.is_empty() or float((bt.packets.back() as Array)[0]) >= SPACING
@@ -1141,7 +1225,7 @@ func from_dict(d: Dictionary) -> void:
 func hud_text() -> String:
 	var t := "BUILD MODE   [I] leave\n[1] receiving hopper  [2] rock crusher  [3] conveyor  [4] remove  [5/6] corner L/R  [7/8] 45 corner L/R  [9] splitter  [0] merger  [-] ramp up  [+] ramp down      now: %s\n" % NAMES[tool]
 	if tool == 2:
-		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   it curves by itself to join what it starts or ends at\n" % lift
+		t += "[LMB] set the start, then the end   [RMB] cancel   [wheel] raise or lower the end (%.2f m)   it curves by itself to join what it starts or ends at, also the side of a belt\n" % lift
 	elif tool == 3:
 		t += "[LMB] remove what you are pointing at (its load is sold)\n"
 	elif tool >= 4:
@@ -1219,10 +1303,10 @@ func _preview() -> void:
 			_valid = true
 			_status = "Pick the start" + (": at a hopper or crusher outlet" if s["snapped"] else "")
 		else:
-			var pl := plan_run(start_point, start_dir, ep, s["d"], s["m"], s["cash"])
+			var pl := plan_to(start_point, start_dir, s)
 			var why := run_check(start_point, ep, pl)
 			_valid = why == ""
-			_status = "Pick the end: %s" % ("fits" if _valid else why)
+			_status = "Pick the end: %s%s" % ["fits" if _valid else why, ", joins this belt from the side" if _valid and s.get("side") != null else ""]
 			if pl["ok"]:
 				_show_plan(pl["pts"], pl["tans"])
 			else:
@@ -1292,7 +1376,37 @@ func _end_point(p: Vector3, as_start: bool) -> Dictionary:
 		if d < bd:
 			bd = d
 			best = {"p": q, "snapped": true, "d": c.get("d", Vector3.ZERO), "m": c.get("m"), "cash": c.has("cash")}
+	if not as_start and (best["m"] == null and not best["cash"] or bd > 1.0):
+		var sd := _side_point(p)
+		if not sd.is_empty():
+			return sd
 	return best
+
+## A spot part-way along a belt the crosshair is on (or whose foot it is at), for another belt to feed: an _end_point, or {}.
+func _side_point(p: Vector3) -> Dictionary:
+	var o: Belt = null
+	var d := 0.0
+	var cam: Camera3D = main.player.cam
+	var hit := aim_belt(cam.global_position, -cam.global_basis.z, cam.global_position.distance_to(p) + 0.5)
+	if not hit.is_empty():
+		o = hit["belt"]
+		d = hit["d"]
+	else:
+		var bd := 0.8
+		for bt in belts:
+			var n := _nearest_d(bt, p)
+			var q := pos_at(bt, n) - p
+			if Vector2(q.x, q.z).length() < bd:
+				bd = Vector2(q.x, q.z).length()
+				o = bt
+				d = n
+	# not the belt this one starts from, and near a belt's start the start itself is meant
+	if o == null or not _takes_side(o) or d < 1.0 or o.b.distance_to(start_point) < 0.01:
+		return {}
+	d = minf(d, o.length - maxf(o.drop, 0.1) - 0.65)
+	if d < 0.65:
+		return {}
+	return {"p": pos_at(o, d) + Vector3.UP * SIDE_RISE, "snapped": true, "d": Vector3.ZERO, "m": null, "cash": false, "side": o, "side_d": d}
 
 ## Where a corner would go: at an outlet or a belt end if the crosshair is near one (it takes that direction), else free.
 func _corner_plan(p: Vector3) -> Dictionary:
@@ -1455,7 +1569,7 @@ func click() -> void:
 		else:
 			var s := _end_point(p, false)
 			var ep: Vector3 = s["p"]
-			var pl := plan_run(start_point, start_dir, ep, s["d"], s["m"], s["cash"])
+			var pl := plan_to(start_point, start_dir, s)
 			var why := run_check(start_point, ep, pl)
 			if why != "":
 				said.emit("Can't place the belt: %s" % why)

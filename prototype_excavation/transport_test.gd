@@ -22,11 +22,15 @@ func run() -> void:
 	while not main.ready_to_play:
 		await frames(5)
 	await frames(120)
-	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args() and "--ind" not in OS.get_cmdline_user_args() and "--look" not in OS.get_cmdline_user_args() and "--mh" not in OS.get_cmdline_user_args():
+	if "--lift" not in OS.get_cmdline_user_args() and "--motor" not in OS.get_cmdline_user_args() and "--dig" not in OS.get_cmdline_user_args() and "--ind" not in OS.get_cmdline_user_args() and "--look" not in OS.get_cmdline_user_args() and "--mh" not in OS.get_cmdline_user_args() and "--joints" not in OS.get_cmdline_user_args():
 		await cost()
 	if "--perf-only" not in OS.get_cmdline_user_args():
 		if "--mh" in OS.get_cmdline_user_args():
 			await mh_test()
+		elif "--joints" in OS.get_cmdline_user_args():
+			await frames(30)
+			await joints()
+			await side_joins()
 		elif "--look" in OS.get_cmdline_user_args():
 			await ind_look()
 		elif "--ind" in OS.get_cmdline_user_args():
@@ -1417,7 +1421,6 @@ func mh_test() -> void:
 	check("a splitter saves and reloads whole", ind.belts.size() == 3 and gr == 3 and ind.belts[0].dst_belts.size() == 2 and nb == 6, "%d belts" % ind.belts.size())
 	ind.remove(ind.belts[1])
 	check("removing one belt of a module removes the module", ind.belts.is_empty())
-	await joints()
 	ind.clear_all()
 
 # ------------------------------------------------------------------ smooth belts and their joints
@@ -1526,4 +1529,64 @@ func joints() -> void:
 	d.erase("curves")
 	ind.from_dict(d)
 	check("an old layout's angled joint gets a proper bend, nothing lost", ind.end_dir(ind.belts[0]).angle_to(ind.start_dir_of(ind.belts[1])) < 0.01 and ind.belts[0].dst_belt == ind.belts[1] and absf(ind.inventory() - 0.3) < 1e-9)
+	ind.clear_all()
+
+## A belt that feeds another part-way along its side.
+func side_joins() -> void:
+	var ind: Industry = main.industry
+	main.player.frozen = true
+	ind.clear_all()
+	await frames(3)
+	var y := ind.ground_y(-14, 0) + 0.6
+	var line := ind.add_run(Vector3(-14, y, 8), Vector3(-14, y, -4))
+	ind.tool = 2
+	ind.lift = 0.0
+	ind.start_point = Vector3.INF
+	await build_click(Vector3(-8, 0, 6))
+	await build_click(Vector3(-14, 0, 1))
+	ind.start_point = Vector3.INF
+	var sd: Industry.Belt = ind.belts.back()
+	var ok := ind.belts.size() == 2 and sd.dst_kind == "side" and sd.dst_belt == line
+	check("a belt clicked onto another one's side joins it there", ok and absf(sd.dst_d - 7.0) < 0.4, "%s at %.2f m" % [sd.dst_kind, sd.dst_d])
+	if not ok:
+		return
+	check("it arrives level, square to it, and above its rail", absf(ind.end_dir(sd).dot(ind.dir_at(line, sd.dst_d))) < 0.02 and absf(ind.end_dir(sd).y) < 0.02 and sd.b.y - line.a.y > 0.3)
+	# both full: stone on the line, dirt from the side, the end open into nothing so parcels are counted as they arrive
+	var c_side := 0.0
+	var c_main := 0.0
+	var fed := 0.0
+	var worst := 0.0
+	var close := 9.0
+	for i in 60 * 45:
+		for q: Array in [[line, Geology.BEDROCK], [sd, 0]]:
+			var bt: Industry.Belt = q[0]
+			if bt.tray.total() < 0.2:
+				var am := [0.0, 0.0, 0.0, 0.0, 0.0]
+				am[q[1]] = 0.2
+				ind.tray_for(bt, 0.5).add(am)
+				fed += 0.2
+		await frames(1)
+		for k in range(1, line.packets.size()):
+			close = minf(close, float(line.packets[k - 1][0]) - float(line.packets[k][0]))
+		if not line.packets.is_empty() and float(line.packets[0][0]) >= line.length - 1e-3:
+			var am: PackedFloat64Array = (line.packets.pop_front() as Array)[1]
+			c_side += am[0]
+			c_main += am[Geology.BEDROCK]
+		worst = maxf(worst, absf(ind.inventory() + c_side + c_main - fed))
+	check("two full belts share the line fairly", c_side > 0.0 and c_main > 0.0 and c_side / (c_side + c_main) > 0.35 and c_side / (c_side + c_main) < 0.65, "side %.2f, line %.2f m3" % [c_side, c_main])
+	check("parcels never pile into each other at the joint", close > Industry.SPACING - 0.01, "closest %.3f m" % close)
+	check("nothing lost or made at a side joint", worst < 1e-6, "drift %s" % String.num_scientific(worst))
+	# the line's end is blocked now: everything stops, the side too, and it all stays put
+	for i in 60 * 25:
+		await frames(1)
+	var held_now := ind.inventory()
+	var n := sd.packets.size()
+	for i in 60 * 3:
+		await frames(1)
+	check("a blocked line backs up the belt at its side", n > 5 and sd.packets.size() >= n and not sd.moving and absf(ind.inventory() - held_now) < 1e-9, "%d parcels waiting" % n)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(ind.to_dict(), "", true, true))
+	ind.from_dict(d)
+	check("a side joint saves and reloads", ind.belts.size() == 2 and ind.belts[1].dst_kind == "side" and ind.belts[1].dst_belt == ind.belts[0] and absf(ind.inventory() - held_now) < 1e-9)
+	ind.remove(ind.belts[0])
+	check("taking the line away leaves the side belt with a free end", ind.belts.size() == 1 and ind.belts[0].dst_kind == "" and ind.belts[0].dst_belt == null)
 	ind.clear_all()

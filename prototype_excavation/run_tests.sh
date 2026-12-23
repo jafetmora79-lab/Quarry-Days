@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: ./run_tests.sh [smoke|trans|lift|mh|ind|dig|econ|eng|verify|bench]...   (default: smoke)
+# Usage: ./run_tests.sh [smoke|trans|lift|mh|joints|ind|dig|econ|eng|verify|bench]...   (default: smoke)
 # smoke = powered vehicle: boarding, driving, ramps, loading, tipping, conservation, save/reload. Headless, under 60 s.
 # Run only the groups a change can affect; all of them only at major milestones. bench (performance) needs a window.
 # HEADLESS=1 runs trans, dig, eng and verify without a window too (no screenshots), for servers and cloud sessions.
@@ -13,6 +13,7 @@ for t in "${@:-smoke}"; do
 		smoke) args="--trans --motor"; limit=90 ;;
 		trans) args="--trans"; limit=150; head="" ;;
 		lift) args="--trans --lift"; limit=90 ;;
+		joints) args="--trans --joints"; limit=200 ;;
 		mh) args="--trans --mh"; limit=300
 		;;
 		ind) args="--trans --ind"; limit=300
