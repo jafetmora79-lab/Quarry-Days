@@ -967,7 +967,7 @@ func ind_test() -> void:
 	check("a mixed load travels on one belt", seen_mixed)
 	check("stone was crushed and the aggregate sold", absf(e.sold.amounts[Economy.AGGREGATE] - 3.0 * ind.crush_ratio) < 1e-6, "aggregate sold %.3f m3" % e.sold.amounts[Economy.AGGREGATE])
 	check("other materials are rejected, not destroyed", absf(C.rejects.total() - 0.5) < 1e-6 and C.rejects.amounts[Geology.GRAVEL] > 0.29, "rejects %.2f m3" % C.rejects.total())
-	check("nothing duplicated or lost on the way", worst < 1e-6 and absf(stone_equivalent() - total0) < 1e-6, "worst drift %.2e m3" % worst)
+	check("nothing duplicated or lost on the way", worst < 1e-6 and absf(stone_equivalent() - total0) < 1e-6, "worst drift %s m3" % String.num_scientific(worst))
 	check("aggregate sells for more than the same stone", e.money - money0 > 3.0 * Economy.PRICES[Geology.BEDROCK] + 1.0, "$%.1f for 3 m3 of stone (raw: $%.0f)" % [e.money - money0, 3.0 * Economy.PRICES[Geology.BEDROCK]])
 	check("an idle belt stops", not b1.moving and not b2.moving)
 	# ---- rejects bin and the player's emptying of it
@@ -1024,7 +1024,7 @@ func ind_test() -> void:
 	check("reload: equipment, connections, contents, parcels and progress come back", ind.machines.size() == 2 and ind.belts.size() == 2 and absf(ind.inventory() - inv0) < 1e-9 and n2 == n_packets and absf(C2.progress - prog) < 1e-9 and absf(C2.batch - batch) < 1e-9 and ind.belts[0].dst_kind == "crusher" and ind.belts[1].dst_kind == "cash", "inventory %.3f -> %.3f, parcels %d -> %d" % [inv0, ind.inventory(), n_packets, n2])
 	var total2 := stone_equivalent()
 	await run_for(20.0)
-	check("and keeps working afterwards without a leak", absf(stone_equivalent() - total2) < 1e-6, "%.2e" % (stone_equivalent() - total2))
+	check("and keeps working afterwards without a leak", absf(stone_equivalent() - total2) < 1e-6, "drift %s m3" % String.num_scientific(stone_equivalent() - total2))
 	# ---- removing sells the contents
 	var money1 := e.money
 	var old := ind.machines[0] as Industry.Machine
@@ -1303,7 +1303,7 @@ func mh_test() -> void:
 		if R.store.total() < 1e-9 and s1.packets.is_empty() and cn.packets.is_empty() and s2.packets.is_empty() and not C.working and C.store.total() < 1e-9:
 			break
 	check("material rides the curve (parcels are drawn along it)", curve_seen and off_path < 3.1 and cn.multi.multimesh.visible_instance_count >= 0, "furthest %.2f m from the corner's entry" % off_path)
-	check("through the corner into the crusher, all of it", absf(C.out.amounts[Economy.AGGREGATE] - 1.9) < 1e-6 and absf(C.rejects.total() - 0.2) < 1e-6 and worst < 1e-6, "aggregate %.3f, rejects %.3f, drift %.1e" % [C.out.amounts[Economy.AGGREGATE], C.rejects.total(), worst])
+	check("through the corner into the crusher, all of it", absf(C.out.amounts[Economy.AGGREGATE] - 1.9) < 1e-6 and absf(C.rejects.total() - 0.2) < 1e-6 and worst < 1e-6, "aggregate %.3f, rejects %.3f, drift %s" % [C.out.amounts[Economy.AGGREGATE], C.rejects.total(), String.num_scientific(worst)])
 	# ---- collision
 	var q1 := ind.pos_at(s1, 1.5)
 	var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state

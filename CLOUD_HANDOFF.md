@@ -4,8 +4,7 @@ Work on branch `cloud/dirt-work`. `main` only holds the first prototype.
 
 ## What is here
 - `prototype_excavation/`: the smooth voxel digging work (excavation, engineering, vehicles, conveyors).
-- Read `prototype_excavation/HANDOFF.md` and `PHASE3_REPORT.md`. The handoff was written at Phase 5A;
-  later commits added the modular conveyor kit (splitter, merger, 45 degree corners, ramps).
+- Read `prototype_excavation/HANDOFF.md` (current state, controls, test results) and `PHASE3_REPORT.md`.
 
 ## Engine (required: stock Godot cannot run it)
 Godot 4.3 custom build [77dcf97d8] with Voxel Tools 1.3.0. Linux editor:
@@ -18,7 +17,7 @@ https://github.com/Zylann/godot_voxel/releases/download/v1.3.0/godot.linuxbsd.ed
     ./run_tests.sh smoke
 
 Groups `trans`, `dig`, `eng`, `verify` and `bench` open a window (use xvfb-run on a server).
-The Linux setup has not been tried yet.
+The Linux setup works: `smoke`, `ind` and `mh` all passed on 2026-12-23. The windowed groups have not been tried yet.
 
 ## Owner's rules
 - No extra Meshy credits without asking; reuse existing assets.

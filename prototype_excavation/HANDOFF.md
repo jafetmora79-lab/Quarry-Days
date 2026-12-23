@@ -1,32 +1,52 @@
 # Quarry Days: Excavation Prototype, handoff
 
-**Branch:** `recovery/industrial-processing` (Phase 5A, latest). Project folder: `prototype_excavation/`.
+**Branch:** `cloud/dirt-work` (latest, updated 2026-12-23). It continues `recovery/industrial-processing` (Phase 5A). Project folder: `prototype_excavation/`.
 **Engine:** Godot 4.3 with the custom Voxel Tools build (`godot-voxel-4.3`). Export preset: "Windows Desktop".
 **Approved baseline:** tag `phase-4c-approved` (point-and-click excavator). Earlier tags: `phase-4a-approved`, `phase-4a-final-approved`, `phase-4b-approved`.
 
 ## Where things stand
-Phase 5A (industrial processing) is built, tested and awaiting the owner's personal playtest. Not yet approved.
+Phase 5A (industrial processing), 5A.1 (buckets, corner belts) and the modular conveyor kit are built and pass their automated tests. All of it awaits the owner's personal playtest. Not yet approved.
 
 - Receiving hopper: separate from the cash hopper, 12 m3, visible contents, fed by shovel, bucket, barrow, truck and excavator.
 - Modular conveyors: straight and inclined, auto supports, green/red preview, 0.35 m3/s, backpressure, mixed materials, numeric flow with pooled visuals.
 - One rock crusher: bedrock in, aggregate out (ratio 0.95), stops when output is full, rejects other materials into a reject bin (E empties it).
 - Aggregate is a 6th material that exists only in containers (`Economy.AGGREGATE = 5`), priced $45/m3 against bedrock $30. Balance is not final.
 - Save and load cover equipment, connections, stored material, material in transit and crusher progress.
-- Controls: **I** build mode; 1 hopper, 2 crusher, 3 conveyor, 4 remove; R rotates; wheel moves the belt end; LMB confirms; RMB cancels.
+- Three independent buckets, each with its own contents, all saved. **B** fetches one; pressed again it brings the next.
+- Shovel, bucket, barrow and excavator can load straight onto a belt. A full belt leaves the rest in the container.
+- Belts and corners are solid (box shapes on layer 8).
+- Modular conveyor kit (`assets/conveyor_kit/`): straights, 90 and 45 degree corners, ramps, splitter (takes turns, skips a full output), merger (takes turns between its inputs).
+- Controls: **I** build mode; 1 hopper, 2 crusher, 3 conveyor, 4 remove, 5/6 corner left/right, 7/8 45 degree corner left/right, 9 splitter, 0 merger, - ramp up, = ramp down. R rotates; T switches the merger input; wheel raises or lowers the piece or belt end; LMB confirms; RMB cancels.
 
 ## Key files
-- `industry.gd`: all new logic (machines, belts, flow, crusher, build mode, persistence).
+- `industry.gd`: machines, belts, corners, ramps, splitter, merger, flow, crusher, build mode, persistence.
+- `bucket.gd`: the carried buckets.
+- `tools/conveyor_kit/build_kit.py`: Blender generator for the conveyor kit models.
 - `main.gd`: hopper generalisation (`hoppers()`, `hopper_by_key`, `nearest_hopper`), build-mode hooks, save and load.
 - `digger.gd`: excavator can unload into any hopper (`hopper_points`).
 - `material_store.gd`, `economy.gd`, `pile.gd`: six-material containers.
 - `assets/equipment/`: original Quarry Days models (crusher, belts, hopper, supports, bin), reused, zero Meshy credits.
 
 ## Testing
-Run from `prototype_excavation/`: `./run_tests.sh smoke` (22 checks, about 66 s) and `./run_tests.sh ind` (36 checks, about 230 s). Other groups: `trans`, `lift`, `dig`, `econ`, `eng`, `verify`, `bench`. Durations are logged in `test_durations.log`. Last results: ind 36/36, smoke 22/22. `--trans --look` takes screenshots of a built line (needs a window).
-Godot path: `C:\Users\Themo\Documents\godot-voxel-4.3\editor\godot.windows.editor.x86_64.exe`. Run `--headless --import` after adding assets.
+Run from `prototype_excavation/`: `./run_tests.sh <group>`. Durations are appended to `test_durations.log` (created on the first run).
+
+| Group | Covers | Last result (Linux, 2026-12-23) |
+|---|---|---|
+| `smoke` | dump truck: loading, driving, tipping, save/reload | 22/22, 61 s |
+| `ind` | hoppers, conveyors, crusher, save/reload | 36/36, 225 s |
+| `mh` | buckets, belt loading, corners, splitter, merger, ramps | 36/36, 78 s |
+| `lift`, `econ` | headless | not run on Linux yet |
+| `trans`, `dig`, `eng`, `verify`, `bench` | need a window (`xvfb-run` on a server) | not run on Linux yet |
+
+`--trans --look` takes screenshots of a built line (needs a window). Run `--headless --import` after adding assets.
+Headless runs log many `Parameter "m" is null` mesh errors from Godot's dummy renderer; the checks still pass. Not yet compared with a windowed run.
+
+Godot on the owner's PC: `C:\Users\Themo\Documents\godot-voxel-4.3\editor\godot.windows.editor.x86_64.exe`.
+Godot on Linux: see `../CLOUD_HANDOFF.md`; set `GODOT` to the editor's path. Tested and working.
+In a cloud session fetch only the branch you need (`git fetch --filter=blob:none origin cloud/dirt-work`): the full history is over 6.8 GB.
+Groups run at the same time need separate project copies and a separate `XDG_DATA_HOME` each, because they share save files.
 
 ## Known limitations
-- Belts have no collision.
 - One crusher type, only bedrock counts as stone.
 - Temporary build interface, no shop or progression.
 - Belts link by geometry: an end must sit near a machine port.
@@ -40,4 +60,4 @@ Godot path: `C:\Users\Themo\Documents\godot-voxel-4.3\editor\godot.windows.edito
 - Do not overwrite approved executables; export new builds to a new folder.
 
 ## Next
-Owner playtests Phase 5A and gives feedback. Then fix what they find, and decide the next phase (workers, shop and progression are deliberately not started).
+Owner playtests Phase 5A, the buckets and the conveyor kit, and gives feedback. Still to run on Linux: `econ`, `dig`, `eng`. Then fix what they find, and decide the next phase (workers, shop and progression are deliberately not started).
